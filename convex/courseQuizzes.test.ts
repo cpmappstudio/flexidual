@@ -557,7 +557,7 @@ test("question edits and immediate publication use the corrected key for grading
   const review = await s.student.query(api.courseQuizzes.getReview, {
     taskId: s.taskId,
   });
-  expect(review.questions[0]).toMatchObject({ _id, correctOptionId: "b" });
+  expect(review?.questions[0]).toMatchObject({ _id, correctOptionId: "b" });
 });
 
 test("definition editing and its private query enforce managers, task kind and existing lifecycle locks", async () => {
@@ -692,7 +692,7 @@ test("multiple choice validates keys and answers and retries regardless of optio
   });
   expect(
     (await s.student.query(api.courseQuizzes.getReview, { taskId: s.taskId }))
-      .questions[0],
+      ?.questions[0],
   ).toHaveProperty("correctOptionIds", ["cat", "dog"]);
 });
 
@@ -1032,13 +1032,15 @@ test("manual submission includes pending answers, publishes automatically once a
   const review = await s.student.query(api.courseQuizzes.getReview, {
     taskId: s.taskId,
   });
-  expect(review.questions[0]).toHaveProperty("correctOptionId", "a");
-  expect(review.scores).toEqual([
+  expect(review?.questions[0]).toHaveProperty("correctOptionId", "a");
+  expect(review?.scores).toEqual([
     { questionId: s.definition.questions[0]._id, points: 2 },
   ]);
+  // Closure finalizes active automatic attempts in a scheduled batch.
+  await s.t.finishAllScheduledFunctions(() => vi.runAllTimers());
   expect(
     (await s.classmate.query(api.courseQuizzes.getReview, { taskId: s.taskId }))
-      .questions[0],
+      ?.questions[0],
   ).toHaveProperty("correctOptionId", "a");
 });
 
@@ -1286,7 +1288,7 @@ test("mixed reviews calculate choice points on the server, keep partial drafts p
     taskId: s.taskId,
     studentId: s.users.student,
   });
-  expect(review.scores.map((score) => score.points)).toEqual([2, null]);
+  expect(review?.scores.map((score) => score.points)).toEqual([2, null]);
   const version = await s.teacher.mutation(api.courseQuizzes.saveReview, {
     ...s.reviewArgs,
     scores: [],
@@ -1344,7 +1346,7 @@ test("mixed reviews calculate choice points on the server, keep partial drafts p
   expect(
     (
       await s.student.query(api.courseQuizzes.getReview, { taskId: s.taskId })
-    ).scores.map((score) => score.points),
+    )?.scores.map((score) => score.points),
   ).toEqual([2, 6]);
 });
 
@@ -1518,7 +1520,7 @@ test("the scheduled clock submits and releases reviews without a connected clien
   await s.t.finishInProgressScheduledFunctions();
   expect(
     (await s.student.query(api.courseQuizzes.getReview, { taskId: s.taskId }))
-      .scores[0].points,
+      ?.scores[0].points,
   ).toBe(2);
 });
 
@@ -1945,7 +1947,7 @@ test("manual submit racing global closure at the exact deadline publishes saved 
   const review = await s.student.query(api.courseQuizzes.getReview, {
     taskId: s.taskId,
   });
-  expect(review.answers[0].answer).toEqual({
+  expect(review?.answers[0].answer).toEqual({
     kind: "single_choice",
     optionId: "a",
   });
@@ -2239,10 +2241,10 @@ test.each([false, true])(
       taskId: s.taskId,
       studentId: s.users.student,
     });
-    expect(review.questions.map((q) => q._id)).toEqual(order);
-    expect(review.answers.find((a) => a.questionId === ids[1])?.answer).toEqual(
-      { kind: "multiple_choice", optionIds: ["dog", "cat"] },
-    );
+    expect(review?.questions.map((q) => q._id)).toEqual(order);
+    expect(
+      review?.answers.find((a) => a.questionId === ids[1])?.answer,
+    ).toEqual({ kind: "multiple_choice", optionIds: ["dog", "cat"] });
     if (manual) {
       const args = {
         ...s.reviewArgs,
@@ -2283,8 +2285,8 @@ test.each([false, true])(
     const released = await s.student.query(api.courseQuizzes.getReview, {
       taskId: s.taskId,
     });
-    expect(released.questions.map((q) => q._id)).toEqual(order);
-    expect(released.questions.find((q) => q._id === ids[1])).toHaveProperty(
+    expect(released?.questions.map((q) => q._id)).toEqual(order);
+    expect(released?.questions.find((q) => q._id === ids[1])).toHaveProperty(
       "correctOptionIds",
       ["cat", "dog"],
     );
@@ -2421,7 +2423,7 @@ test("all students receive automatic grades and answer keys together only after 
     expect(grade.availableAt).toBeUndefined();
     expect(
       (await client.query(api.courseQuizzes.getReview, { taskId: s.taskId }))
-        .questions[0],
+        ?.questions[0],
     ).toHaveProperty("correctOptionId", "a");
     await expect(
       client.query(api.courseTaskGrades.history, {
@@ -2548,3 +2550,87 @@ test("a one-click publication rejects partial reviews and stale context without 
   });
   expect(history.page).toHaveLength(0);
 });
+
+test.each([
+  { name: "mixed", questions: [CHOICE, TEXT], answered: true },
+  { name: "open only", questions: [TEXT], answered: true },
+  { name: "unanswered open", questions: [CHOICE, TEXT], answered: false },
+])(
+  "$name results require teacher publication after closing, independently for each student",
+  async ({ questions, answered }) => {
+    const s = await setup({ questions });
+    const textId = s.definition.questions.find((q) => q.kind === "text")!._id;
+    for (const actor of [s.student, s.classmate]) {
+      await actor.mutation(api.courseQuizzes.start, { taskId: s.taskId });
+      await actor.mutation(api.courseQuizzes.submit, {
+        taskId: s.taskId,
+        answers: answered ? [textAnswer(textId)] : [],
+      });
+    }
+    await expect(
+      s.student.query(api.courseQuizzes.getReview, { taskId: s.taskId }),
+    ).rejects.toThrow("QUIZ_REVIEW_LOCKED");
+    vi.setSystemTime(NOW + HOUR);
+    await s.t.mutation(internal.courseQuizzes.close, {
+      taskId: s.taskId,
+      expectedDueAt: NOW + HOUR,
+    });
+    expect(
+      await s.student.query(api.courseQuizzes.getReview, { taskId: s.taskId }),
+    ).toBeNull();
+    const teacherReview = await s.teacher.query(api.courseQuizzes.getReview, {
+      taskId: s.taskId,
+      studentId: s.users.student,
+    });
+    expect(teacherReview?.questions).toHaveLength(questions.length);
+    const version = await s.teacher.mutation(api.courseQuizzes.saveReview, {
+      ...s.reviewArgs,
+      scores: [{ questionId: textId, points: 0 }],
+      comment: "Private until published",
+    });
+    expect(
+      await s.student.query(api.courseQuizzes.getReview, { taskId: s.taskId }),
+    ).toBeNull();
+    expect(
+      (await s.student.query(api.courseTaskGrades.get, { taskId: s.taskId }))
+        .published,
+    ).toBeNull();
+    const publishedVersion = await s.teacher.mutation(
+      api.courseQuizzes.saveReview,
+      {
+        ...s.reviewArgs,
+        expectedVersion: version,
+        operationId: "publish-after-close",
+        scores: [{ questionId: textId, points: 0 }],
+        comment: "Published feedback",
+        publish: true,
+      },
+    );
+    const released = await s.student.query(api.courseQuizzes.getReview, {
+      taskId: s.taskId,
+    });
+    expect(released?.questions).toHaveLength(questions.length);
+    expect(released?.scores.every((score) => score.points === 0)).toBe(true);
+    expect(released?.comment).toBe("Published feedback");
+    expect(
+      (await s.student.query(api.courseTaskGrades.get, { taskId: s.taskId }))
+        .published?.points,
+    ).toBe(0);
+    expect(
+      await s.classmate.query(api.courseQuizzes.getReview, {
+        taskId: s.taskId,
+      }),
+    ).toBeNull();
+    // A later private draft cannot replace or hide the student's published review.
+    await s.teacher.mutation(api.courseQuizzes.saveReview, {
+      ...s.reviewArgs,
+      expectedVersion: publishedVersion,
+      operationId: "later-private-draft",
+      scores: [{ questionId: textId, points: answered ? 4 : 0 }],
+      comment: "Private correction",
+    });
+    expect(
+      await s.student.query(api.courseQuizzes.getReview, { taskId: s.taskId }),
+    ).toEqual(released);
+  },
+);

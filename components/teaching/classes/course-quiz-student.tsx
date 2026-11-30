@@ -44,7 +44,6 @@ import {
   type QuizRequestError,
 } from "@/hooks/use-course-quiz-answers";
 import { cn } from "@/lib/utils";
-import { areQuizResultsAvailable } from "@/lib/course-quizzes";
 import { useSessionDraft } from "@/hooks/use-session-draft";
 import {
   Collapsible,
@@ -419,17 +418,7 @@ function QuizAttempt({ task, timeZone, userId }: Props & { userId: string }) {
               </p>
             </div>
           </div>
-          <CourseTaskGrade
-            taskId={task._id}
-            timeZone={timeZone}
-            unpublishedContent={
-              areQuizResultsAvailable(task) ? (
-                <p role="status" className="text-sm text-muted-foreground">
-                  {t("gradePending")}
-                </p>
-              ) : undefined
-            }
-          />
+          <CourseTaskGrade taskId={task._id} timeZone={timeZone} />
           <CourseQuizResults task={task} timeZone={timeZone} />
         </>
       ) : !attempt ? (

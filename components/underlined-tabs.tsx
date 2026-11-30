@@ -3,7 +3,7 @@ import type { ComponentProps } from "react";
 import { TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 
-export function ClassSessionTabsList({
+export function UnderlinedTabsList({
   className,
   ...props
 }: ComponentProps<typeof TabsList>) {
@@ -18,7 +18,7 @@ export function ClassSessionTabsList({
   );
 }
 
-export function ClassSessionTabsTrigger({
+export function UnderlinedTabsTrigger({
   className,
   ...props
 }: ComponentProps<typeof TabsTrigger>) {

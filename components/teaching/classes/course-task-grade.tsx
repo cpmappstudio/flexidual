@@ -76,13 +76,11 @@ export function CourseTaskGrade({
   studentId,
   submissionRevision,
   timeZone,
-  unpublishedContent,
 }: {
   taskId: Id<"courseTasks">;
   studentId?: Id<"users">;
   submissionRevision?: number;
   timeZone: string;
-  unpublishedContent?: ReactNode;
 }) {
   const t = useTranslations("grading");
   const format = useFormatter();
@@ -93,7 +91,7 @@ export function CourseTaskGrade({
   const [historyOpen, setHistoryOpen] = useState(false);
   if (grade === undefined) return <Skeleton className="h-24 w-full" />;
   if (!grade.grading) return null;
-  if (!studentId && !grade.published) return unpublishedContent ?? null;
+  if (!studentId && !grade.published) return null;
   return (
     <section className="grid gap-3 border-t pt-5" aria-label={t("title")}>
       <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">

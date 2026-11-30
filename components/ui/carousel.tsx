@@ -94,9 +94,10 @@ function Carousel({
     (event: React.KeyboardEvent<HTMLDivElement>) => {
       if (
         event.target instanceof HTMLElement &&
-        event.target.closest(
-          'input, textarea, select, [contenteditable="true"], [role="radiogroup"]',
-        )
+        (!event.currentTarget.contains(event.target) ||
+          event.target.closest(
+            'input, textarea, select, [contenteditable="true"], [role="radiogroup"], [role="tablist"]',
+          ))
       )
         return;
       if (event.key === "ArrowLeft") {

@@ -26,9 +26,9 @@ import {
   AttendanceStatusBadge,
 } from "@/components/attendance/attendance-status";
 import {
-  ClassSessionTabsList,
-  ClassSessionTabsTrigger,
-} from "@/components/classroom/class-session-tabs";
+  UnderlinedTabsList,
+  UnderlinedTabsTrigger,
+} from "@/components/underlined-tabs";
 import { cn } from "@/lib/utils";
 
 export type SessionRecordData = FunctionReturnType<
@@ -433,14 +433,14 @@ export function SessionRecordView({
       />
       {canViewAttendance ? (
         <Tabs value={activeTab} onValueChange={setActiveTab}>
-          <ClassSessionTabsList>
-            <ClassSessionTabsTrigger value="lessons">
+          <UnderlinedTabsList>
+            <UnderlinedTabsTrigger value="lessons">
               {t("lessonsTab")}
-            </ClassSessionTabsTrigger>
-            <ClassSessionTabsTrigger value="attendance">
+            </UnderlinedTabsTrigger>
+            <UnderlinedTabsTrigger value="attendance">
               {t(record.staffDetails ? "attendanceTab" : "yourAttendance")}
-            </ClassSessionTabsTrigger>
-          </ClassSessionTabsList>
+            </UnderlinedTabsTrigger>
+          </UnderlinedTabsList>
           <TabsContent value="lessons" className="m-0 pt-4">
             <LessonsPanel record={record} compact={isPanel} />
           </TabsContent>

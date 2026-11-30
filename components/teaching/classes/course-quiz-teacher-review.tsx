@@ -1,18 +1,23 @@
 "use client";
 
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { useFormatter, useTranslations } from "next-intl";
 import { toast } from "sonner";
+import { ChevronDown } from "lucide-react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -31,18 +36,21 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
-import {
-  useCourseQuizReviewDraft,
-  type QuizReviewDraft,
-} from "@/hooks/use-course-quiz-review-draft";
 import { isValidPoints, sameGradingConfiguration } from "@/lib/grading";
 import { sumQuizPoints } from "@/lib/course-quizzes";
 import { cn } from "@/lib/utils";
-import {
-  CourseQuizReviewQuestions,
-  type QuizReview,
-} from "./course-quiz-review-questions";
-import { GradeHistory, GradeValue } from "./course-task-grade";
+import type { QuizReview } from "./course-quiz-review-question";
+import { CourseQuizTeacherQuestions } from "./course-quiz-teacher-questions";
+import { GradeValue } from "./course-task-grade";
+
+type ReviewChanges = {
+  scores: Record<string, string>;
+  comment: string;
+  version: number;
+  submissionRevision: number;
+  grading: QuizReview["grading"];
+  operationId: string;
+};
 
 type Props = {
   taskId: Id<"courseTasks">;
@@ -88,13 +96,15 @@ export function CourseQuizTeacherReview({
               : "sm:max-w-2xl",
           )}
         >
-          <SheetHeader className="shrink-0 gap-2 border-b py-5 pl-4 pr-16 text-left sm:pl-6">
-            <SheetTitle className="break-words text-xl font-bold tracking-tight [overflow-wrap:anywhere]">
+          <SheetHeader className="shrink-0 gap-1 border-b py-3 pl-4 pr-16 text-left sm:pl-5">
+            <SheetTitle className="break-words text-lg font-semibold tracking-tight [overflow-wrap:anywhere]">
               {submission?.studentName ?? tasksT("review")}
             </SheetTitle>
-            <SheetDescription>{t("reviewDescription")}</SheetDescription>
+            <SheetDescription className="sr-only">
+              {t("reviewDescription")}
+            </SheetDescription>
             {submission?.submittedAt !== undefined && (
-              <p className="text-sm text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 {t("submittedAt", {
                   date: format.dateTime(submission.submittedAt, {
                     dateStyle: "medium",
@@ -162,6 +172,7 @@ function QuizReviewLoader({
     );
   return (
     <QuizReviewEditor
+      key={`${taskId}:${studentId}`}
       taskId={taskId}
       studentId={studentId}
       review={review}
@@ -189,19 +200,16 @@ export function QuizReviewEditor({
   const format = useFormatter();
   const gradingT = useTranslations("grading");
   const saveReview = useMutation(api.courseQuizzes.saveReview);
-  const { draft, setDraft, clearDraftIf } = useCourseQuizReviewDraft(
-    taskId,
-    studentId,
-  );
+  const [draft, setDraft] = useState<ReviewChanges>();
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const [pendingVersion, setPendingVersion] = useState(0);
   const [saveFailed, setSaveFailed] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
   const publishOperation = useRef<{ version: number; id: string } | undefined>(
     undefined,
   );
   const commentId = useId();
+  const reviewBody = useRef<HTMLDivElement>(null);
   const savedScores = Object.fromEntries(
     review.scores.map(({ questionId, points }) => [
       questionId,
@@ -267,12 +275,6 @@ export function QuizReviewEditor({
     (contextChanged || (draft.version !== review.version && !recovered));
   const waiting =
     review.version < pendingVersion || grade.version !== review.version;
-  const canSave =
-    !busy &&
-    !waiting &&
-    !stale &&
-    valid &&
-    (hasChanges || (!grade.draft && !grade.published));
   const canPublish =
     !busy &&
     !waiting &&
@@ -286,23 +288,36 @@ export function QuizReviewEditor({
   useEffect(() => {
     onPendingChange(pending);
   }, [pending, onPendingChange]);
-  const clearConfirmed = useEffectEvent((operationId: string) =>
-    clearDraftIf((current) => current.operationId === operationId),
-  );
-  useEffect(() => {
-    if (draft && !stale && !hasChanges) clearConfirmed(draft.operationId);
-  }, [stale, hasChanges, draft]);
+  if (recovered) {
+    setDraft(undefined);
+    setSaveFailed(false);
+  }
   useEffect(() => {
     if (!hasChanges) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
+    const navigation = (window as Window & { navigation?: EventTarget })
+      .navigation;
+    const warnOnBack = (event: Event) => {
+      if (
+        event.cancelable &&
+        "navigationType" in event &&
+        event.navigationType === "traverse" &&
+        !window.confirm(t("leaveReviewDescription"))
+      )
+        event.preventDefault();
+    };
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [hasChanges]);
+    navigation?.addEventListener("navigate", warnOnBack);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      navigation?.removeEventListener("navigate", warnOnBack);
+    };
+  }, [hasChanges, t]);
 
-  function edit(patch: Partial<Pick<QuizReviewDraft, "scores" | "comment">>) {
+  function edit(patch: Partial<Pick<ReviewChanges, "scores" | "comment">>) {
     setSaveFailed(false);
     publishOperation.current = undefined;
     setDraft({
@@ -317,25 +332,19 @@ export function QuizReviewEditor({
     });
   }
 
-  async function mutate(kind: "save" | "publish") {
-    if (inFlight.current || !(kind === "save" ? canSave : canPublish)) return;
+  async function publishReview() {
+    if (inFlight.current || !canPublish) return;
     inFlight.current = true;
     setBusy(true);
     onBusyChange(true);
     try {
       const localOperationId = draft?.operationId;
-      if (
-        kind === "publish" &&
-        publishOperation.current?.version !== review.version
-      )
+      if (publishOperation.current?.version !== review.version)
         publishOperation.current = {
           version: review.version,
           id: crypto.randomUUID(),
         };
-      const operationId =
-        kind === "publish"
-          ? publishOperation.current!.id
-          : (localOperationId ?? crypto.randomUUID());
+      const operationId = publishOperation.current.id;
       const version = await saveReview({
         taskId,
         studentId,
@@ -346,16 +355,16 @@ export function QuizReviewEditor({
           draft?.submissionRevision ?? review.submissionRevision,
         expectedGrading: draft?.grading ?? review.grading,
         operationId,
-        ...(kind === "publish" ? { publish: true } : {}),
+        publish: true,
       });
-      clearDraftIf((current) => current.operationId === localOperationId);
+      setDraft((current) =>
+        current?.operationId === localOperationId ? undefined : current,
+      );
       setSaveFailed(false);
       toast.success(
-        kind === "save"
-          ? t("reviewSaved")
-          : grade.availableAt !== undefined
-            ? t("gradeScheduled")
-            : gradingT("published"),
+        grade.availableAt !== undefined
+          ? t("review.scheduled")
+          : gradingT("published"),
       );
       setPendingVersion(version);
     } catch {
@@ -373,27 +382,36 @@ export function QuizReviewEditor({
       data-pending-quiz-review={pending ? taskId : undefined}
       onSubmit={(event) => {
         event.preventDefault();
-        void mutate("save");
+        void publishReview();
       }}
     >
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-5 sm:px-6">
-        {grade.published && (
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span>
-              {t(
-                grade.availableAt !== undefined
-                  ? "preparedGrade"
-                  : "publishedGrade",
-              )}
-            </span>
-            <GradeValue
-              points={grade.published.points}
-              grading={review.grading}
-            />
-          </div>
-        )}
-        <CourseQuizReviewQuestions
+      <div
+        key={`${taskId}:${studentId}`}
+        ref={reviewBody}
+        className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-3 sm:px-5"
+      >
+        {grade.published &&
+          (hasChanges || grade.draft) &&
+          (!valid || incomplete > 0 || grade.published.points !== total) && (
+            <div className="flex flex-wrap items-center gap-2 pt-3 text-sm">
+              <span>
+                {t(
+                  grade.availableAt !== undefined
+                    ? "preparedGrade"
+                    : "publishedGrade",
+                )}
+              </span>
+              <GradeValue
+                points={grade.published.points}
+                grading={review.grading}
+              />
+            </div>
+          )}
+        <CourseQuizTeacherQuestions
           review={review}
+          onTabChange={() => {
+            if (reviewBody.current) reviewBody.current.scrollTop = 0;
+          }}
           editor={{
             scores,
             readOnly: busy || waiting || stale,
@@ -401,50 +419,46 @@ export function QuizReviewEditor({
               edit({ scores: { ...scores, [id]: value } }),
           }}
         />
-        <div className="grid gap-2 border-t pt-5">
-          <Label htmlFor={commentId}>{gradingT("comment")}</Label>
-          <Textarea
-            id={commentId}
-            value={comment}
-            maxLength={2000}
-            rows={3}
-            readOnly={busy || waiting || stale}
-            onChange={(event) => edit({ comment: event.target.value })}
-          />
-        </div>
-        <div className="space-y-3">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-expanded={historyOpen}
-            onClick={() => setHistoryOpen(!historyOpen)}
-          >
-            {t("reviewHistory")}
-          </Button>
-          {historyOpen && (
-            <GradeHistory
-              taskId={taskId}
-              studentId={studentId}
-              timeZone={timeZone}
-              grading={review.grading}
-            />
-          )}
-        </div>
       </div>
-      <div
-        className="shrink-0 space-y-3 border-t bg-background px-4 py-4 sm:px-6"
-        aria-live="polite"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+      <div className="shrink-0 space-y-2 border-t bg-background px-4 pb-3 pt-1 sm:px-5">
+        <Collapsible
+          defaultOpen={!!comment}
+          className="group/comment border-b pb-1 data-[state=open]:space-y-2"
+        >
+          <CollapsibleTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-auto min-h-8 justify-start py-1 text-xs text-muted-foreground hover:bg-transparent has-[>svg]:px-0 pointer-coarse:min-h-11"
+            >
+              {t("review.comment")}
+              <ChevronDown
+                aria-hidden="true"
+                className="size-3.5 group-data-[state=open]/comment:rotate-180"
+              />
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="grid">
+            <Label className="sr-only" htmlFor={commentId}>
+              {t("review.comment")}
+            </Label>
+            <Textarea
+              id={commentId}
+              value={comment}
+              maxLength={2000}
+              rows={2}
+              placeholder={t("review.commentPlaceholder")}
+              readOnly={busy || waiting || stale}
+              onChange={(event) => edit({ comment: event.target.value })}
+            />
+          </CollapsibleContent>
+        </Collapsible>
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 text-sm"
+          aria-live="polite"
+        >
           {valid && !incomplete ? (
-            <div className="space-y-1">
-              <p className="text-xs text-muted-foreground">
-                {t("earnedPoints", {
-                  points: format.number(total),
-                  max: format.number(review.grading.maxPoints),
-                })}
-              </p>
+            <div>
               <div className="flex items-center gap-2">
                 <span>{gradingT("title")}</span>
                 <GradeValue points={total} grading={review.grading} />
@@ -452,24 +466,22 @@ export function QuizReviewEditor({
             </div>
           ) : (
             <span>
-              {!valid
-                ? t("invalidReviewScore")
-                : t("questionsPending", { count: incomplete })}
+              {!valid ? t("review.checkScores") : t("review.gradePending")}
             </span>
           )}
-          <Badge variant="outline">
+          <span className="text-xs text-muted-foreground">
             {t(
               hasChanges
                 ? "reviewUnsaved"
                 : grade.draft
-                  ? "privateDraft"
+                  ? "reviewAwaitingPublication"
                   : grade.published
                     ? grade.availableAt !== undefined
-                      ? "gradeScheduled"
+                      ? "review.scheduled"
                       : "gradePublished"
                     : "reviewNotSaved",
             )}
-          </Badge>
+          </span>
         </div>
         {(waiting ||
           hasChanges ||
@@ -499,8 +511,12 @@ export function QuizReviewEditor({
         )}
         {stale || saveFailed ? (
           <p role="alert" className="text-sm text-destructive">
-            {gradingT(
-              stale ? (contextChanged ? "stale" : "staleVersion") : "saveError",
+            {t(
+              stale
+                ? contextChanged
+                  ? "reviewContextChanged"
+                  : "reviewChanged"
+                : "reviewPublishError",
             )}
           </p>
         ) : null}
@@ -527,21 +543,14 @@ export function QuizReviewEditor({
                   })
                 }
               >
-                {gradingT("keepLocalDraft")}
+                {t("keepReviewChanges")}
               </Button>
             )}
           </div>
         )}
         <div className="flex flex-wrap justify-end gap-2">
-          <Button type="submit" variant="outline" disabled={!canSave}>
+          <Button type="submit" disabled={!canPublish}>
             {busy && <Spinner aria-hidden="true" />}
-            {t("saveReview")}
-          </Button>
-          <Button
-            type="button"
-            disabled={!canPublish}
-            onClick={() => void mutate("publish")}
-          >
             {grade.availableAt !== undefined
               ? t("publishAtClose")
               : gradingT("publish")}

@@ -36,13 +36,19 @@ export function CourseQuizResults({
             })}
       </p>
     );
+  if (review === null)
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        {t("gradePending")}
+      </p>
+    );
   return (
     <section className="space-y-4 border-t pt-5" aria-label={t("results")}>
       <h3 className="font-semibold">{t("results")}</h3>
       {review === undefined ? (
         <Skeleton className="h-40 w-full" />
       ) : (
-        <CourseQuizReviewQuestions review={review} audience="student" />
+        <CourseQuizReviewQuestions review={review} />
       )}
     </section>
   );

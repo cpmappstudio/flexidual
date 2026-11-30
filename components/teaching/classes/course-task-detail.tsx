@@ -54,7 +54,6 @@ import {
 import { useTaskFileRequest } from "@/hooks/use-task-file-request";
 import { useTaskFeedbackDraft } from "@/hooks/use-task-feedback-draft";
 import { hasUnloadedTaskGradeDraft } from "@/hooks/use-task-grade-draft";
-import { hasLocalQuizReviewDraft } from "@/hooks/use-course-quiz-review-draft";
 import { TaskPreviousCorrection } from "./course-task-previous-correction";
 import { CourseTaskGrade, GradeEditor, GradeValue } from "./course-task-grade";
 import { CourseTaskHeader } from "./course-task-header";
@@ -490,13 +489,12 @@ function TeacherTaskSubmissions({
     if (
       submissionsRef.current?.querySelector("[data-pending-grade]") ||
       (quiz &&
-        (hasLocalQuizReviewDraft(userId, taskId) ||
-          Array.from(
-            document.querySelectorAll("[data-pending-quiz-review]"),
-          ).some(
-            (element) =>
-              element.getAttribute("data-pending-quiz-review") === taskId,
-          ))) ||
+        Array.from(
+          document.querySelectorAll("[data-pending-quiz-review]"),
+        ).some(
+          (element) =>
+            element.getAttribute("data-pending-quiz-review") === taskId,
+        )) ||
       hasUnloadedTaskGradeDraft(
         userId,
         taskId,

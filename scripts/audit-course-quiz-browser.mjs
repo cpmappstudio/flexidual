@@ -1063,13 +1063,13 @@ async function auditReview() {
       maxPoints: 4,
     },
   ];
-  async function createSubmitted(title) {
+  async function createSubmitted(title, quizQuestions = questions) {
     const taskId = await teacher.client.mutation(api.courseQuizzes.create, {
       classId: fixture.classId,
       title: `${title} ${Date.now()}`,
       durationMinutes: 10,
       dueAt: Date.now() + 1_200_000,
-      questions,
+      questions: quizQuestions,
     });
     tasks.push(taskId);
     await student.client.mutation(api.courseQuizzes.start, { taskId });
@@ -1104,12 +1104,10 @@ async function auditReview() {
   }
   const panel = () => teacher.page.getByRole("dialog", { name: /Quiz Audit/ });
   const score = (number) =>
-    panel().getByRole("spinbutton", {
+    panel().getByRole("textbox", {
       name: `Puntaje de la pregunta ${number} (sobre 4)`,
       exact: true,
     });
-  const save = () =>
-    panel().getByRole("button", { name: "Guardar borrador", exact: true });
   const publish = () =>
     panel().getByRole("button", {
       name: /Publicar al cierre|Publicar calificación/,
@@ -1120,14 +1118,6 @@ async function auditReview() {
       taskId,
       studentId: fixture.users[1].id,
     });
-  }
-  async function saveCurrent(taskId) {
-    const before = await review(taskId);
-    await save().click();
-    await expect
-      .poll(async () => (await review(taskId)).version)
-      .toBeGreaterThan(before.version);
-    await expect(save()).toBeDisabled();
   }
   async function capture(page, name, fullPage = false) {
     await page.mouse.move(1, 1);
@@ -1145,7 +1135,7 @@ async function auditReview() {
   }
   const taskId = await createSubmitted("Quiz revisión docente");
   await check(
-    "teacher saves a partial review, student cannot see drafts or keys, and incomplete publication stays disabled",
+    "teacher edits a partial review without a draft action, and leaving discards changes only after confirmation",
     async () => {
       await open(teacher.page, taskId);
       await expect(teacher.page.getByRole("table")).toBeVisible();
@@ -1162,7 +1152,35 @@ async function auditReview() {
         .click();
       await expect(panel()).toBeVisible();
       await score(2).fill("3");
-      await saveCurrent(taskId);
+      await expect(
+        panel().getByRole("tab", {
+          name: "Calificación manual (2)",
+          exact: true,
+        }),
+      ).toHaveAttribute("aria-selected", "true");
+      const activityUrl = teacher.page.url();
+      await panel()
+        .getByRole("tab", { name: "Calificación manual (2)", exact: true })
+        .focus();
+      await teacher.page.keyboard.press("ArrowRight");
+      await expect(
+        panel().getByRole("tab", {
+          name: "Calificación automática (1)",
+          exact: true,
+        }),
+      ).toBeFocused();
+      assert.equal(teacher.page.url(), activityUrl);
+      await expect(
+        panel().getByRole("textbox", { name: /Puntaje/ }),
+      ).toHaveCount(0);
+      await expect(panel().getByText("Dos", { exact: true })).toBeVisible();
+      await panel()
+        .getByRole("tab", { name: "Calificación manual (2)", exact: true })
+        .click();
+      await expect(score(2)).toHaveValue("3");
+      await expect(
+        panel().getByRole("button", { name: "Guardar borrador", exact: true }),
+      ).toHaveCount(0);
       await expect(publish()).toBeDisabled();
       const grade = await student.client.query(api.courseTaskGrades.get, {
         taskId,
@@ -1172,7 +1190,7 @@ async function auditReview() {
       await open(student.page, taskId);
       await expect(
         student.page.getByText(
-          /Podrás consultar los resultados a partir del cierre del quiz/,
+          /Podrás ver los resultados después del cierre y de la publicación de tu nota/,
         ),
       ).toBeVisible();
       for (const [name, width, height] of [
@@ -1188,10 +1206,88 @@ async function auditReview() {
         /QUIZ_REVIEW_LOCKED/,
       );
       await panel().getByRole("button", { name: "Close", exact: true }).click();
+      const leave = teacher.page.getByRole("alertdialog");
+      await expect(leave).toContainText(
+        "Si sales sin publicar, perderás los puntajes y el comentario que cambiaste.",
+      );
+      await leave
+        .getByRole("button", { name: "Seguir editando", exact: true })
+        .click();
+      await expect(score(2)).toHaveValue("3");
+      await panel().getByRole("button", { name: "Close", exact: true }).click();
+      await leave
+        .getByRole("button", { name: "Salir sin guardar", exact: true })
+        .click();
       await teacher.page
         .getByRole("button", { name: "Revisar", exact: true })
         .click();
-      await expect(score(2)).toHaveValue("3");
+      await expect(score(2)).toHaveValue("");
+    },
+  );
+  await check(
+    "browser back warns before losing unpublished scores on desktop and mobile",
+    async () => {
+      const defaults = teacher.page.listeners("dialog");
+      teacher.page.removeAllListeners("dialog");
+      try {
+        for (const [width, height] of [
+          [1440, 1000],
+          [390, 844],
+        ]) {
+          await teacher.page.setViewportSize({ width, height });
+          await teacher.page.evaluate(() => {
+            const current = window.location.href;
+            const previous = new URL(current);
+            previous.searchParams.delete("student");
+            window.history.replaceState(window.history.state, "", previous);
+            window.history.pushState(window.history.state, "", current);
+          });
+          await expect(panel()).toBeVisible();
+          await score(2).fill("3");
+          const cancelled = teacher.page.waitForEvent("dialog");
+          await teacher.page.evaluate(() => window.history.back());
+          const stay = await cancelled;
+          assert.equal(stay.type(), "confirm");
+          assert.match(stay.message(), /Si sales sin publicar/);
+          await stay.dismiss();
+          await expect(score(2)).toHaveValue("3");
+          const accepted = teacher.page.waitForEvent("dialog");
+          await teacher.page.evaluate(() => window.history.back());
+          await (await accepted).accept();
+          await expect(panel()).toHaveCount(0);
+          await teacher.page
+            .getByRole("button", { name: "Revisar", exact: true })
+            .click();
+          await expect(score(2)).toHaveValue("");
+        }
+        await teacher.page.setViewportSize({ width: 1440, height: 1000 });
+      } finally {
+        for (const handler of defaults) teacher.page.on("dialog", handler);
+      }
+    },
+  );
+  await check(
+    "scrolling over a focused score never changes it and decimal scores are typed explicitly",
+    async () => {
+      const input = score(2);
+      await input.fill("3");
+      await input.hover();
+      await input.focus();
+      await expect(input).toHaveAttribute("type", "text");
+      await expect(input).toHaveAttribute("inputmode", "decimal");
+      for (const delta of [-120, 120, -480, 480]) {
+        await teacher.page.mouse.wheel(0, delta);
+        await expect(input).toHaveValue("3");
+      }
+      await input.press("ArrowUp");
+      await input.press("ArrowDown");
+      await expect(input).toHaveValue("3");
+      await expect(input).toBeFocused();
+      await input.fill("3.25");
+      await expect(input).toHaveValue("3.25");
+      await input.fill("3,25");
+      await expect(input).toHaveValue("3.25");
+      await input.fill("3");
     },
   );
   await check(
@@ -1206,50 +1302,38 @@ async function auditReview() {
         expectedSubmissionRevision: before.submissionRevision,
         expectedGrading: before.grading,
         operationId: randomBytes(16).toString("hex"),
+        publish: true,
         scores: before.questions
           .filter((q) => q.kind === "text")
-          .map((q) => ({ questionId: q._id, points: null })),
+          .map((q) => ({ questionId: q._id, points: 1 })),
       });
       await expect(
         panel().getByRole("button", {
-          name: "Conservar mi borrador",
+          name: "Conservar mis cambios",
           exact: true,
         }),
       ).toBeVisible();
       await expect(score(2)).toHaveValue("2");
-      await expect(save()).toBeDisabled();
+      await expect(publish()).toBeDisabled();
       await panel()
-        .getByRole("button", { name: "Conservar mi borrador", exact: true })
+        .getByRole("button", { name: "Conservar mis cambios", exact: true })
         .click();
       await score(3).fill("4");
-      await saveCurrent(taskId);
       await expect(publish()).toBeEnabled();
       await capture(teacher.page, "review-desktop");
-      await panel().getByRole("button", { name: "Close", exact: true }).click();
       await teacher.page.setViewportSize({ width: 390, height: 844 });
-      await teacher.page
-        .getByRole("button", { name: "Revisar", exact: true })
-        .click();
       await expect(publish()).toBeEnabled();
       await capture(teacher.page, "review-mobile");
     },
   );
   await check(
-    "pending review changes survive cancelling close on desktop and mobile even when browser storage fails",
+    "unpublished review changes survive cancelling close on desktop and mobile",
     async () => {
-      const originalSetItem = await teacher.page.evaluateHandle(
-        () => Storage.prototype.setItem,
-      );
       for (const [name, width, height] of [
         ["desktop", 1440, 1000],
         ["mobile", 390, 844],
       ]) {
         await teacher.page.setViewportSize({ width, height });
-        await teacher.page.evaluate(() => {
-          Storage.prototype.setItem = function () {
-            throw new Error("Audit: storage unavailable");
-          };
-        });
         await score(2).fill("1");
         await panel()
           .getByRole("button", { name: "Close", exact: true })
@@ -1263,10 +1347,6 @@ async function auditReview() {
         await expect(score(2)).toHaveValue("1");
         await score(2).fill("2");
       }
-      await teacher.page.evaluate((setItem) => {
-        Storage.prototype.setItem = setItem;
-      }, originalSetItem);
-      await originalSetItem.dispose();
     },
   );
   await check(
@@ -1286,7 +1366,7 @@ async function auditReview() {
         studentId: fixture.users[1].id,
         paginationOpts: { numItems: 10, cursor: null },
       });
-      assert.equal(history.page.length, 1);
+      assert.equal(history.page.length, 2);
       await open(student.page, taskId);
       await expect(
         student.page.getByText("80 / 100", { exact: true }),
@@ -1308,6 +1388,19 @@ async function auditReview() {
     },
   );
   await check(
+    "a published score keeps its decimal separator while the teacher types the fractional part",
+    async () => {
+      const input = score(2);
+      await expect(input).toHaveValue("2");
+      await input.press("End");
+      await input.pressSequentially(".5");
+      await expect(input).toHaveValue("2.5");
+      await expect(publish()).toBeEnabled();
+      await input.fill("2");
+      await expect(publish()).toBeDisabled();
+    },
+  );
+  await check(
     "global closure reactively releases the published breakdown and keys",
     async () => {
       const dueAt = Date.now() + 5_000;
@@ -1323,9 +1416,7 @@ async function auditReview() {
       await expect(
         results.getByText("Respuesta correcta", { exact: true }),
       ).toBeVisible();
-      await expect(
-        results.getByText("Puntaje: 2 / 4", { exact: true }),
-      ).toBeVisible();
+      await expect(results.getByText(/Puntaje:\s*2\s*\/\s*4/)).toBeVisible();
       await results.scrollIntoViewIfNeeded();
       await capture(student.page, "results-desktop");
       await student.page.setViewportSize({ width: 390, height: 844 });
@@ -1367,6 +1458,79 @@ async function auditReview() {
               ?.points,
         )
         .toBe(10);
+    },
+  );
+  await check(
+    "closing a mixed quiz keeps unpublished edits private until the teacher publishes them",
+    async () => {
+      const pendingId = await createSubmitted("Quiz revisión pendiente");
+      await open(teacher.page, pendingId);
+      await teacher.page
+        .getByRole("button", { name: "Revisar", exact: true })
+        .click();
+      await score(2).fill("3");
+      await score(3).fill("4");
+      await open(student.page, pendingId);
+      await teacher.client.mutation(api.courseTasks.update, {
+        taskId: pendingId,
+        dueAt: Date.now() + 3_000,
+      });
+      const pending = student.page.getByText(
+        "Podrás ver tus resultados cuando tu profesor los publique.",
+        { exact: true },
+      );
+      await expect(pending).toBeVisible({ timeout: 20_000 });
+      assert.equal(
+        await student.client.query(api.courseQuizzes.getReview, {
+          taskId: pendingId,
+        }),
+        null,
+      );
+      assert.equal(
+        (
+          await student.client.query(api.courseTaskGrades.get, {
+            taskId: pendingId,
+          })
+        ).published,
+        null,
+      );
+      const results = student.page.getByRole("region", {
+        name: "Desglose y respuestas correctas",
+        exact: true,
+      });
+      await expect(results).toHaveCount(0);
+      for (const [name, width, height] of [
+        ["desktop", 1440, 1000],
+        ["mobile", 390, 844],
+      ]) {
+        await student.page.setViewportSize({ width, height });
+        await capture(
+          student.page,
+          `results-awaiting-publication-${name}`,
+          true,
+        );
+      }
+      await publish().click();
+      await expect(results).toBeVisible();
+      await expect(pending).toHaveCount(0);
+      await expect(
+        student.page.getByText("90 / 100", { exact: true }),
+      ).toBeVisible();
+      const released = await student.client.query(api.courseQuizzes.getReview, {
+        taskId: pendingId,
+      });
+      assert.deepEqual(
+        released.scores.map((score) => score.points),
+        [2, 3, 4],
+      );
+      await capture(student.page, "results-published-after-close-mobile", true);
+      await student.page.setViewportSize({ width: 1440, height: 1000 });
+      await capture(
+        student.page,
+        "results-published-after-close-desktop",
+        true,
+      );
+      await panel().getByRole("button", { name: "Close", exact: true }).click();
     },
   );
   await check(
@@ -1425,7 +1589,7 @@ async function auditReview() {
         student.page.getByText("75 / 100", { exact: true }),
       ).toHaveCount(0);
       await expect(
-        panel().getByText("Programada para el cierre", { exact: true }),
+        panel().getByText("Publicación programada", { exact: true }),
       ).toBeVisible();
       await teacher.client.mutation(api.courseTasks.update, {
         taskId: openId,
@@ -1452,6 +1616,141 @@ async function auditReview() {
       });
       assert.equal(history.page.length, 2);
       await capture(teacher.page, "review-after-close");
+    },
+  );
+  await check(
+    "a twenty-question review prioritizes manual grading, preserves scores across tabs and publishes both groups together",
+    async () => {
+      const twenty = Array.from({ length: 20 }, (_, index) =>
+        index % 5 === 1
+          ? {
+              kind: "text",
+              prompt: `Explica el procedimiento ${index + 1}.`,
+              maxPoints: 4,
+            }
+          : { ...questions[0], prompt: `Resuelve la operación ${index + 1}.` },
+      );
+      const id = await createSubmitted("Quiz revisión compacta", twenty);
+      await teacher.page.setViewportSize({ width: 1440, height: 1000 });
+      await teacher.page.goto(
+        `${courseUrl}?task=${id}&student=${fixture.users[1].id}`,
+      );
+      const manual = panel().getByRole("tab", {
+        name: "Calificación manual (4)",
+        exact: true,
+      });
+      const automatic = panel().getByRole("tab", {
+        name: "Calificación automática (16)",
+        exact: true,
+      });
+      await expect(manual).toHaveAttribute("aria-selected", "true");
+      await expect(
+        panel().getByRole("textbox", { name: /Puntaje/ }),
+      ).toHaveCount(4);
+      for (const [number, value] of [
+        [2, "4"],
+        [7, "3"],
+        [12, "2"],
+        [17, "1"],
+      ])
+        await score(number).fill(value);
+      const body = panel().locator("form > div.overflow-y-auto");
+      const generalComment = panel().getByRole("button", {
+        name: "Comentario general (opcional)",
+        exact: true,
+      });
+      await generalComment.click();
+      await expect(
+        panel().getByRole("textbox", {
+          name: "Comentario general (opcional)",
+          exact: true,
+        }),
+      ).toBeVisible();
+      assert.equal(
+        await generalComment.evaluate(
+          (element) => !!element.closest(".overflow-y-auto"),
+        ),
+        false,
+      );
+      await expect(
+        panel().getByRole("button", { name: /Historial de notas/ }),
+      ).toHaveCount(0);
+      for (const [device, width, height] of [
+        ["desktop", 1440, 1000],
+        ["mobile", 390, 844],
+      ]) {
+        await teacher.page.setViewportSize({ width, height });
+        await manual.click();
+        const manualBounds = await manual.boundingBox();
+        const automaticBounds = await automatic.boundingBox();
+        assert.ok(Math.abs(manualBounds.width - automaticBounds.width) <= 1);
+        await expect(generalComment).toBeVisible();
+        await body.evaluate((element) => {
+          element.scrollTop = 0;
+        });
+        const manualHeight = await body.evaluate(
+          (element) => element.scrollHeight,
+        );
+        await capture(teacher.page, `review-twenty-manual-${device}`);
+        await body.evaluate((element) => {
+          element.scrollTop = element.scrollHeight;
+        });
+        await automatic.click();
+        await expect(
+          panel().getByRole("textbox", { name: /Puntaje/ }),
+        ).toHaveCount(0);
+        await expect(body).toHaveJSProperty("scrollTop", 0);
+        assert.ok(
+          (await body.evaluate((element) => element.scrollHeight)) >
+            manualHeight,
+        );
+        await expect(
+          panel().getByText("Resuelve la operación 1.", { exact: true }),
+        ).toBeVisible();
+        assert.ok(
+          await panel().evaluate(
+            (element) => element.scrollWidth <= element.clientWidth,
+          ),
+        );
+        const footer = await publish().boundingBox();
+        const bounds = await panel().boundingBox();
+        assert.ok(
+          footer.y >= bounds.y &&
+            footer.y + footer.height <= bounds.y + bounds.height,
+        );
+        await body.evaluate((element) => {
+          element.scrollTop = 120;
+        });
+        const listBounds = await panel().getByRole("tablist").boundingBox();
+        const bodyBounds = await body.boundingBox();
+        assert.ok(Math.abs(listBounds.y - bodyBounds.y) <= 1);
+        await capture(teacher.page, `review-twenty-scrolled-${device}`);
+        await body.evaluate((element) => {
+          element.scrollTop = 0;
+        });
+        await capture(teacher.page, `review-twenty-automatic-${device}`);
+        await manual.click();
+        await expect(score(7)).toHaveValue("3");
+      }
+      await automatic.click();
+      await publish().click();
+      await expect
+        .poll(
+          async () =>
+            (await preparedGradeFor(teacher, student, id)).published?.points,
+        )
+        .toBe(42);
+      const confirmed = await review(id);
+      assert.deepEqual(
+        confirmed.scores
+          .filter(
+            (score) =>
+              confirmed.questions.find((q) => q._id === score.questionId)
+                .kind === "text",
+          )
+          .map((score) => score.points),
+        [4, 3, 2, 1],
+      );
     },
   );
 }
@@ -1887,29 +2186,28 @@ async function auditMultipleChoice() {
       await expect(results).toBeVisible();
       await expect(
         results.getByText("Respuesta correcta", { exact: true }),
-      ).toHaveCount(3);
+      ).toHaveCount(2);
       await expect(
         results.getByText("Tu respuesta", { exact: true }),
-      ).toHaveCount(3);
+      ).toHaveCount(2);
       await screenshot(student.page, "results-mobile");
       await student.page.setViewportSize({ width: 1440, height: 1000 });
       await student.page.reload();
       await expect(results).toBeVisible();
       await expect(
         results.getByText("Respuesta correcta", { exact: true }),
-      ).toHaveCount(3);
+      ).toHaveCount(2);
       await screenshot(student.page, "results-desktop");
       await teacher.page.goto(
         `${courseUrl}?task=${fullId}&student=${fixture.users[1].id}`,
       );
       const review = teacher.page.getByRole("dialog");
       await expect(
-        review.getByRole("button", {
-          name: "Ver pregunta automática 2",
-          exact: true,
-        }),
+        review.getByRole("tab", { name: /Calificación automática/ }),
       ).toBeVisible();
-      await expect(review.getByRole("spinbutton")).toHaveCount(0);
+      await expect(
+        review.getByRole("textbox", { name: /Puntaje/ }),
+      ).toHaveCount(0);
     },
   );
 }
@@ -2158,14 +2456,11 @@ async function auditShuffle() {
       const review = teacher.page.getByRole("dialog");
       const textIndex = questions.findIndex((q) => q.kind === "text");
       await review
-        .getByRole("spinbutton", {
+        .getByRole("textbox", {
           name: `Puntaje de la pregunta ${textIndex + 1} (sobre 2)`,
           exact: true,
         })
         .fill("2");
-      await review
-        .getByRole("button", { name: "Guardar borrador", exact: true })
-        .click();
       const publish = review.getByRole("button", {
         name: "Publicar al cierre",
         exact: true,
@@ -2213,7 +2508,7 @@ async function auditShuffle() {
         questions.map((q) => q._id),
       );
       await expect(
-        results.locator(":scope > ol > li > p:first-of-type"),
+        results.locator(":scope > ol > li > h4 > span:last-child"),
       ).toHaveText(questions.map((question) => question.prompt));
       assert.equal(
         review.questions.find((q) => q.kind === "single_choice")
@@ -2381,7 +2676,7 @@ async function auditEditor() {
         await help.click();
         await expect(
           dialog.getByText(
-            "Las notas confirmadas y las respuestas correctas se muestran al cierre para todos. Si terminas una revisión después, publicas la nota en ese momento.",
+            "Si todas las preguntas son de selección, los resultados se muestran al cierre. Si hay preguntas abiertas, cada estudiante verá su nota, desglose y respuestas correctas cuando publiques su calificación, siempre después del cierre.",
             { exact: true },
           ),
         ).toBeVisible();
@@ -3558,7 +3853,7 @@ try {
         await help.click();
         await expect(
           dialog.getByText(
-            "Las notas confirmadas y las respuestas correctas se muestran al cierre para todos. Si terminas una revisión después, publicas la nota en ese momento.",
+            "Si todas las preguntas son de selección, los resultados se muestran al cierre. Si hay preguntas abiertas, cada estudiante verá su nota, desglose y respuestas correctas cuando publiques su calificación, siempre después del cierre.",
             { exact: true },
           ),
         ).toBeVisible();

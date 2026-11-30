@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Carousel } from "@/components/ui/carousel";
+import { createPortal } from "react-dom";
 
 const api = vi.hoisted(() => ({
   canScrollPrev: () => true,
@@ -38,6 +39,12 @@ test.each(["ArrowLeft", "ArrowRight"])(
             One
           </button>
         </div>
+        <div role="tablist" aria-label="Grading tabs">
+          <button role="tab" aria-selected="true">
+            Manual grading
+          </button>
+        </div>
+        {createPortal(<button>Review dialog control</button>, document.body)}
         <button>Activity card</button>
       </Carousel>,
     );
@@ -47,6 +54,8 @@ test.each(["ArrowLeft", "ArrowRight"])(
       screen.getByLabelText("Select"),
       screen.getByTestId("editable"),
       screen.getByRole("radio"),
+      screen.getByRole("tab"),
+      screen.getByRole("button", { name: "Review dialog control" }),
     ]) {
       expect(fireEvent.keyDown(target, { key })).toBe(true);
       expect(api.scrollPrev).not.toHaveBeenCalled();

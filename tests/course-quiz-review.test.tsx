@@ -20,15 +20,17 @@ import {
   QuizReviewEditor,
 } from "@/components/teaching/classes/course-quiz-teacher-review";
 import { CourseQuizReviewQuestions } from "@/components/teaching/classes/course-quiz-review-questions";
-import { hasLocalQuizReviewDraft } from "@/hooks/use-course-quiz-review-draft";
+import { CourseQuizTeacherQuestions } from "@/components/teaching/classes/course-quiz-teacher-questions";
 
-type Review = FunctionReturnType<typeof api.courseQuizzes.getReview>;
+type Review = NonNullable<
+  FunctionReturnType<typeof api.courseQuizzes.getReview>
+>;
 type Grade = FunctionReturnType<typeof api.courseTaskGrades.get>;
 const state = vi.hoisted(() => ({
   save: vi.fn(),
   publish: vi.fn(),
   queries: [] as { name: string; args: unknown }[],
-  review: undefined as Review | undefined,
+  review: undefined as Review | null | undefined,
   grade: undefined as Grade | undefined,
   submittedAt: 1000 as number | undefined,
   mobile: false,
@@ -155,27 +157,19 @@ function editor(review = state.review!, grade = state.grade!) {
   );
 }
 const score = (number: number) =>
-  screen.getByRole<HTMLInputElement>("spinbutton", {
+  screen.getByRole<HTMLInputElement>("textbox", {
     name: `Puntaje de la pregunta ${number} (sobre 4)`,
-  });
-const saveButton = () =>
-  screen.getByRole<HTMLButtonElement>("button", {
-    name: es.courseQuizzes.saveReview,
   });
 const publishButton = () =>
   screen.getByRole<HTMLButtonElement>("button", {
     name: "Publicar calificación",
   });
-function localDraft(patch: Record<string, unknown> = {}) {
-  return {
-    scores: { q1: "2", q2: "3", q3: "" },
-    comment: "",
-    version: 0,
-    submissionRevision: 1,
-    grading,
-    operationId: "operation",
-    ...patch,
-  };
+function reviewTab(kind: "manualTab" | "automaticTab") {
+  const tab = screen.getByRole("tab", {
+    name: new RegExp(es.courseQuizzes.review[kind]),
+  });
+  fireEvent.mouseDown(tab, { button: 0, ctrlKey: false });
+  return tab;
 }
 function savedReview(version = 1, complete = false) {
   const review = makeReview();
@@ -208,6 +202,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 test.each([false, true])(
@@ -264,45 +259,209 @@ test("an unchanged review closes without confirmation", () => {
 
 test("shows saved answers and automatic scores, allowing only text grading", () => {
   render(editor());
-  expect(screen.getAllByRole("spinbutton")).toHaveLength(2);
-  expect(screen.queryByText("Correcta")).toBeNull();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Ver pregunta automática 1" }),
-  );
-  expect(screen.getByText("Puntaje: 2 / 2")).toBeTruthy();
-  expect(screen.getByText("Correcta")).toBeTruthy();
-  expect(screen.getByText("Seleccionada")).toBeTruthy();
+  expect(screen.getAllByRole("textbox", { name: /Puntaje/ })).toHaveLength(2);
+  expect(screen.queryByText("Escoge el número")).toBeNull();
+  reviewTab("automaticTab");
+  expect(screen.getByText("2 / 2")).toBeTruthy();
+  expect(screen.getByText("Dos")).toBeTruthy();
+  expect(screen.queryByText("Uno")).toBeNull();
+  expect(screen.queryByRole("textbox", { name: /Puntaje/ })).toBeNull();
+  expect(screen.getAllByText(es.courseQuizzes.correctAnswer)).toHaveLength(1);
+  reviewTab("manualTab");
+  expect(screen.getAllByRole("textbox", { name: /Puntaje/ })).toHaveLength(2);
   expect(publishButton().disabled).toBe(true);
 });
-test("saves a private partial review with null for the remaining question", async () => {
+test("each manual response is read before its score field and keeps the required label", () => {
+  render(editor());
+  const input = score(2);
+  const row = input.closest("li")!;
+  const answer = within(row).getByText("Sumo dos unidades");
+  expect(within(row).getByText(es.courseQuizzes.studentAnswer)).toBeTruthy();
+  expect(
+    answer.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(input.getAttribute("aria-required")).toBe("true");
+  expect(
+    row.querySelector(`label[for="${input.id}"] .text-destructive`)
+      ?.textContent,
+  ).toBe("*");
+});
+test("switching grading tabs preserves zero and partial scores without saving or publishing", async () => {
+  render(editor());
+  expect(
+    screen
+      .getByRole("tab", { name: /Calificación manual/ })
+      .getAttribute("aria-selected"),
+  ).toBe("true");
+  fireEvent.change(score(2), { target: { value: "0" } });
+  reviewTab("automaticTab");
+  expect(publishButton().disabled).toBe(true);
+  expect(state.save).not.toHaveBeenCalled();
+  reviewTab("manualTab");
+  expect(score(2).value).toBe("0");
+  fireEvent.change(score(3), { target: { value: "4" } });
+  reviewTab("automaticTab");
+  expect(screen.getByText("60 / 100")).toBeTruthy();
+  fireEvent.click(publishButton());
+  await waitFor(() => expect(state.save).toHaveBeenCalledOnce());
+  expect(state.save.mock.calls[0][0]).toMatchObject({
+    publish: true,
+    scores: [
+      { questionId: q2, points: 0 },
+      { questionId: q3, points: 4 },
+    ],
+  });
+});
+test.each(["text", "single_choice"] as const)(
+  "only one grading tab is shown for a %s-only quiz",
+  (kind) => {
+    const review = makeReview();
+    review.questions = review.questions.filter(
+      (question) => question.kind === kind,
+    );
+    render(editor(review));
+    expect(screen.getAllByRole("tab")).toHaveLength(1);
+    expect(screen.getByRole("tab").getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab").textContent).toContain(
+      kind === "text"
+        ? es.courseQuizzes.review.manualTab
+        : es.courseQuizzes.review.automaticTab,
+    );
+    expect(screen.queryAllByRole("textbox", { name: /Puntaje/ })).toHaveLength(
+      kind === "text" ? 2 : 0,
+    );
+  },
+);
+test("incorrect selections show the student's answer and the full key, with options available on request", () => {
+  const review = makeReview();
+  review.questions[0] = {
+    _id: q1,
+    order: 0,
+    kind: "multiple_choice",
+    prompt: "Animales",
+    maxPoints: 2,
+    options: [
+      { id: "cat", label: "Gato" },
+      { id: "lion", label: "León" },
+      { id: "dog", label: "Perro" },
+    ],
+    correctOptionIds: ["cat", "dog"],
+  };
+  review.answers[0].answer = {
+    kind: "multiple_choice",
+    optionIds: ["cat", "lion"],
+  };
+  review.scores[0].points = 0;
+  render(editor(review));
+  reviewTab("automaticTab");
+  const panel = screen.getByRole("tabpanel");
+  expect(within(panel).getByText("Gato y León")).toBeTruthy();
+  expect(within(panel).getByText("Gato y Perro")).toBeTruthy();
+  expect(
+    within(panel).getByText(es.courseQuizzes.review.correctAnswers + ":"),
+  ).toBeTruthy();
+  expect(panel.querySelector('[data-slot="badge"]')).toBeNull();
+  expect(within(panel).queryByText("León")).toBeNull();
+  fireEvent.click(
+    within(panel).getByRole("button", { name: /Ver todas las opciones/ }),
+  );
+  expect(within(panel).getByText("León")).toBeTruthy();
+  expect(
+    within(panel)
+      .getByRole("button", { name: /Ocultar opciones/ })
+      .getAttribute("aria-expanded"),
+  ).toBe("true");
+});
+test("an unanswered choice shows its key without pretending the student selected it", () => {
+  const review = makeReview();
+  review.answers[0].answer = { kind: "single_choice", optionId: null };
+  review.scores[0].points = 0;
+  render(editor(review));
+  reviewTab("automaticTab");
+  expect(screen.getByText(es.courseQuizzes.unanswered)).toBeTruthy();
+  expect(screen.getByText(es.courseQuizzes.studentAnswer)).toBeTruthy();
+  expect(screen.getByText(es.courseQuizzes.correctAnswer + ":")).toBeTruthy();
+  expect(screen.getByText("Dos")).toBeTruthy();
+});
+test("a blank open answer keeps its zero score and never asks for a manual score", () => {
+  const review = makeReview();
+  review.answers[1].answer = { kind: "text", text: "   " };
+  review.scores[1].points = 0;
+  render(editor(review));
+  expect(screen.getAllByRole("textbox", { name: /Puntaje/ })).toHaveLength(1);
+  expect(screen.getByText("0 / 4")).toBeTruthy();
+  expect(screen.getByText(es.courseQuizzes.review.gradePending)).toBeTruthy();
+  expect(screen.getByText(es.courseQuizzes.unanswered)).toBeTruthy();
+});
+test("invalid manual scores identify the field and the allowed precision", () => {
+  render(editor());
+  fireEvent.change(score(2), { target: { value: "0.001" } });
+  expect(score(2).getAttribute("aria-invalid")).toBe("true");
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Ingresa un puntaje entre 0 y 4, con hasta 2 decimales.",
+  );
+  expect(score(2).getAttribute("aria-describedby")).toBe(
+    screen.getByRole("alert").id,
+  );
+  expect(
+    score(2)
+      .closest('[data-slot="input-group"]')
+      ?.parentElement?.contains(screen.getByRole("alert")),
+  ).toBe(true);
+  expect(publishButton().disabled).toBe(true);
+});
+test("the optional comment stays intact when collapsed and when switching tabs", async () => {
+  const review = savedReview(1, true).review;
+  review.comment = "Comentario previo";
+  render(editor(review, { ...makeGrade(), version: review.version }));
+  const label = es.courseQuizzes.review.comment;
+  fireEvent.change(screen.getByRole("textbox", { name: label }), {
+    target: { value: "Comentario actualizado" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: label }));
+  reviewTab("automaticTab");
+  fireEvent.click(screen.getByRole("button", { name: label }));
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: label }).value,
+  ).toBe("Comentario actualizado");
+  fireEvent.click(publishButton());
+  await waitFor(() => expect(state.save).toHaveBeenCalledOnce());
+  expect(state.save.mock.calls[0][0]).toMatchObject({
+    publish: true,
+    comment: "Comentario actualizado",
+  });
+});
+test("the general comment belongs to the shared footer, outside the question tabs and scroll area", () => {
+  render(editor());
+  const button = screen.getByRole("button", {
+    name: es.courseQuizzes.review.comment,
+  });
+  expect(button.closest('[data-slot="tabs"]')).toBeNull();
+  expect(button.closest(".overflow-y-auto")).toBeNull();
+  const footer = button.closest("form")!.lastElementChild!;
+  expect(footer.contains(button)).toBe(true);
+  expect(footer.contains(publishButton())).toBe(true);
+  expect(
+    screen.queryByRole("button", { name: /Historial|history/i }),
+  ).toBeNull();
+});
+test("a partial review cannot publish and never offers a draft action", () => {
   render(editor());
   fireEvent.change(score(2), { target: { value: "3" } });
   expect(screen.getByText(es.courseQuizzes.partialReviewHint)).toBeTruthy();
-  expect(hasLocalQuizReviewDraft("teacher", taskId)).toBe(true);
-  fireEvent.click(saveButton());
-  await waitFor(() => expect(state.save).toHaveBeenCalledTimes(1));
-  expect(state.save).toHaveBeenCalledWith(
-    expect.objectContaining({
-      taskId,
-      studentId,
-      expectedVersion: 0,
-      expectedSubmissionRevision: 1,
-      expectedGrading: grading,
-      scores: [
-        { questionId: q2, points: 3 },
-        { questionId: q3, points: null },
-      ],
-    }),
-  );
-  expect(state.publish).not.toHaveBeenCalled();
-  await waitFor(() => expect(sessionStorage.getItem(key)).toBeNull());
+  expect(screen.queryByRole("button", { name: /Guardar borrador/ })).toBeNull();
+  expect(publishButton().disabled).toBe(true);
+  fireEvent.submit(publishButton().closest("form")!);
+  expect(state.save).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem(key)).toBeNull();
 });
 test("a saved partial review cannot publish", () => {
   const { review, grade } = savedReview();
   render(editor(review, grade));
   expect(publishButton().disabled).toBe(true);
-  expect(saveButton().disabled).toBe(true);
-  expect(screen.getByText("Borrador privado")).toBeTruthy();
+  expect(
+    screen.getByText(es.courseQuizzes.reviewAwaitingPublication),
+  ).toBeTruthy();
 });
 test("publishes a complete saved review in one atomic review request", async () => {
   const { review, grade } = savedReview(1, true);
@@ -347,7 +506,6 @@ test.each(["-1", "5", "1.001"])(
     render(editor());
     fireEvent.change(score(2), { target: { value } });
     expect(score(2).getAttribute("aria-invalid")).toBe("true");
-    expect(saveButton().disabled).toBe(true);
     expect(publishButton().disabled).toBe(true);
   },
 );
@@ -357,33 +515,35 @@ test("unanswered text is zero without a grading input", async () => {
   );
   state.review!.scores[2].points = 0;
   render(editor());
-  expect(screen.getAllByRole("spinbutton")).toHaveLength(1);
+  expect(screen.getAllByRole("textbox", { name: /Puntaje/ })).toHaveLength(1);
   fireEvent.change(score(2), { target: { value: "3.25" } });
-  fireEvent.click(saveButton());
+  fireEvent.click(publishButton());
   await waitFor(() => expect(state.save).toHaveBeenCalled());
   expect(state.save.mock.calls[0][0].scores).toEqual([
     { questionId: q2, points: 3.25 },
     { questionId: q3, points: 0 },
   ]);
 });
-test("restores local edits when the panel is reopened", () => {
+test("leaving without publishing discards local edits when the panel is reopened", () => {
   const view = render(editor());
   fireEvent.change(score(2), { target: { value: "3" } });
   view.unmount();
   render(editor());
-  expect(score(2).value).toBe("3");
+  expect(score(2).value).toBe("");
+  expect(sessionStorage.getItem(key)).toBeNull();
   expect(publishButton().disabled).toBe(true);
 });
-test("preserves a failed save and retries the same operation", async () => {
+test("preserves a failed publication and retries the same operation", async () => {
   state.save.mockRejectedValueOnce(new Error("network"));
   render(editor());
   fireEvent.change(score(2), { target: { value: "3" } });
-  fireEvent.click(saveButton());
+  fireEvent.change(score(3), { target: { value: "4" } });
+  fireEvent.click(publishButton());
   await screen.findByRole("alert");
   const first = state.save.mock.calls[0][0];
   expect(score(2).value).toBe("3");
-  expect(sessionStorage.getItem(key)).not.toBeNull();
-  fireEvent.click(saveButton());
+  expect(sessionStorage.getItem(key)).toBeNull();
+  fireEvent.click(publishButton());
   await waitFor(() => expect(state.save).toHaveBeenCalledTimes(2));
   expect(state.save.mock.calls[1][0].operationId).toBe(first.operationId);
 });
@@ -396,37 +556,47 @@ test("concurrent saved changes preserve local work and require explicit recovery
   view.rerender(editor(remote, { ...makeGrade(), version: 1 }));
   expect(score(2).value).toBe("3");
   expect(score(2).readOnly).toBe(true);
-  expect(saveButton().disabled).toBe(true);
   fireEvent.click(
-    screen.getByRole("button", { name: "Conservar mi borrador" }),
+    screen.getByRole("button", { name: es.courseQuizzes.keepReviewChanges }),
   );
   expect(score(2).readOnly).toBe(false);
-  fireEvent.click(saveButton());
+  fireEvent.change(score(3), { target: { value: "4" } });
+  fireEvent.click(publishButton());
   await waitFor(() => expect(state.save).toHaveBeenCalled());
   expect(state.save.mock.calls[0][0].expectedVersion).toBe(1);
 });
-test("changed grading context cannot rebase a local draft", () => {
-  sessionStorage.setItem(key, JSON.stringify(localDraft()));
+test("changed grading context cannot rebase unpublished changes", () => {
+  const view = render(editor());
+  fireEvent.change(score(2), { target: { value: "3" } });
   const review = makeReview();
   review.grading = { ...grading, scaleMax: 5 };
-  render(editor(review));
+  view.rerender(editor(review));
   expect(
-    screen.queryByRole("button", { name: "Conservar mi borrador" }),
+    screen.queryByRole("button", { name: es.courseQuizzes.keepReviewChanges }),
   ).toBeNull();
-  expect(saveButton().disabled).toBe(true);
+  expect(publishButton().disabled).toBe(true);
   fireEvent.click(
     screen.getByRole("button", { name: "Cargar versión actual" }),
   );
   expect(score(2).value).toBe("");
-  expect(sessionStorage.getItem(key)).toBeNull();
 });
-test("recovered confirmed save clears the local draft without another mutation", async () => {
-  sessionStorage.setItem(key, JSON.stringify(localDraft()));
-  const { review, grade } = savedReview();
-  render(editor(review, grade));
-  await waitFor(() => expect(sessionStorage.getItem(key)).toBeNull());
-  expect(screen.queryByRole("alert")).toBeNull();
-  expect(state.save).not.toHaveBeenCalled();
+test("a confirmed publication clears local changes even if its response was lost", async () => {
+  state.save.mockRejectedValueOnce(new Error("response lost"));
+  const view = render(editor());
+  fireEvent.change(score(2), { target: { value: "3" } });
+  fireEvent.change(score(3), { target: { value: "4" } });
+  fireEvent.click(publishButton());
+  await screen.findByRole("alert");
+  const { review, grade } = savedReview(1, true);
+  grade.published = grade.draft;
+  grade.draft = null;
+  view.rerender(editor(review, grade));
+  await waitFor(() => expect(publishButton().disabled).toBe(true));
+  expect(score(2).value).toBe("3");
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  const beforeUnload = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(beforeUnload);
+  expect(beforeUnload.defaultPrevented).toBe(false);
 });
 test("waits for matching reactive grade and review versions before publishing", () => {
   const { review, grade } = savedReview(2, true);
@@ -463,11 +633,32 @@ test("published totals stay visible while a new private review is edited", () =>
   grade.published = { ...grade.draft!, points: 9 };
   grade.draft = null;
   render(editor(review, grade));
-  expect(screen.getAllByText("90 / 100")).toHaveLength(2);
+  expect(screen.getAllByText("90 / 100")).toHaveLength(1);
   fireEvent.change(score(2), { target: { value: "2" } });
   expect(screen.getByText("90 / 100")).toBeTruthy();
   expect(screen.getByText("80 / 100")).toBeTruthy();
   expect(publishButton().disabled).toBe(false);
+});
+test("editing only the comment does not repeat the same published grade", async () => {
+  const { review, grade } = savedReview(1, true);
+  grade.published = grade.draft;
+  grade.draft = null;
+  render(editor(review, grade));
+  fireEvent.click(
+    screen.getByRole("button", { name: es.courseQuizzes.review.comment }),
+  );
+  fireEvent.change(
+    screen.getByRole("textbox", { name: es.courseQuizzes.review.comment }),
+    { target: { value: "Buen procedimiento" } },
+  );
+  expect(screen.getAllByText("90 / 100")).toHaveLength(1);
+  expect(screen.queryByText(es.courseQuizzes.publishedGrade)).toBeNull();
+  fireEvent.click(publishButton());
+  await waitFor(() => expect(state.save).toHaveBeenCalledOnce());
+  expect(state.save.mock.calls[0][0]).toMatchObject({
+    publish: true,
+    comment: "Buen procedimiento",
+  });
 });
 test("publication retry keeps its operation ID", async () => {
   state.save.mockRejectedValueOnce(new Error("network"));
@@ -507,8 +698,8 @@ test("global close displays keys and published breakdown without editing control
     ),
   );
   expect(screen.getByText(es.courseQuizzes.correctAnswer)).toBeTruthy();
-  expect(screen.getByText("Puntaje: 3 / 4")).toBeTruthy();
-  expect(screen.queryByRole("spinbutton")).toBeNull();
+  expect(screen.getByText("3 / 4")).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: /Puntaje/ })).toBeNull();
   expect(state.queries.at(-1)?.args).toEqual({ taskId });
 });
 
@@ -532,13 +723,12 @@ test("multiple choice review shows every selection and key and never exposes a g
     answer: { kind: "multiple_choice", optionIds: ["dog", "cat"] },
   };
   const s = render(editor());
-  expect(screen.getAllByRole("spinbutton")).toHaveLength(2);
+  expect(screen.getAllByRole("textbox", { name: /Puntaje/ })).toHaveLength(2);
   expect(screen.queryByText("Gato")).toBeNull();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Ver pregunta automática 1" }),
-  );
-  expect(screen.getAllByText(es.courseQuizzes.selectedAnswer)).toHaveLength(2);
-  expect(screen.getAllByText(es.courseQuizzes.correct)).toHaveLength(2);
+  reviewTab("automaticTab");
+  expect(screen.getByText("Gato y Perro")).toBeTruthy();
+  expect(screen.queryByText(es.courseQuizzes.review.correctAnswers)).toBeNull();
+  expect(screen.queryByRole("textbox", { name: /Puntaje/ })).toBeNull();
   s.unmount();
   render(
     wrap(
@@ -548,19 +738,68 @@ test("multiple choice review shows every selection and key and never exposes a g
       />,
     ),
   );
-  expect(
-    within(screen.getByText("Animales domésticos").closest("li")!).getAllByText(
-      es.courseQuizzes.yourAnswer,
-    ),
-  ).toHaveLength(2);
-  expect(screen.getAllByText(es.courseQuizzes.correctAnswer)).toHaveLength(2);
-  expect(screen.queryByRole("spinbutton")).toBeNull();
+  const row = screen.getByText("Animales domésticos").closest("li")!;
+  expect(within(row).getByText(es.courseQuizzes.yourAnswer)).toBeTruthy();
+  expect(within(row).getByText("Gato y Perro")).toBeTruthy();
+  expect(within(row).getByText(es.courseQuizzes.correctAnswer)).toBeTruthy();
+  expect(row.querySelector('[data-slot="badge"]')).toBeNull();
+  fireEvent.click(
+    within(row).getByRole("button", { name: /Ver todas las opciones/ }),
+  );
+  expect(within(row).getByText("Gato")).toBeTruthy();
+  expect(within(row).getByText("Perro")).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: /Puntaje/ })).toBeNull();
 });
-test("at close unpublished manual results show pending scores, never private draft scores", () => {
-  state.review!.scores = state.review!.scores.map((score) => ({
-    ...score,
-    points: null,
-  }));
+test("student results keep attempt order, question scores and long written answers without grading controls", () => {
+  const review = savedReview(1, true).review;
+  review.questions.reverse();
+  const text =
+    "Primero sumé dos unidades.\nDespués comprobé el resultado con una resta.";
+  review.answers[2].answer = { kind: "text", text };
+  render(wrap(<CourseQuizReviewQuestions review={review} />));
+  const row = screen.getByText("Explica la resta").closest("li")!;
+  expect(row.value).toBe(1);
+  expect(
+    within(row).getByText(text, { normalizer: (value) => value }),
+  ).toBeTruthy();
+  expect(within(row).getByText("4 / 4")).toBeTruthy();
+  expect(within(row).getByText(es.courseQuizzes.yourAnswer)).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: /Puntaje/ })).toBeNull();
+  expect(screen.queryByRole("tablist")).toBeNull();
+});
+test("student incorrect multiple selection displays the complete key once and a zero score", () => {
+  const review = makeReview();
+  review.questions[0] = {
+    _id: q1,
+    order: 0,
+    kind: "multiple_choice",
+    prompt: "Animales domésticos",
+    maxPoints: 2,
+    options: [
+      { id: "cat", label: "Gato" },
+      { id: "lion", label: "León" },
+      { id: "dog", label: "Perro" },
+    ],
+    correctOptionIds: ["cat", "dog"],
+  };
+  review.answers[0].answer = {
+    kind: "multiple_choice",
+    optionIds: ["cat", "lion"],
+  };
+  review.scores[0].points = 0;
+  render(wrap(<CourseQuizReviewQuestions review={review} />));
+  const row = screen.getByText("Animales domésticos").closest("li")!;
+  expect(within(row).getByText("Gato y León")).toBeTruthy();
+  expect(within(row).getByText("Gato y Perro")).toBeTruthy();
+  expect(
+    within(row).getByText(es.courseQuizzes.review.incorrectAnswer),
+  ).toBeTruthy();
+  expect(within(row).getByText("0 / 2")).toBeTruthy();
+  expect(row.querySelector('[data-slot="badge"]')).toBeNull();
+  expect(screen.queryByRole("textbox", { name: /Puntaje/ })).toBeNull();
+});
+test("at close unpublished results hide all answers, keys and scores behind one pending message", () => {
+  state.review = null;
   render(
     wrap(
       <CourseQuizResults
@@ -569,9 +808,13 @@ test("at close unpublished manual results show pending scores, never private dra
       />,
     ),
   );
-  expect(screen.getAllByText("Pendiente de calificación")).toHaveLength(3);
-  expect(screen.getByText(es.courseQuizzes.correctAnswer)).toBeTruthy();
-  expect(screen.queryByText("Puntaje: 2 / 2")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe(
+    es.courseQuizzes.gradePending,
+  );
+  expect(screen.queryByRole("list")).toBeNull();
+  expect(screen.queryByRole("heading")).toBeNull();
+  expect(screen.queryByText(es.courseQuizzes.correctAnswer)).toBeNull();
+  expect(screen.queryByText("2 / 2")).toBeNull();
 });
 test("loading results do not show stale keys", () => {
   state.review = undefined;
@@ -605,31 +848,16 @@ test.each([
     ),
   );
   expect(
-    screen.getByRole("button", { name: messages.courseQuizzes.saveReview }),
+    screen.getByRole("button", { name: messages.grading.publish }),
   ).toBeTruthy();
 });
-test("draft scan is scoped to the signed-in teacher and task", () => {
-  sessionStorage.setItem(key, JSON.stringify(localDraft()));
-  expect(hasLocalQuizReviewDraft("teacher", "quiz")).toBe(true);
-  expect(hasLocalQuizReviewDraft("another", "quiz")).toBe(false);
-  expect(hasLocalQuizReviewDraft("teacher", "another")).toBe(false);
-});
-test.each([
-  "invalid-json",
-  JSON.stringify(localDraft({ scores: { q2: 3 } })),
-  JSON.stringify(localDraft({ grading: { ...grading, decimalPlaces: 5 } })),
-])("unreadable or invalid local draft does not block publishing", (raw) => {
-  sessionStorage.setItem(key, raw);
-  expect(hasLocalQuizReviewDraft("teacher", "quiz")).toBe(false);
-});
-
 test("individual review uses the attempt order and saves manual points by question ID", async () => {
   state.review!.questions.reverse();
   render(editor());
   expect(score(1).value).toBe("");
   fireEvent.change(score(1), { target: { value: "1" } });
   fireEvent.change(score(2), { target: { value: "3" } });
-  fireEvent.click(saveButton());
+  fireEvent.click(publishButton());
   await waitFor(() => expect(state.save).toHaveBeenCalledOnce());
   expect(state.save.mock.calls[0][0].scores).toEqual([
     { questionId: q3, points: 1 },
@@ -642,13 +870,18 @@ test.each(["teacher", "student"] as const)(
   (audience) => {
     const s = render(
       wrap(
-        <CourseQuizReviewQuestions
-          review={state.review!}
-          audience={audience}
-        />,
+        audience === "student" ? (
+          <CourseQuizReviewQuestions review={state.review!} />
+        ) : (
+          <CourseQuizTeacherQuestions
+            review={state.review!}
+            onTabChange={vi.fn()}
+            editor={{ scores: {}, readOnly: false, onChange: vi.fn() }}
+          />
+        ),
       ),
     );
-    const prompt = screen.getByText("Escoge el número");
+    const prompt = screen.getByText("Explica la suma");
     const range = document.createRange();
     range.selectNodeContents(prompt);
     const selection = window.getSelection()!;
@@ -692,10 +925,12 @@ test("prepared grades show a scheduled status until the server releases them", (
   grade.draft = null;
   grade.availableAt = 5000;
   const view = render(editor(review, grade));
-  expect(screen.getByText(es.courseQuizzes.preparedGrade)).toBeTruthy();
-  expect(screen.getByText(es.courseQuizzes.gradeScheduled)).toBeTruthy();
+  expect(screen.queryByText(es.courseQuizzes.preparedGrade)).toBeNull();
+  expect(screen.getByText(es.courseQuizzes.review.scheduled)).toBeTruthy();
   expect(
-    screen.getByText(/La nota se mostrará automáticamente al cierre/),
+    screen.getByText(
+      /La calificación y las respuestas correctas se mostrarán al cerrar el quiz/,
+    ),
   ).toBeTruthy();
   expect(screen.queryByText(es.courseQuizzes.publishedGrade)).toBeNull();
   expect(
@@ -704,7 +939,114 @@ test("prepared grades show a scheduled status until the server releases them", (
     }).disabled,
   ).toBe(true);
   view.rerender(editor(review, { ...grade, availableAt: undefined }));
-  expect(screen.getByText(es.courseQuizzes.publishedGrade)).toBeTruthy();
+  expect(screen.queryByText(es.courseQuizzes.publishedGrade)).toBeNull();
   expect(screen.getByText(es.courseQuizzes.gradePublished)).toBeTruthy();
-  expect(screen.queryByText(es.courseQuizzes.gradeScheduled)).toBeNull();
+  expect(screen.queryByText(es.courseQuizzes.review.scheduled)).toBeNull();
+});
+
+test.each([false, true])(
+  "browser back asks before discarding unpublished changes (leave: %s)",
+  (leave) => {
+    const navigation = new EventTarget();
+    vi.stubGlobal("navigation", navigation);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(leave);
+    const view = render(editor());
+    const clean = new Event("navigate", { cancelable: true });
+    Object.assign(clean, { navigationType: "traverse" });
+    navigation.dispatchEvent(clean);
+    expect(confirm).not.toHaveBeenCalled();
+    fireEvent.change(score(2), { target: { value: "3" } });
+    const back = new Event("navigate", { cancelable: true });
+    Object.assign(back, { navigationType: "traverse" });
+    navigation.dispatchEvent(back);
+    expect(confirm).toHaveBeenCalledWith(
+      es.courseQuizzes.leaveReviewDescription,
+    );
+    expect(back.defaultPrevented).toBe(!leave);
+    expect(score(2).value).toBe("3");
+    view.unmount();
+    const unmounted = new Event("navigate", { cancelable: true });
+    Object.assign(unmounted, { navigationType: "traverse" });
+    navigation.dispatchEvent(unmounted);
+    expect(confirm).toHaveBeenCalledOnce();
+    vi.unstubAllGlobals();
+  },
+);
+
+test("score fields have no native increments and keep focus and value when scrolling or pressing arrows", () => {
+  render(editor());
+  const input = score(2);
+  expect(input.type).toBe("text");
+  expect(input.inputMode).toBe("decimal");
+  fireEvent.change(input, { target: { value: "3" } });
+  input.focus();
+  fireEvent.wheel(input, { deltaY: 120 });
+  fireEvent.keyDown(input, { key: "ArrowUp" });
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  expect(input.value).toBe("3");
+  expect(document.activeElement).toBe(input);
+  expect(state.save).not.toHaveBeenCalled();
+});
+test.each(["3.25", "3,25"])(
+  "typed decimal score %s is preserved when publishing",
+  async (value) => {
+    render(editor());
+    fireEvent.change(score(2), { target: { value } });
+    expect(score(2).value).toBe("3.25");
+    fireEvent.change(score(3), { target: { value: "4" } });
+    fireEvent.click(publishButton());
+    await waitFor(() => expect(state.save).toHaveBeenCalledOnce());
+    expect(state.save.mock.calls[0][0].scores).toEqual([
+      { questionId: q2, points: 3.25 },
+      { questionId: q3, points: 4 },
+    ]);
+  },
+);
+test.each(["text", "0x2", "1e2"])(
+  "score fields reject non-decimal notation: %s",
+  (value) => {
+    render(editor());
+    fireEvent.change(score(2), { target: { value: "2" } });
+    fireEvent.change(score(2), { target: { value } });
+    expect(score(2).value).toBe("2");
+  },
+);
+
+test("editing a published score preserves a decimal separator until its fraction is typed", async () => {
+  const { review, grade } = savedReview(1, true);
+  grade.published = grade.draft;
+  grade.draft = null;
+  render(editor(review, grade));
+  expect(score(2).value).toBe("3");
+  fireEvent.change(score(2), { target: { value: "3." } });
+  expect(score(2).value).toBe("3.");
+  fireEvent.change(score(2), { target: { value: "3.5" } });
+  expect(score(2).value).toBe("3.5");
+  fireEvent.click(publishButton());
+  await waitFor(() => expect(state.save).toHaveBeenCalledOnce());
+  expect(state.save.mock.calls[0][0].scores).toContainEqual({
+    questionId: q2,
+    points: 3.5,
+  });
+});
+test("editing a published comment preserves the space needed to append another word", async () => {
+  const { review, grade } = savedReview(1, true);
+  review.comment = "Buen trabajo";
+  grade.published = { ...grade.draft!, comment: review.comment };
+  grade.draft = null;
+  render(editor(review, grade));
+  const comment = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: es.courseQuizzes.review.comment,
+  });
+  fireEvent.change(comment, { target: { value: "Buen trabajo " } });
+  expect(comment.value).toBe("Buen trabajo ");
+  fireEvent.change(comment, {
+    target: { value: "Buen trabajo con las sumas" },
+  });
+  expect(comment.value).toBe("Buen trabajo con las sumas");
+  fireEvent.click(publishButton());
+  await waitFor(() => expect(state.save).toHaveBeenCalledOnce());
+  expect(state.save.mock.calls[0][0].comment).toBe(
+    "Buen trabajo con las sumas",
+  );
 });
