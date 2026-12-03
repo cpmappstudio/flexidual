@@ -216,39 +216,38 @@ function scheduledTask() {
   });
 }
 
-test.each(["create", "update"] as const)(
-  "%s sends a non-default category and reopens it without losing the selection",
-  async (operation) => {
-    const task =
-      operation === "update"
-        ? publishedTask({ gradingCategory: "quiz", updatedAt: 17 })
-        : undefined;
-    const view = renderEditor(task);
-    if (!task) fillChoice();
-    fireEvent.keyDown(
-      screen.getByRole("combobox", { name: es.grading.weights.category }),
-      { key: "Enter" },
-    );
-    fireEvent.click(
-      await screen.findByRole("option", {
-        name: es.grading.weights.categories.assignment,
-      }),
-    );
-    submit();
-    const mutation = operation === "create" ? state.create : state.update;
-    await waitFor(() => expect(mutation).toHaveBeenCalledOnce());
-    const saved = mutation.mock.calls[0][0];
-    expect(saved).toMatchObject({
-      gradingCategory: "assignment",
-      ...(operation === "update" && { expectedUpdatedAt: 17 }),
-    });
-    view.unmount();
-    renderEditor(publishedTask({ gradingCategory: saved.gradingCategory }));
+test("new quizzes use their category without asking for it", async () => {
+  renderEditor();
+  expect(
+    screen.queryByRole("combobox", { name: es.grading.weights.category }),
+  ).toBeNull();
+  fillChoice();
+  submit();
+  await waitFor(() => expect(state.create).toHaveBeenCalledOnce());
+  expect(state.create).toHaveBeenCalledWith(
+    expect.objectContaining({ gradingCategory: "quiz" }),
+  );
+});
+
+test.each([undefined, "quiz", "assignment"] as const)(
+  "editing a quiz preserves its saved category: %s",
+  async (gradingCategory) => {
+    renderEditor(publishedTask({ gradingCategory, updatedAt: 17 }));
     expect(
-      screen.getByRole("combobox", {
+      screen.queryByRole("combobox", {
         name: es.grading.weights.category,
-      }).textContent,
-    ).toContain(es.grading.weights.categories.assignment);
+      }),
+    ).toBeNull();
+    fireEvent.change(screen.getByLabelText(/Título/), {
+      target: { value: "Quiz actualizado" },
+    });
+    submit();
+    await waitFor(() => expect(state.update).toHaveBeenCalledOnce());
+    expect(state.update.mock.calls[0][0]).toMatchObject({
+      title: "Quiz actualizado",
+      expectedUpdatedAt: 17,
+    });
+    expect(state.update.mock.calls[0][0]).not.toHaveProperty("gradingCategory");
   },
 );
 

@@ -209,7 +209,6 @@
       "reload": "Cargar ponderación actual",
       "category": "Categoría de evaluación",
       "unclassified": "Sin clasificar",
-      "categoryHint": "La categoría determina qué ponderación se aplica en reportes, independientemente del formato de la actividad. Las actividades existentes no se clasifican automáticamente.",
       "categoryLocked": "Esta actividad ya tiene evaluaciones. No se puede cambiar la categoría asignada.",
       "categoryChanged": "La actividad cambió mientras editabas su categoría. Ábrela de nuevo para cargar la versión actual."
     },
