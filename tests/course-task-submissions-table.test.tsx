@@ -451,7 +451,7 @@ test("bulk publication uses all server drafts and blocks when a visible grade is
   });
 });
 
-test("shows every relevant empty assignment field explicitly", () => {
+test("shows relevant empty assignment fields without an empty instructions block", () => {
   render(
     <CourseTaskDetail
       classId={"class-id" as Id<"classes">}
@@ -462,7 +462,8 @@ test("shows every relevant empty assignment field explicitly", () => {
     />,
   );
 
-  expect(screen.getByText("noDescription")).toBeTruthy();
+  expect(screen.queryByText("noDescription")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "instructions" })).toBeNull();
   expect(screen.getByText("availableFrom")).toBeTruthy();
   expect(screen.getByText("800")).toBeTruthy();
   expect(screen.queryByText("publishedOn")).toBeNull();

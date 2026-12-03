@@ -502,8 +502,8 @@ function QuizAttempt({ task, timeZone, userId }: Props & { userId: string }) {
         </>
       ) : !attempt ? (
         <>
-          <CourseTaskSummary task={task} timeZone={timeZone} />
           <CourseQuizInstructions description={task.description} />
+          <CourseTaskSummary task={task} timeZone={timeZone} />
           <p className="text-sm">
             {t(blockedStart ? "quizClosed" : "startRules")}
           </p>

@@ -124,7 +124,7 @@ export const create = mutation({
       title,
       description,
       grading,
-      gradingCategory: args.gradingCategory,
+      gradingCategory: args.gradingCategory ?? "quiz",
       availableAt: args.availableAt,
       dueAt: args.dueAt,
       availabilitySortAt: args.availableAt,

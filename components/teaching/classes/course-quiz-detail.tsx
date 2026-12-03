@@ -37,9 +37,9 @@ export function CourseQuizDetail({
       </div>
       {canManage ? (
         <>
+          <CourseQuizInstructions description={task.description} />
           <CourseTaskSummary task={task} timeZone={timeZone} canManage />
           {children}
-          <CourseQuizInstructions description={task.description} collapsible />
         </>
       ) : (
         <CourseQuizStudent task={task} timeZone={timeZone} />

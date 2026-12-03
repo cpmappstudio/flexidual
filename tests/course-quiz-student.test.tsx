@@ -245,7 +245,6 @@ afterEach(() => {
 test("does not start or expose questions until the student explicitly begins", async () => {
   setup();
   expect(screen.getByText(es.courseQuizzes.startRules)).toBeTruthy();
-  expect(screen.getByText(es.courseQuizzes.startNearClosingHint)).toBeTruthy();
   expect(screen.queryByText(es.courseQuizzes.unansweredScoreHint)).toBeNull();
   fireEvent.click(
     screen.getByRole("button", { name: es.courseQuizzes.scoringRulesTitle }),
@@ -264,7 +263,6 @@ test("does not start or expose questions until the student explicitly begins", a
   expect(
     screen.queryByRole("button", { name: es.courseQuizzes.scoringRulesTitle }),
   ).toBeNull();
-  expect(screen.queryByText(es.courseQuizzes.startNearClosingHint)).toBeNull();
   expect(screen.getByRole("timer").textContent).toBe("10:00");
   expect(textAnswer()).toBeTruthy();
 });
@@ -273,6 +271,13 @@ test("teacher instructions are shown only before starting the quiz", async () =>
   const description = "Explica tus procedimientos con tus propias palabras.";
   setup({ ...task, description });
   expect(screen.getByText(description)).toBeTruthy();
+  expect(
+    screen.getByText(description).compareDocumentPosition(
+      screen.getByRole("heading", {
+        name: es.courseTasks.datesAndAvailability,
+      }),
+    ) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   fireEvent.click(
     screen.getByRole("button", { name: es.courseQuizzes.startQuiz }),
   );
@@ -776,9 +781,6 @@ test.each([
       screen.getByRole("button", { name: messages.courseQuizzes.startQuiz }),
     ).toBeTruthy();
     expect(screen.getByText(messages.courseQuizzes.startRules)).toBeTruthy();
-    expect(
-      screen.getByText(messages.courseQuizzes.startNearClosingHint),
-    ).toBeTruthy();
     fireEvent.click(
       screen.getByRole("button", {
         name: messages.courseQuizzes.scoringRulesTitle,

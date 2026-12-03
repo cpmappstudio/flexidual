@@ -134,7 +134,7 @@ function renderPublishedEditor(overrides: Partial<Doc<"courseTasks">> = {}) {
 }
 
 test.each(["create", "update"] as const)(
-  "%s sends a non-default category and reopens it without losing the selection",
+  "%s defaults new assignments and preserves category editing for existing tasks",
   async (operation) => {
     const grading = { maxPoints: 100, scaleMax: 100, decimalPlaces: 2 };
     const view =
@@ -145,12 +145,16 @@ test.each(["create", "update"] as const)(
             gradingCategory: "assignment",
             updatedAt: 17,
           });
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "category" }), {
-      key: "Enter",
-    });
-    fireEvent.click(
-      await screen.findByRole("option", { name: "categories.quiz" }),
-    );
+    if (operation === "create") {
+      expect(screen.queryByRole("combobox", { name: "category" })).toBeNull();
+    } else {
+      fireEvent.keyDown(screen.getByRole("combobox", { name: "category" }), {
+        key: "Enter",
+      });
+      fireEvent.click(
+        await screen.findByRole("option", { name: "categories.quiz" }),
+      );
+    }
     fireEvent.click(
       screen.getByRole("button", {
         name: operation === "create" ? "publish" : "save",
@@ -161,7 +165,7 @@ test.each(["create", "update"] as const)(
     await waitFor(() => expect(mutation).toHaveBeenCalledOnce());
     const saved = mutation.mock.calls[0][0];
     expect(saved).toMatchObject({
-      gradingCategory: "quiz",
+      gradingCategory: operation === "create" ? "assignment" : "quiz",
       ...(operation === "update" && { expectedUpdatedAt: 17 }),
     });
     view.unmount();
@@ -171,7 +175,7 @@ test.each(["create", "update"] as const)(
     });
     expect(
       screen.getByRole("combobox", { name: "category" }).textContent,
-    ).toContain("categories.quiz");
+    ).toContain(`categories.${saved.gradingCategory}`);
   },
 );
 

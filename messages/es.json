@@ -41,7 +41,6 @@
     "durationLabel": "Duración (minutos)",
     "previewQuiz": "Vista previa del quiz",
     "startRules": "Un intento, sin pausas. Responde todas las preguntas. Al agotarse el tiempo o cerrar el quiz, se entrega automáticamente lo guardado.",
-    "startNearClosingHint": "Si empiezas cerca del cierre, tendrás menos tiempo.",
     "scoringRulesTitle": "Cómo se califica",
     "unansweredScoreHint": "Las preguntas sin responder valen cero.",
     "multipleChoiceScoringHint": "Selección múltiple: solo puntúa si marcas todas las respuestas correctas y ninguna incorrecta.",

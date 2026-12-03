@@ -41,7 +41,6 @@
     "durationLabel": "Duration (minutes)",
     "previewQuiz": "Quiz preview",
     "startRules": "One attempt, no pauses. Answer every question. Your saved answers are submitted when time runs out or the quiz closes.",
-    "startNearClosingHint": "Starting near closing gives you less time.",
     "scoringRulesTitle": "How scoring works",
     "unansweredScoreHint": "Unanswered questions score zero.",
     "multipleChoiceScoringHint": "Multiple selection: you earn credit only when you select all correct answers and no incorrect ones.",

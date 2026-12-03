@@ -309,7 +309,7 @@ export const create = mutation({
     const grading = await resolveTaskGrading(ctx, course, args.grading);
     const gradingCategory = await resolveTaskGradingCategory(
       ctx,
-      args.gradingCategory,
+      args.gradingCategory ?? (grading ? "assignment" : undefined),
       grading !== undefined,
     );
     const title = args.title.trim();

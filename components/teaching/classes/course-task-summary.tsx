@@ -16,7 +16,6 @@ export function CourseTaskSummary({
 }) {
   const t = useTranslations("courseTasks");
   const quizT = useTranslations("courseQuizzes");
-  const weightsT = useTranslations("grading.weights");
   const format = useFormatter();
   const date = (value: number | undefined, fallback: string) =>
     value === undefined
@@ -26,12 +25,7 @@ export function CourseTaskSummary({
           timeStyle: "short",
           timeZone,
         });
-  const facts: {
-    label: string;
-    value: string | number;
-    icon: typeof CalendarClock;
-    hint?: string;
-  }[] = [
+  const facts = [
     {
       label: t("availableFrom"),
       value: date(task.releasedAt ?? task.availableAt, t("noStartDate")),
@@ -48,7 +42,6 @@ export function CourseTaskSummary({
             label: quizT("durationLabel"),
             value: task.quiz?.durationMinutes ?? "—",
             icon: Clock3,
-            hint: canManage ? undefined : quizT("startNearClosingHint"),
           },
           {
             label: quizT("questionCount"),
@@ -72,19 +65,11 @@ export function CourseTaskSummary({
   ];
   return (
     <section className="space-y-4">
-      {task.grading && (
-        <p className="text-sm text-muted-foreground">
-          <span className="font-medium">{weightsT("category")}: </span>
-          {task.gradingCategory
-            ? weightsT(`categories.${task.gradingCategory}`)
-            : weightsT("unclassified")}
-        </p>
-      )}
       <h3 className="font-semibold text-foreground">
         {t("datesAndAvailability")}
       </h3>
       <dl className="grid gap-y-4 sm:grid-cols-2">
-        {facts.map(({ label, value, icon: Icon, hint }) => (
+        {facts.map(({ label, value, icon: Icon }) => (
           <div key={label} className="flex min-w-0 items-start gap-2 py-1">
             <span
               className="flex size-9 shrink-0 items-center justify-center"
@@ -98,11 +83,6 @@ export function CourseTaskSummary({
               </dt>
               <dd className="break-words text-sm font-semibold text-foreground">
                 {value}
-                {hint && (
-                  <p className="mt-1 text-xs font-normal text-muted-foreground">
-                    {hint}
-                  </p>
-                )}
               </dd>
             </div>
           </div>

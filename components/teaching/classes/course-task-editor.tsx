@@ -397,11 +397,13 @@ export function CourseTaskEditor({
                     <p className="text-xs text-muted-foreground">
                       {gradingT("configurationHint")}
                     </p>
-                    <GradingCategoryField
-                      value={gradingCategory}
-                      onChangeAction={setGradingCategory}
-                      disabled={saving}
-                    />
+                    {task && (
+                      <GradingCategoryField
+                        value={gradingCategory}
+                        onChangeAction={setGradingCategory}
+                        disabled={saving}
+                      />
+                    )}
                   </>
                 )}
               </div>

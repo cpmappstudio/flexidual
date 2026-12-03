@@ -568,14 +568,16 @@ export function CourseQuizEditor({
                     <h3 className="text-sm font-semibold">
                       {t("generalInformation")}
                     </h3>
-                    <GradingCategoryField
-                      value={gradingCategory}
-                      onChangeAction={(category) => {
-                        setGradingCategory(category);
-                        setDirty(true);
-                      }}
-                      disabled={disabled}
-                    />
+                    {task && (
+                      <GradingCategoryField
+                        value={gradingCategory}
+                        onChangeAction={(category) => {
+                          setGradingCategory(category);
+                          setDirty(true);
+                        }}
+                        disabled={disabled}
+                      />
+                    )}
                     <TaskContentFields
                       quiz
                       titleError={

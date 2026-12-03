@@ -135,17 +135,16 @@ export function CourseTaskDetail({
           onEdit={() => onEdit(task, materials)}
           onDelete={() => onDelete(task)}
         />
-        <div className="min-w-0 space-y-1">
-          <h3 className="font-semibold text-foreground">{t("instructions")}</h3>
-          <p
-            className={cn(
-              "whitespace-pre-wrap break-words text-sm leading-relaxed [overflow-wrap:anywhere]",
-              !task.description && "text-muted-foreground",
-            )}
-          >
-            {task.description || t("noDescription")}
-          </p>
-        </div>
+        {!!task.description?.trim() && (
+          <div className="min-w-0 space-y-1">
+            <h3 className="font-semibold text-foreground">
+              {t("instructions")}
+            </h3>
+            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed [overflow-wrap:anywhere]">
+              {task.description}
+            </p>
+          </div>
+        )}
       </section>
 
       <CourseTaskSummary
