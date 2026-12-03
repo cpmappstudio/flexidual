@@ -614,6 +614,15 @@ test.each(Array.from({ length: 16 }, (_, mask) => mask))(
       .filter((_, index) => mask & (1 << index))
       .map(({ id }) => id);
     await s.student.mutation(api.courseQuizzes.start, { taskId: s.taskId });
+    if (!optionIds.length) {
+      await expect(
+        s.student.mutation(api.courseQuizzes.submit, {
+          taskId: s.taskId,
+          answers: [multipleAnswer(s.definition.questions[0]._id, optionIds)],
+        }),
+      ).rejects.toThrow("QUIZ_ANSWERS_REQUIRED");
+      vi.setSystemTime(NOW + 30 * MINUTE);
+    }
     await s.student.mutation(api.courseQuizzes.submit, {
       taskId: s.taskId,
       answers: [multipleAnswer(s.definition.questions[0]._id, optionIds)],
@@ -1118,7 +1127,10 @@ test("extending closing rechecks old callbacks without resetting the individual 
   const s = await setup({ dueAt: NOW + 10 * MINUTE, durationMinutes: 30 });
   await s.student.mutation(api.courseQuizzes.start, { taskId: s.taskId });
   await s.classmate.mutation(api.courseQuizzes.start, { taskId: s.taskId });
-  await s.classmate.mutation(api.courseQuizzes.submit, { taskId: s.taskId });
+  await s.classmate.mutation(api.courseQuizzes.submit, {
+    taskId: s.taskId,
+    answers: [choice(s.definition.questions[0]._id, "b")],
+  });
   await s.teacher.mutation(api.courseTasks.update, {
     taskId: s.taskId,
     dueAt: NOW + HOUR,
@@ -1361,7 +1373,10 @@ test("review rejects forged scores and stale writes, while retries preserve the 
   ).rejects.toThrow("QUIZ_NOT_SUBMITTED");
   await s.student.mutation(api.courseQuizzes.submit, {
     taskId: s.taskId,
-    answers: [textAnswer(s.definition.questions[1]._id)],
+    answers: [
+      choice(s.definition.questions[0]._id, "b"),
+      textAnswer(s.definition.questions[1]._id),
+    ],
   });
   const id = s.definition.questions[1]._id;
   for (const scores of [
@@ -1411,9 +1426,10 @@ test("review rejects forged scores and stale writes, while retries preserve the 
   ).rejects.toThrow("TASK_GRADING_CHANGED");
 });
 
-test("blank text scores zero and still follows manual publication", async () => {
-  const s = await setup({ questions: [TEXT] });
+test("blank text at expiry scores zero and still follows manual publication", async () => {
+  const s = await setup({ questions: [TEXT], durationMinutes: 1 });
   await s.student.mutation(api.courseQuizzes.start, { taskId: s.taskId });
+  vi.setSystemTime(NOW + MINUTE);
   await s.student.mutation(api.courseQuizzes.submit, { taskId: s.taskId });
   expect(
     (await s.student.query(api.courseTaskGrades.get, { taskId: s.taskId }))
@@ -1436,7 +1452,10 @@ test("publication revalidates stored quiz totals and automatic scores, individua
   await s.student.mutation(api.courseQuizzes.start, { taskId: s.taskId });
   await s.student.mutation(api.courseQuizzes.submit, {
     taskId: s.taskId,
-    answers: [textAnswer(s.definition.questions[1]._id)],
+    answers: [
+      choice(s.definition.questions[0]._id, "b"),
+      textAnswer(s.definition.questions[1]._id),
+    ],
   });
   const version = await s.teacher.mutation(api.courseQuizzes.saveReview, {
     ...s.reviewArgs,
@@ -1480,7 +1499,10 @@ test("deleting an ungraded quiz cleans questions, answers and scheduled attempts
   await s.student.mutation(api.courseQuizzes.start, { taskId: s.taskId });
   await s.student.mutation(api.courseQuizzes.saveAnswers, {
     taskId: s.taskId,
-    answers: [textAnswer(s.definition.questions[1]._id)],
+    answers: [
+      choice(s.definition.questions[0]._id, "b"),
+      textAnswer(s.definition.questions[1]._id),
+    ],
   });
   const recipientId = (await s.recipient())!._id;
   await s.teacher.mutation(api.courseTasks.remove, { taskId: s.taskId });
@@ -2558,14 +2580,24 @@ test.each([
 ])(
   "$name results require teacher publication after closing, independently for each student",
   async ({ questions, answered }) => {
-    const s = await setup({ questions });
+    const s = await setup({ questions, durationMinutes: 1 });
     const textId = s.definition.questions.find((q) => q.kind === "text")!._id;
     for (const actor of [s.student, s.classmate]) {
       await actor.mutation(api.courseQuizzes.start, { taskId: s.taskId });
-      await actor.mutation(api.courseQuizzes.submit, {
-        taskId: s.taskId,
-        answers: answered ? [textAnswer(textId)] : [],
-      });
+      if (answered)
+        await actor.mutation(api.courseQuizzes.submit, {
+          taskId: s.taskId,
+          answers: s.definition.questions.map((question) =>
+            question.kind === "text"
+              ? textAnswer(question._id)
+              : choice(question._id, "b"),
+          ),
+        });
+    }
+    if (!answered) {
+      vi.setSystemTime(NOW + MINUTE);
+      for (const actor of [s.student, s.classmate])
+        await actor.mutation(api.courseQuizzes.submit, { taskId: s.taskId });
     }
     await expect(
       s.student.query(api.courseQuizzes.getReview, { taskId: s.taskId }),
@@ -2634,3 +2666,126 @@ test.each([
     ).toEqual(released);
   },
 );
+
+test.each([
+  {
+    name: "missing single choice",
+    question: CHOICE,
+    empty: { kind: "single_choice", optionId: null } as const,
+  },
+  {
+    name: "empty multiple choice",
+    question: MULTIPLE,
+    empty: { kind: "multiple_choice" as const, optionIds: [] as string[] },
+  },
+  {
+    name: "blank text",
+    question: TEXT,
+    empty: { kind: "text", text: " \n\t " } as const,
+  },
+])(
+  "manual submission rejects $name while autosave and expiry still accept it",
+  async ({ question, empty }) => {
+    const s = await setup({ questions: [question], durationMinutes: 1 });
+    await s.student.mutation(api.courseQuizzes.start, { taskId: s.taskId });
+    const payload = [
+      {
+        questionId: s.definition.questions[0]._id,
+        expectedVersion: 0,
+        answer: empty,
+      },
+    ];
+    await expect(
+      s.student.mutation(api.courseQuizzes.submit, {
+        taskId: s.taskId,
+        answers: payload,
+      }),
+    ).rejects.toThrow("QUIZ_ANSWERS_REQUIRED");
+    expect((await s.recipient())?.submittedAt).toBeUndefined();
+    expect((await s.recipient())?.submissionRevision).toBe(0);
+    expect(
+      (
+        await s.student.query(api.courseQuizzes.getAttempt, {
+          taskId: s.taskId,
+          now: NOW,
+        })
+      ).answers,
+    ).toEqual([]);
+    await s.student.mutation(api.courseQuizzes.saveAnswers, {
+      taskId: s.taskId,
+      answers: payload,
+    });
+    await expect(
+      s.student.mutation(api.courseQuizzes.submit, { taskId: s.taskId }),
+    ).rejects.toThrow("QUIZ_ANSWERS_REQUIRED");
+    vi.setSystemTime(NOW + MINUTE);
+    await s.t.mutation(internal.courseQuizzes.expire, {
+      recipientId: (await s.recipient())!._id,
+    });
+    expect(await s.recipient()).toMatchObject({
+      submittedAt: NOW + MINUTE,
+      submissionRevision: 1,
+      quizAttempt: { submissionReason: "time_limit" },
+    });
+    const review = await s.teacher.query(api.courseQuizzes.getReview, {
+      taskId: s.taskId,
+      studentId: s.users.student,
+    });
+    expect(review?.scores[0].points).toBe(0);
+  },
+);
+
+test("a complete final payload can submit in any question order and retry without changing grading", async () => {
+  const s = await setup({
+    questions: [CHOICE, MULTIPLE, TEXT],
+    shuffleQuestions: true,
+  });
+  await s.student.mutation(api.courseQuizzes.start, { taskId: s.taskId });
+  const [single, multiple, text] = s.definition.questions;
+  const receipt = await s.student.mutation(api.courseQuizzes.submit, {
+    taskId: s.taskId,
+    answers: [
+      textAnswer(text._id, "0"),
+      multipleAnswer(multiple._id, ["lion"]),
+      choice(single._id, "b"),
+    ],
+  });
+  expect(
+    await s.student.mutation(api.courseQuizzes.submit, {
+      taskId: s.taskId,
+      answers: [],
+    }),
+  ).toEqual(receipt);
+  const review = await s.teacher.query(api.courseQuizzes.getReview, {
+    taskId: s.taskId,
+    studentId: s.users.student,
+  });
+  expect(review?.scores.map(({ points }) => points)).toEqual([0, 0, null]);
+  expect((await s.recipient())?.submissionRevision).toBe(1);
+});
+
+test("manual submission rechecks persisted answers cleared in another session", async () => {
+  const s = await setup({ questions: [CHOICE, TEXT] });
+  await s.student.mutation(api.courseQuizzes.start, { taskId: s.taskId });
+  await s.student.mutation(api.courseQuizzes.saveAnswers, {
+    taskId: s.taskId,
+    answers: [
+      choice(s.definition.questions[0]._id),
+      textAnswer(s.definition.questions[1]._id),
+    ],
+  });
+  await s.student.mutation(api.courseQuizzes.saveAnswers, {
+    taskId: s.taskId,
+    answers: [
+      {
+        questionId: s.definition.questions[1]._id,
+        expectedVersion: 1,
+        answer: { kind: "text", text: "" },
+      },
+    ],
+  });
+  await expect(
+    s.student.mutation(api.courseQuizzes.submit, { taskId: s.taskId }),
+  ).rejects.toThrow("QUIZ_ANSWERS_REQUIRED");
+  expect((await s.recipient())?.submittedAt).toBeUndefined();
+});

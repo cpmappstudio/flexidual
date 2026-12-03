@@ -20,6 +20,7 @@ import {
   MAX_QUIZ_TEXT_LENGTH,
   areQuizQuestionsValid,
   isAutomaticQuizQuestion,
+  isQuizAnswerPresent,
   isValidQuizDuration,
   sumQuizPoints,
   sameQuizAnswer,
@@ -436,6 +437,21 @@ export async function finalizeQuiz(
   if (recipient.submittedAt !== undefined) return recipient.submittedAt;
   const deadline = quizEndsAt(task, recipient);
   if (!manual && now < deadline) throw new ConvexError("QUIZ_STILL_OPEN");
+  const answers =
+    manual && now < deadline
+      ? await listQuizAnswers(ctx, task._id, recipient._id)
+      : undefined;
+  if (answers) {
+    const byQuestion = new Map(
+      answers.map(({ questionId, answer }) => [questionId, answer]),
+    );
+    if (
+      questions.some(
+        (question) => !isQuizAnswerPresent(byQuestion.get(question._id)),
+      )
+    )
+      throw new ConvexError("QUIZ_ANSWERS_REQUIRED");
+  }
   const submittedAt = now >= deadline ? deadline : now;
   const submissionRevision = recipient.submissionRevision + 1;
   const attempt = recipient.quizAttempt!;
@@ -458,7 +474,7 @@ export async function finalizeQuiz(
       throw new ConvexError("QUIZ_GRADE_EXISTS");
     const quizScores = scoreQuizAnswers(
       questions,
-      await listQuizAnswers(ctx, task._id, recipient._id),
+      answers ?? (await listQuizAnswers(ctx, task._id, recipient._id)),
     ).map((score) => ({ ...score, points: score.points ?? 0 }));
     const operationId = `quiz:${recipient._id}:${submissionRevision}`;
     const gradeId = await ctx.db.insert("courseTaskGrades", {
