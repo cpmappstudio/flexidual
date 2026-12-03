@@ -6,6 +6,7 @@ settings:
 
 patchedDependencies:
   '@convex-dev/presence@0.4.0': 56068b7e175035a8f423fa4d82ce75925547e17bc253aee94ee50f19993c122c
+  '@shadcn/react@0.3.0': 0ad494714f4cca2b7ff1ff426e376247aaa6dc2845cc307aeb7a36e161a172e5
   convex-test@0.0.54: 2e0272c8be20fa720226873706106dd600519eb3aeba939de14616b3a919c7f9
   livekit-client@2.22.4: 3d4906acf0126161d5b9886659a12994d5f36278e399a2995a38b6b45b4916d9
 
@@ -141,7 +142,7 @@ importers:
         version: 1.2.8(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@shadcn/react':
         specifier: ^0.3.0
-        version: 0.3.0(@types/react@19.3.0)(react@19.3.1)
+        version: 0.3.0(patch_hash=0ad494714f4cca2b7ff1ff426e376247aaa6dc2845cc307aeb7a36e161a172e5)(@types/react@19.3.0)(react@19.3.1)
       '@tanstack/react-table':
         specifier: ^8.21.3
         version: 8.21.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -9712,7 +9713,7 @@ snapshots:
 
   '@schummar/icu-type-parser@1.21.5': {}
 
-  '@shadcn/react@0.3.0(@types/react@19.3.0)(react@19.3.1)':
+  '@shadcn/react@0.3.0(patch_hash=0ad494714f4cca2b7ff1ff426e376247aaa6dc2845cc307aeb7a36e161a172e5)(@types/react@19.3.0)(react@19.3.1)':
     optionalDependencies:
       '@types/react': 19.3.0
       react: 19.3.1
