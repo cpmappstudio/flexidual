@@ -127,5 +127,8 @@ test.each([
         screen.queryByRole("button", { name: es.courseQuizzes.previewQuiz }),
       ),
     ).toBe(task.kind === "quiz" && canManage);
+    expect(
+      Boolean(screen.queryByText(es.courseQuizzes.startNearClosingHint)),
+    ).toBe(task.kind === "quiz" && !canManage);
   },
 );

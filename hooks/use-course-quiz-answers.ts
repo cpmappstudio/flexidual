@@ -24,7 +24,12 @@ type Model = {
   drafts: Record<string, Update>;
   acknowledged: Record<string, QuizAnswer>;
 };
-export type QuizRequestError = "conflict" | "expired" | "access" | "save";
+export type QuizRequestError =
+  | "conflict"
+  | "expired"
+  | "access"
+  | "incomplete"
+  | "save";
 
 function decodeDrafts(value: unknown): Update[] | undefined {
   if (!Array.isArray(value) || value.length > MAX_QUIZ_QUESTIONS) return;
@@ -91,6 +96,7 @@ function decodeDrafts(value: unknown): Update[] | undefined {
 export function quizRequestError(error: unknown): QuizRequestError {
   const code = error instanceof ConvexError ? error.data : undefined;
   if (code === "QUIZ_ANSWER_CHANGED") return "conflict";
+  if (code === "QUIZ_ANSWERS_REQUIRED") return "incomplete";
   if (
     code === "QUIZ_TIME_EXPIRED" ||
     code === "QUIZ_ALREADY_SUBMITTED" ||
@@ -241,6 +247,7 @@ export function useCourseQuizAnswers({
     answer: QuizAnswer["answer"],
   ) {
     if (!enabled || submittingRef.current) return;
+    if (error === "incomplete") setError(null);
     const saved = answers.find((item) => item.questionId === questionId);
     changeModel((previous) => {
       const confirmed = confirmedAnswer(

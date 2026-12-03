@@ -30,6 +30,8 @@ const state = vi.hoisted(() => ({
   query: vi.fn(),
   queryArgs: [] as unknown[],
   questionsReady: true,
+  desktop: false,
+  layoutListeners: new Set<() => void>(),
 }));
 vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ userId: state.userId }) }));
 vi.mock("convex/react", async () => {
@@ -136,16 +138,26 @@ function setup(currentTask = task) {
   return { ...render(component()), component };
 }
 function navigateQuestion(number: number) {
-  fireEvent.click(
-    screen.getByRole("button", { name: es.courseQuizzes.questionNavigator }),
-  );
+  if (
+    !screen.queryByRole("navigation", {
+      name: es.courseQuizzes.questionNavigator,
+    })
+  )
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: new RegExp(`^${es.courseQuizzes.questionNavigator}:`),
+      }),
+    );
   fireEvent.click(
     screen.getByRole("button", { name: new RegExp(`^Pregunta ${number}:`) }),
   );
 }
 function textAnswer() {
-  if (!screen.queryByLabelText("Explica tu respuesta")) navigateQuestion(2);
-  return screen.getByLabelText<HTMLTextAreaElement>("Explica tu respuesta");
+  if (!screen.queryByLabelText("Explica tu respuesta", { exact: false }))
+    navigateQuestion(2);
+  return screen.getByLabelText<HTMLTextAreaElement>("Explica tu respuesta", {
+    exact: false,
+  });
 }
 async function flush() {
   await act(async () => {});
@@ -176,6 +188,8 @@ beforeEach(() => {
   state.serverNow = NOW;
   state.queryArgs = [];
   state.questionsReady = true;
+  state.desktop = false;
+  state.layoutListeners.clear();
   state.start.mockReset().mockImplementation(async () => {
     const existing = state.data?.attempt ?? timing();
     state.data = {
@@ -212,10 +226,12 @@ beforeEach(() => {
   );
   vi.stubGlobal(
     "matchMedia",
-    vi.fn(() => ({
-      matches: false,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
+    vi.fn((query: string) => ({
+      matches: query === "(min-width: 1280px)" && state.desktop,
+      addEventListener: (_event: string, listener: () => void) =>
+        state.layoutListeners.add(listener),
+      removeEventListener: (_event: string, listener: () => void) =>
+        state.layoutListeners.delete(listener),
     })),
   );
 });
@@ -229,6 +245,15 @@ afterEach(() => {
 test("does not start or expose questions until the student explicitly begins", async () => {
   setup();
   expect(screen.getByText(es.courseQuizzes.startRules)).toBeTruthy();
+  expect(screen.getByText(es.courseQuizzes.startNearClosingHint)).toBeTruthy();
+  expect(screen.queryByText(es.courseQuizzes.unansweredScoreHint)).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: es.courseQuizzes.scoringRulesTitle }),
+  );
+  expect(screen.getByText(es.courseQuizzes.unansweredScoreHint)).toBeTruthy();
+  expect(
+    screen.getByText(es.courseQuizzes.multipleChoiceScoringHint),
+  ).toBeTruthy();
   expect(screen.queryByText("Elige un número")).toBeNull();
   expect(state.start).not.toHaveBeenCalled();
   fireEvent.click(
@@ -236,8 +261,78 @@ test("does not start or expose questions until the student explicitly begins", a
   );
   await flush();
   expect(state.start).toHaveBeenCalledOnce();
+  expect(
+    screen.queryByRole("button", { name: es.courseQuizzes.scoringRulesTitle }),
+  ).toBeNull();
+  expect(screen.queryByText(es.courseQuizzes.startNearClosingHint)).toBeNull();
   expect(screen.getByRole("timer").textContent).toBe("10:00");
   expect(textAnswer()).toBeTruthy();
+});
+
+test("teacher instructions are shown only before starting the quiz", async () => {
+  const description = "Explica tus procedimientos con tus propias palabras.";
+  setup({ ...task, description });
+  expect(screen.getByText(description)).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: es.courseQuizzes.startQuiz }),
+  );
+  await flush();
+  expect(screen.queryByText(description)).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: es.courseTasks.instructions }),
+  ).toBeNull();
+});
+
+test("header groups progress with saving and the navigator distinguishes the current, answered and unanswered questions", async () => {
+  state.data = {
+    ...activeData(),
+    answers: [
+      {
+        questionId: questions[0]._id,
+        answer: { kind: "single_choice", optionId: "b" },
+        version: 1,
+      },
+    ],
+  };
+  setup();
+  await flush();
+  const progress = screen
+    .getByText("1 de 2 respondidas")
+    .closest('[role="status"]');
+  expect(progress?.textContent).toContain(es.courseQuizzes.answersSaved);
+  navigateQuestion(2);
+  await flush();
+  const trigger = screen.getByRole("button", {
+    name: `${es.courseQuizzes.questionNavigator}: Pregunta 2 de 2`,
+  });
+  expect(trigger.className).not.toContain("fixed");
+  expect(trigger.textContent).toBe(es.courseQuizzes.questionNavigator);
+  const position = screen.getByText("Pregunta 2 de 2");
+  expect(screen.getAllByText("Pregunta 2 de 2")).toHaveLength(1);
+  expect(position.closest("legend")?.textContent).toContain("Peso: 8");
+  fireEvent.click(trigger);
+  expect(
+    screen.getByRole("dialog", { name: es.courseQuizzes.questionNavigator }),
+  ).toBeTruthy();
+  const answered = screen.getByRole("button", {
+    name: "Pregunta 1: Respondida",
+  });
+  const current = screen.getByRole("button", {
+    name: "Pregunta 2: Sin respuesta",
+  });
+  expect(answered.getAttribute("data-variant")).toBe("outline");
+  expect(answered.querySelector("svg")).toBeTruthy();
+  expect(current.getAttribute("data-variant")).toBe("default");
+  expect(current.getAttribute("aria-current")).toBe("step");
+  expect(current.textContent).toBe("2");
+  fireEvent.keyDown(document, { key: "Escape" });
+  await tick(0);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", {
+      name: `${es.courseQuizzes.questionNavigator}: Pregunta 2 de 2`,
+    }),
+  );
 });
 
 test("resumes a saved attempt with the server clock and saved answers", async () => {
@@ -280,7 +375,7 @@ test("multiple selections count as one answer, autosave together, and can be cle
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("checkbox", { name: "Perro" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Gato" }));
-  expect(screen.getByText("1 de 1 preguntas respondidas")).toBeTruthy();
+  expect(screen.getByText("1 de 1 respondidas")).toBeTruthy();
   await tick(500);
   expect(state.save.mock.calls[0][0].answers).toEqual([
     {
@@ -289,10 +384,9 @@ test("multiple selections count as one answer, autosave together, and can be cle
       answer: { kind: "multiple_choice", optionIds: ["dog", "cat"] },
     },
   ]);
-  fireEvent.click(
-    screen.getByRole("button", { name: es.courseQuizzes.clearAnswer }),
-  );
-  expect(screen.getByText("0 de 1 preguntas respondidas")).toBeTruthy();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Perro" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Gato" }));
+  expect(screen.getByText("0 de 1 respondidas")).toBeTruthy();
   expect(
     screen
       .getAllByRole("checkbox")
@@ -310,7 +404,9 @@ test("waits for the separate questions query before exposing answer controls", a
   state.questionsReady = false;
   const s = setup();
   await flush();
-  expect(screen.queryByLabelText("Explica tu respuesta")).toBeNull();
+  expect(
+    screen.queryByLabelText("Explica tu respuesta", { exact: false }),
+  ).toBeNull();
   state.questionsReady = true;
   s.rerender(s.component());
   await flush();
@@ -483,16 +579,29 @@ test("the materialized global close immediately locks inputs even with clock del
   expect(textAnswer().closest("fieldset")?.disabled).toBe(true);
 });
 
-test("manual submission confirms unanswered questions and includes unflushed final answers", async () => {
+test("manual submission is offered only on the last question after every answer, including unflushed final edits", async () => {
   state.data = activeData();
   setup();
   await flush();
   fireEvent.click(screen.getByRole("radio", { name: "Dos" }));
+  expect(
+    screen.queryByRole("button", { name: es.courseQuizzes.submitQuiz }),
+  ).toBeNull();
+  fireEvent.change(textAnswer(), { target: { value: "Dos unidades" } });
+  fireEvent.click(
+    screen.getByRole("button", { name: es.courseQuizzes.previousQuestion }),
+  );
+  expect(
+    screen.queryByRole("button", { name: es.courseQuizzes.submitQuiz }),
+  ).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: es.courseQuizzes.nextQuestion }),
+  );
   fireEvent.click(
     screen.getByRole("button", { name: es.courseQuizzes.submitQuiz }),
   );
   expect(screen.getByRole("alertdialog").textContent).toContain(
-    "Has respondido 1 de 2 preguntas",
+    es.courseQuizzes.confirmSubmitHint,
   );
   expect(state.submit).not.toHaveBeenCalled();
   fireEvent.click(
@@ -503,6 +612,11 @@ test("manual submission confirms unanswered questions and includes unflushed fin
     {
       questionId: questions[0]._id,
       answer: { kind: "single_choice", optionId: "b" },
+      expectedVersion: 0,
+    },
+    {
+      questionId: questions[1]._id,
+      answer: { kind: "text", text: "Dos unidades" },
       expectedVersion: 0,
     },
   ]);
@@ -516,6 +630,7 @@ test("a failed manual delivery closes the confirmation and keeps the answer avai
   state.submit.mockRejectedValueOnce(new Error("Temporary failure"));
   setup();
   await flush();
+  fireEvent.click(screen.getByRole("radio", { name: "Dos" }));
   fireEvent.change(textAnswer(), {
     target: { value: "Conservar respuesta" },
   });
@@ -661,6 +776,20 @@ test.each([
       screen.getByRole("button", { name: messages.courseQuizzes.startQuiz }),
     ).toBeTruthy();
     expect(screen.getByText(messages.courseQuizzes.startRules)).toBeTruthy();
+    expect(
+      screen.getByText(messages.courseQuizzes.startNearClosingHint),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: messages.courseQuizzes.scoringRulesTitle,
+      }),
+    );
+    expect(
+      screen.getByText(messages.courseQuizzes.unansweredScoreHint),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(messages.courseQuizzes.multipleChoiceScoringHint),
+    ).toBeTruthy();
   },
 );
 
@@ -742,7 +871,9 @@ test("paging preserves unsaved answers by ID, allows skipping, and never restart
   fireEvent.click(
     screen.getByRole("button", { name: es.courseQuizzes.nextQuestion }),
   );
-  expect(screen.getByText("Pregunta 2 de 2")).toBeTruthy();
+  const position = screen.getByText("Pregunta 2 de 2");
+  expect(screen.getAllByText("Pregunta 2 de 2")).toHaveLength(1);
+  expect(position.closest("legend")?.textContent).toContain("Peso: 8");
   fireEvent.change(textAnswer(), {
     target: { value: "Sin esperar al autoguardado" },
   });
@@ -754,12 +885,13 @@ test("paging preserves unsaved answers by ID, allows skipping, and never restart
     screen.getByRole("button", { name: es.courseQuizzes.nextQuestion }),
   );
   expect(textAnswer().value).toBe("Sin esperar al autoguardado");
-  expect(screen.getByText("2 de 2 preguntas respondidas")).toBeTruthy();
+  expect(screen.getByText("2 de 2 respondidas")).toBeTruthy();
   expect(
-    screen
-      .getByRole("button", { name: es.courseQuizzes.nextQuestion })
-      .hasAttribute("disabled"),
-  ).toBe(true);
+    screen.queryByRole("button", { name: es.courseQuizzes.nextQuestion }),
+  ).toBeNull();
+  expect(
+    screen.getByRole("button", { name: es.courseQuizzes.submitQuiz }),
+  ).toBeTruthy();
   await tick(500);
   expect(state.save).toHaveBeenCalledOnce();
   expect(state.save.mock.calls[0][0].answers).toHaveLength(2);
@@ -775,7 +907,9 @@ test("restores the current question in the same tab without changing a server sh
   first.unmount();
   setup();
   await flush();
-  expect(screen.getByText("Pregunta 2 de 2")).toBeTruthy();
+  const position = screen.getByText("Pregunta 2 de 2");
+  expect(screen.getAllByText("Pregunta 2 de 2")).toHaveLength(1);
+  expect(position.closest("legend")?.textContent).toContain("Peso: 8");
   expect(textAnswer().value).toBe("");
   expect(document.activeElement).toBe(document.querySelector("fieldset"));
 });
@@ -792,22 +926,29 @@ test("invalid or outdated stored question IDs safely fall back to the first ques
   expect(screen.getByRole("radio", { name: "Uno" })).toBeTruthy();
 });
 
-test("submission summary links to unanswered questions, closes the dialog and focuses the selected question", async () => {
+test("the last question links to pending answers and submission disappears when an answer is cleared", async () => {
   state.data = activeData();
   setup();
   await flush();
-  fireEvent.click(screen.getByRole("radio", { name: "Uno" }));
-  fireEvent.click(
-    screen.getByRole("button", { name: es.courseQuizzes.submitQuiz }),
-  );
+  fireEvent.change(textAnswer(), { target: { value: "Respuesta" } });
   expect(
-    screen.getByRole("navigation", { name: es.courseQuizzes.pendingQuestions })
-      .textContent,
-  ).toBe("2");
-  fireEvent.click(screen.getByRole("button", { name: /^Pregunta 2:/ }));
-  await flush();
-  expect(screen.queryByRole("alertdialog")).toBeNull();
-  expect(document.activeElement).toBe(textAnswer().closest("fieldset"));
+    screen.queryByRole("button", { name: es.courseQuizzes.submitQuiz }),
+  ).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Responder pendientes (1)" }),
+  );
+  expect(document.activeElement).toBe(
+    screen.getByRole("radio", { name: "Uno" }).closest("fieldset"),
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "Uno" }));
+  navigateQuestion(2);
+  expect(
+    screen.getByRole("button", { name: es.courseQuizzes.submitQuiz }),
+  ).toBeTruthy();
+  fireEvent.change(textAnswer(), { target: { value: "   \n " } });
+  expect(
+    screen.queryByRole("button", { name: es.courseQuizzes.submitQuiz }),
+  ).toBeNull();
   expect(state.submit).not.toHaveBeenCalled();
 });
 
@@ -825,11 +966,13 @@ test("50-question navigation is bounded to one rendered answer and reports respo
   navigateQuestion(50);
   expect(screen.getByText("Pregunta 50 de 50")).toBeTruthy();
   expect(document.querySelectorAll("fieldset")).toHaveLength(1);
-  fireEvent.change(screen.getByLabelText("Ejercicio 50"), {
+  fireEvent.change(screen.getByLabelText("Ejercicio 50", { exact: false }), {
     target: { value: "Mi respuesta" },
   });
   fireEvent.click(
-    screen.getByRole("button", { name: es.courseQuizzes.questionNavigator }),
+    screen.getByRole("button", {
+      name: new RegExp(`^${es.courseQuizzes.questionNavigator}:`),
+    }),
   );
   const last = screen.getByRole("button", { name: "Pregunta 50: Respondida" });
   expect(last.getAttribute("aria-current")).toBe("step");
@@ -838,6 +981,7 @@ test("50-question navigation is bounded to one rendered answer and reports respo
   );
   expect(screen.queryByText(es.courseQuizzes.correct)).toBeNull();
   fireEvent.click(last);
+  await tick(0);
   expect(document.activeElement).toBe(document.querySelector("fieldset"));
 });
 
@@ -849,12 +993,17 @@ test("navigation stays disabled while an active attempt is waiting for its quest
   for (const name of [
     es.courseQuizzes.previousQuestion,
     es.courseQuizzes.nextQuestion,
-    es.courseQuizzes.submitQuiz,
   ])
     expect(screen.getByRole("button", { name }).hasAttribute("disabled")).toBe(
       true,
     );
-  expect(screen.getByText("Pregunta 0 de 0")).toBeTruthy();
+  expect(
+    screen
+      .getByRole("button", {
+        name: `${es.courseQuizzes.questionNavigator}: Pregunta 0 de 0`,
+      })
+      .hasAttribute("disabled"),
+  ).toBe(true);
 });
 
 test.each([
@@ -879,9 +1028,202 @@ test.each([
       messages.courseQuizzes.nextQuestion,
       messages.courseQuizzes.questionNavigator,
     ])
-      expect(screen.getByRole("button", { name })).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: new RegExp(`^${name}`) }),
+      ).toBeTruthy();
     expect(
       screen.getByText(messages.courseQuizzes.singleChoiceAnswerHint),
     ).toBeTruthy();
   },
 );
+
+test("a single-question quiz only offers submission when its selection is present", async () => {
+  state.data = { ...activeData(), questions: [questions[0]] };
+  setup();
+  await flush();
+  expect(
+    screen.queryByRole("button", { name: es.courseQuizzes.submitQuiz }),
+  ).toBeNull();
+  expect(screen.getByRole("radiogroup").getAttribute("aria-required")).toBe(
+    "true",
+  );
+  expect(document.querySelector("label .text-destructive")?.textContent).toBe(
+    "*",
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "Uno" }));
+  expect(
+    screen.getByRole("button", { name: es.courseQuizzes.submitQuiz }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "Dos" }));
+  expect(
+    screen.getByRole("radio", { name: "Dos" }).getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(
+    screen.getByRole("radio", { name: "Uno" }).getAttribute("aria-checked"),
+  ).toBe("false");
+  expect(screen.queryByRole("button", { name: /Borrar selección/ })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: es.courseQuizzes.submitQuiz }),
+  ).toBeTruthy();
+});
+test("one multiple-choice selection counts as an answer without requiring correctness or leaking the key", async () => {
+  state.data = {
+    ...activeData(),
+    questions: [
+      {
+        ...questions[0],
+        kind: "multiple_choice",
+        options:
+          questions[0].kind === "single_choice" ? questions[0].options : [],
+      },
+    ] as Data["questions"],
+  };
+  setup();
+  await flush();
+  expect(
+    screen.queryByRole("button", { name: es.courseQuizzes.submitQuiz }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Uno" }));
+  expect(
+    screen.getByRole("button", { name: es.courseQuizzes.submitQuiz }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Uno" }));
+  expect(
+    screen.queryByRole("button", { name: es.courseQuizzes.submitQuiz }),
+  ).toBeNull();
+});
+
+test("a confirmation invalidated by another session stays closed until the student requests submission again", async () => {
+  const savedText = {
+    questionId: questions[1]._id,
+    answer: { kind: "text", text: "Respuesta" } as const,
+    version: 1,
+  };
+  state.data = {
+    ...activeData(),
+    answers: [
+      {
+        questionId: questions[0]._id,
+        answer: { kind: "single_choice", optionId: "b" },
+        version: 1,
+      },
+      savedText,
+    ],
+  };
+  const s = setup();
+  await flush();
+  navigateQuestion(2);
+  fireEvent.click(
+    screen.getByRole("button", { name: es.courseQuizzes.submitQuiz }),
+  );
+  expect(screen.getByRole("alertdialog")).toBeTruthy();
+  state.data = {
+    ...state.data!,
+    answers: [
+      {
+        questionId: questions[0]._id,
+        answer: { kind: "single_choice", optionId: null },
+        version: 2,
+      },
+      savedText,
+    ],
+  };
+  s.rerender(s.component());
+  await flush();
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Responder pendientes (1)" }),
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "Uno" }));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(state.submit).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getByRole("button", { name: es.courseQuizzes.nextQuestion }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: es.courseQuizzes.submitQuiz }),
+  );
+  expect(screen.getByRole("alertdialog")).toBeTruthy();
+});
+
+test("the desktop board starts open, remains visible while navigating, and can be hidden without losing answers", async () => {
+  state.desktop = true;
+  state.data = activeData();
+  setup();
+  await flush();
+  expect(
+    screen.getByRole("navigation", {
+      name: es.courseQuizzes.questionNavigator,
+    }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    screen
+      .getByRole("heading", { name: task.title })
+      .querySelector("img")
+      ?.getAttribute("src"),
+  ).toContain("quizzes-icon.svg");
+  navigateQuestion(2);
+  fireEvent.change(textAnswer(), { target: { value: "Trabajo conservado" } });
+  expect(
+    screen
+      .getByRole("button", { name: "Pregunta 2: Respondida" })
+      .getAttribute("aria-current"),
+  ).toBe("step");
+  fireEvent.click(
+    screen.getByRole("button", { name: es.courseQuizzes.previousQuestion }),
+  );
+  expect(
+    screen
+      .getByRole("button", { name: "Pregunta 1: Sin respuesta" })
+      .getAttribute("aria-current"),
+  ).toBe("step");
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: new RegExp(`^${es.courseQuizzes.questionNavigator}:`),
+    }),
+  );
+  expect(
+    screen.queryByRole("navigation", {
+      name: es.courseQuizzes.questionNavigator,
+    }),
+  ).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: es.courseQuizzes.nextQuestion }),
+  );
+  expect(textAnswer().value).toBe("Trabajo conservado");
+  await tick(1000);
+  expect(screen.getByRole("timer").textContent).toBe("09:59");
+  navigateQuestion(1);
+  expect(
+    screen.getByRole("navigation", {
+      name: es.courseQuizzes.questionNavigator,
+    }),
+  ).toBeTruthy();
+});
+
+test("narrowing the viewport closes the desktop board without remounting the answer and the drawer returns focus on same-question selection", async () => {
+  state.desktop = true;
+  state.data = activeData();
+  setup();
+  await flush();
+  const input = textAnswer();
+  fireEvent.change(input, { target: { value: "Misma respuesta" } });
+  input.focus();
+  act(() => {
+    state.desktop = false;
+    for (const listener of state.layoutListeners) listener();
+  });
+  await flush();
+  expect(textAnswer()).toBe(input);
+  expect(input.value).toBe("Misma respuesta");
+  expect(
+    screen.queryByRole("navigation", {
+      name: es.courseQuizzes.questionNavigator,
+    }),
+  ).toBeNull();
+  navigateQuestion(2);
+  await tick(0);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(input.closest("fieldset"));
+});

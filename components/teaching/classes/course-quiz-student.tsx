@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useAuth } from "@clerk/nextjs";
+import Image from "next/image";
 import {
   useConvex,
   useConvexConnectionState,
@@ -21,8 +22,12 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clock3,
+  LayoutGrid,
   WifiOff,
+  X,
 } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Doc } from "@/convex/_generated/dataModel";
@@ -39,18 +44,27 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import {
-  useCourseQuizAnswers,
-  quizRequestError,
-  type QuizRequestError,
-} from "@/hooks/use-course-quiz-answers";
-import { cn } from "@/lib/utils";
-import { useSessionDraft } from "@/hooks/use-session-draft";
-import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import { cn } from "@/lib/utils";
+import {
+  useCourseQuizAnswers,
+  quizRequestError,
+  type QuizRequestError,
+} from "@/hooks/use-course-quiz-answers";
+import { isQuizAnswerPresent } from "@/lib/course-quizzes";
+import { useSessionDraft } from "@/hooks/use-session-draft";
 import { CourseQuizAnswerQuestion } from "./course-quiz-answer-question";
+import { CourseQuizQuestionNavigator } from "./course-quiz-question-navigator";
 import { useRetainedQueryResult } from "@/hooks/use-retained-query-result";
 import { useCourseQuizCopyProtection } from "@/hooks/use-course-quiz-copy-protection";
 import { CourseQuizInstructions } from "./course-quiz-definition";
@@ -79,6 +93,14 @@ function subscribeOnline(listener: () => void) {
 }
 const onlineSnapshot = () => navigator.onLine;
 const onlineServerSnapshot = () => true;
+const desktopQuery = "(min-width: 1280px)";
+function subscribeDesktop(listener: () => void) {
+  const media = window.matchMedia(desktopQuery);
+  media.addEventListener("change", listener);
+  return () => media.removeEventListener("change", listener);
+}
+const desktopSnapshot = () => window.matchMedia(desktopQuery).matches;
+const desktopServerSnapshot = () => false;
 
 export function CourseQuizStudent(props: Props) {
   const { userId } = useAuth();
@@ -105,6 +127,15 @@ function QuizAttempt({ task, timeZone, userId }: Props & { userId: string }) {
     onlineServerSnapshot,
   );
   const connected = isWebSocketConnected && browserOnline;
+  const isDesktop = useSyncExternalStore(
+    subscribeDesktop,
+    desktopSnapshot,
+    desktopServerSnapshot,
+  );
+  const [desktopNavigatorOpen, setDesktopNavigatorOpen] = useState(true);
+  const [mobileNavigatorOpen, setMobileNavigatorOpen] = useState(false);
+  const navigatorTrigger = useRef<HTMLButtonElement>(null);
+  const drawerSelection = useRef(false);
   // The clock is local; autosaves do not invalidate the separate questions query.
   const queryArgs = { taskId: task._id, now: task.updatedAt };
   const result = useQuery(api.courseQuizzes.getAttempt, queryArgs);
@@ -139,20 +170,7 @@ function QuizAttempt({ task, timeZone, userId }: Props & { userId: string }) {
     questions?.findIndex((question) => question._id === cursor.draft) ?? 0,
   );
   const currentQuestion = questions?.[currentIndex];
-  const [navigatorOpen, setNavigatorOpen] = useState(false);
   const section = useRef<HTMLElement>(null);
-  const measureToolbar = useCallback((node: HTMLDivElement | null) => {
-    if (!node) return;
-    const measure = () =>
-      section.current?.style.setProperty(
-        "--quiz-toolbar-height",
-        `${node.offsetHeight}px`,
-      );
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
   const receiptHeading = useRef<HTMLHeadingElement>(null);
   const startButton = useRef<HTMLButtonElement>(null);
   const attempt = data?.attempt ?? timing;
@@ -291,17 +309,14 @@ function QuizAttempt({ task, timeZone, userId }: Props & { userId: string }) {
     return <Skeleton className="h-56 w-full" />;
   const answeredIds = new Set(
     questions
-      .filter((question) => {
-        const answer = drafts.answerFor(question._id);
-        return answer?.kind === "text"
-          ? !!answer.text.trim()
-          : answer?.kind === "single_choice"
-            ? answer.optionId !== null
-            : answer?.kind === "multiple_choice" && answer.optionIds.length > 0;
-      })
+      .filter((question) => isQuizAnswerPresent(drafts.answerFor(question._id)))
       .map((question) => question._id),
   );
   const answered = answeredIds.size;
+  const allAnswered = questions.length > 0 && answered === questions.length;
+  if (confirming && !allAnswered) setConfirming(false);
+  const atLastQuestion =
+    questions.length > 0 && currentIndex === questions.length - 1;
   const pendingQuestions = questions.filter(
     (question) => !answeredIds.has(question._id),
   );
@@ -313,8 +328,62 @@ function QuizAttempt({ task, timeZone, userId }: Props & { userId: string }) {
       focusQuizElement(target);
     }
     cursor.setDraft(questionId);
-    setNavigatorOpen(false);
+    if (mobileNavigatorOpen) drawerSelection.current = true;
+    setMobileNavigatorOpen(false);
   }
+
+  const position = t("questionPosition", {
+    number: currentQuestion ? currentIndex + 1 : 0,
+    total: questions.length,
+  });
+  const navigatorOpen = isDesktop ? desktopNavigatorOpen : mobileNavigatorOpen;
+  const navigatorId = `quiz-navigation-${task._id}`;
+  const navigator = (
+    <CourseQuizQuestionNavigator
+      questions={questions}
+      currentIndex={currentIndex}
+      answeredIds={answeredIds}
+      disabled={drafts.submitting}
+      onSelect={goTo}
+    />
+  );
+  const navigatorToggle = (
+    <Button
+      ref={navigatorTrigger}
+      type="button"
+      variant={isDesktop ? "default" : "outline"}
+      className={cn(
+        isDesktop
+          ? "fixed right-0 top-[calc(var(--header-height,4rem)+1rem)] z-40 size-11 rounded-l-lg rounded-r-none transition-transform duration-200 ease-out motion-reduce:transition-none"
+          : "min-h-11 shrink-0",
+        isDesktop && desktopNavigatorOpen && "-translate-x-72",
+      )}
+      aria-label={`${t("questionNavigator")}: ${position}`}
+      title={t(navigatorOpen ? "hideQuestions" : "showQuestions")}
+      aria-expanded={navigatorOpen}
+      aria-controls={navigatorOpen ? navigatorId : undefined}
+      aria-haspopup={isDesktop ? undefined : "dialog"}
+      disabled={drafts.submitting || questions.length === 0}
+      onClick={() => {
+        if (isDesktop) setDesktopNavigatorOpen(!desktopNavigatorOpen);
+        else {
+          if (!mobileNavigatorOpen) drawerSelection.current = false;
+          setMobileNavigatorOpen(!mobileNavigatorOpen);
+        }
+      }}
+    >
+      {!isDesktop ? (
+        <>
+          <LayoutGrid aria-hidden="true" />
+          {t("questionNavigator")}
+        </>
+      ) : navigatorOpen ? (
+        <ChevronRight aria-hidden="true" />
+      ) : (
+        <ChevronLeft aria-hidden="true" />
+      )}
+    </Button>
+  );
 
   const clockText =
     remaining === null
@@ -341,6 +410,7 @@ function QuizAttempt({ task, timeZone, userId }: Props & { userId: string }) {
     }
   }
   async function deliver() {
+    if (!allAnswered) return;
     const result = await drafts.submit();
     if (result) setReceipt(result);
     setConfirming(false);
@@ -388,9 +458,18 @@ function QuizAttempt({ task, timeZone, userId }: Props & { userId: string }) {
     <section
       ref={section}
       tabIndex={-1}
-      className="min-w-0 scroll-mt-[calc(var(--header-height,4rem)+1rem)] space-y-5 outline-none"
+      className={cn(
+        "min-w-0 scroll-mt-[calc(var(--header-height,4rem)+1rem)] space-y-3 outline-none",
+        stage === "answering" &&
+          "flex h-[calc(100dvh-var(--header-height,4rem)-2rem)] min-h-0 flex-col",
+        stage === "answering" &&
+          isDesktop &&
+          "transition-[margin-right] duration-200 ease-out motion-reduce:transition-none",
+        stage === "answering" && isDesktop && desktopNavigatorOpen && "mr-72",
+      )}
       aria-label={t("studentQuiz")}
       data-quiz-active={stage === "answering" ? "true" : undefined}
+      data-carousel-keyboard-ignore={stage === "answering" ? "" : undefined}
     >
       {completed ? (
         <>
@@ -429,6 +508,29 @@ function QuizAttempt({ task, timeZone, userId }: Props & { userId: string }) {
             {t(blockedStart ? "quizClosed" : "startRules")}
           </p>
           {!blockedStart && (
+            <Collapsible className="group">
+              <CollapsibleTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="min-h-11 px-0 hover:bg-transparent has-[>svg]:px-0"
+                >
+                  {t("scoringRulesTitle")}
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="size-4 transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none"
+                  />
+                </Button>
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+                  <li>{t("unansweredScoreHint")}</li>
+                  <li>{t("multipleChoiceScoringHint")}</li>
+                </ul>
+              </CollapsibleContent>
+            </Collapsible>
+          )}
+          {!blockedStart && (
             <Button
               ref={startButton}
               type="button"
@@ -443,45 +545,59 @@ function QuizAttempt({ task, timeZone, userId }: Props & { userId: string }) {
         </>
       ) : (
         <>
-          <h2 className="min-w-0 break-words text-xl font-semibold [overflow-wrap:anywhere]">
-            {task.title}
+          <h2 className="flex min-w-0 shrink-0 items-start gap-2 text-base font-medium xl:pr-10">
+            <Image
+              src="/quizzes-icon.svg"
+              alt=""
+              width={24}
+              height={24}
+              className="mt-0.5 size-6 shrink-0"
+            />
+            <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+              {task.title}
+            </span>
           </h2>
-          <div
-            ref={measureToolbar}
-            className="sticky top-(--header-height,4rem) z-20 space-y-2 border-b bg-background py-3"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="space-y-1">
-                <p className="flex items-center gap-2 text-sm font-medium">
+          <div className="shrink-0 space-y-1 border-b bg-background pb-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                <div className="flex items-center gap-2">
                   <Clock3 className="size-4 text-primary" aria-hidden="true" />
-                  {t("timeRemaining")}
+                  <span
+                    role="timer"
+                    aria-live="off"
+                    aria-label={t("timeRemaining")}
+                    className="text-xl font-semibold tabular-nums"
+                  >
+                    {clockText}
+                  </span>
+                </div>
+                <p
+                  role="status"
+                  className="flex flex-wrap items-center gap-x-1 text-sm text-muted-foreground"
+                >
+                  <span className="font-medium text-foreground">
+                    {t("answeredCount", {
+                      count: answered,
+                      total: questions.length,
+                    })}
+                  </span>
+                  {(answered > 0 || drafts.hasPending || drafts.saving) && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-xs">
+                        {t(
+                          drafts.saving && connected && !expired
+                            ? "savingAnswers"
+                            : drafts.hasPending
+                              ? "unsavedAnswers"
+                              : "answersSaved",
+                        )}
+                      </span>
+                    </>
+                  )}
                 </p>
-                <span
-                  role="timer"
-                  aria-live="off"
-                  aria-label={t("timeRemaining")}
-                  className="text-3xl font-bold tabular-nums"
-                >
-                  {clockText}
-                </span>
               </div>
-              {!expired && (
-                <Button
-                  type="button"
-                  className="min-h-11"
-                  disabled={
-                    !enabled ||
-                    !connected ||
-                    drafts.submitting ||
-                    !!drafts.error ||
-                    questions.length === 0
-                  }
-                  onClick={() => setConfirming(true)}
-                >
-                  {drafts.submitting && <Spinner aria-hidden="true" />}
-                  {t("submitQuiz")}
-                </Button>
-              )}
+              {!isDesktop && navigatorToggle}
             </div>
             {remaining === null && (
               <p
@@ -507,182 +623,214 @@ function QuizAttempt({ task, timeZone, userId }: Props & { userId: string }) {
                 </p>
               )
             )}
-            <div className="flex flex-wrap justify-between gap-x-4 gap-y-1">
-              <p className="text-sm text-muted-foreground" aria-live="polite">
-                {t("answeredCount", {
-                  count: answered,
-                  total: questions.length,
-                })}
-              </p>
-              <p role="status" className="text-sm text-muted-foreground">
-                {t(
-                  drafts.saving && connected && !expired
-                    ? "savingAnswers"
-                    : drafts.hasPending
-                      ? "unsavedAnswers"
-                      : "answersSaved",
-                )}
-              </p>
-            </div>
           </div>
-          {connectionFeedback}
-          <Collapsible open={navigatorOpen} onOpenChange={setNavigatorOpen}>
-            <CollapsibleTrigger asChild>
+          <div className="flex min-h-0 min-w-0 max-w-4xl flex-1 flex-col">
+            <div
+              data-quiz-answer-scroll
+              className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain pb-3 [scrollbar-gutter:stable]"
+            >
+              {connectionFeedback}
+              {drafts.error && (
+                <div
+                  role="alert"
+                  className="space-y-3 rounded-md border border-destructive/30 p-3 text-sm"
+                >
+                  <p>
+                    {t(
+                      drafts.error === "conflict"
+                        ? "answerConflict"
+                        : drafts.error === "incomplete"
+                          ? "answerAllQuestions"
+                          : drafts.error === "expired"
+                            ? "timeExpiredHint"
+                            : drafts.error === "access"
+                              ? "accessLost"
+                              : "answerSaveError",
+                    )}
+                  </p>
+                  {drafts.error === "conflict" ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="min-h-11"
+                      disabled={!connected || !enabled}
+                      onClick={() =>
+                        void drafts.loadSaved(
+                          async () =>
+                            (
+                              await convex.query(
+                                api.courseQuizzes.getAttempt,
+                                queryArgs,
+                              )
+                            ).answers,
+                        )
+                      }
+                    >
+                      {t("loadSavedAnswers")}
+                    </Button>
+                  ) : (
+                    drafts.error === "save" && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="min-h-11"
+                        disabled={!connected || !enabled}
+                        onClick={drafts.retry}
+                      >
+                        {t("retrySave")}
+                      </Button>
+                    )
+                  )}
+                </div>
+              )}
+              <div
+                ref={protectedContent}
+                className="flex flex-1 flex-col select-none"
+              >
+                {currentQuestion && (
+                  <CourseQuizAnswerQuestion
+                    key={currentQuestion._id}
+                    question={currentQuestion}
+                    index={currentIndex}
+                    total={questions.length}
+                    answer={drafts.answerFor(currentQuestion._id)}
+                    disabled={!enabled || drafts.submitting}
+                    onChange={(answer) =>
+                      drafts.edit(currentQuestion._id, answer)
+                    }
+                  />
+                )}
+              </div>
+            </div>
+            <div
+              data-quiz-actions
+              className="z-10 grid h-[calc(4.5rem+env(safe-area-inset-bottom))] shrink-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 border-t bg-background pb-[env(safe-area-inset-bottom)] min-[360px]:h-[calc(3.5rem+env(safe-area-inset-bottom))]"
+            >
               <Button
                 type="button"
-                variant="ghost"
-                className="min-h-11 px-0 has-[>svg]:px-0"
+                variant="outline"
+                className="min-h-11 justify-self-start"
+                disabled={
+                  !currentQuestion || currentIndex === 0 || drafts.submitting
+                }
+                onClick={() => goTo(questions[currentIndex - 1]._id)}
               >
-                {t("questionNavigator")}
-                <ChevronDown
-                  aria-hidden="true"
-                  className={cn("size-4", navigatorOpen && "rotate-180")}
-                />
+                <ArrowLeft aria-hidden="true" />
+                {t("previousQuestion")}
               </Button>
-            </CollapsibleTrigger>
-            <CollapsibleContent className="space-y-3 pt-2">
-              <p className="text-sm text-foreground/80">
-                {t("questionNavigatorHint")}
-              </p>
-              <nav
-                aria-label={t("questionNavigator")}
-                className="flex flex-wrap gap-2"
-              >
-                {questions.map((question, index) => (
+              {atLastQuestion ? (
+                allAnswered ? (
+                  !expired && (
+                    <Button
+                      type="button"
+                      className="min-h-11 justify-self-end"
+                      disabled={
+                        !enabled ||
+                        !connected ||
+                        drafts.submitting ||
+                        !!drafts.error
+                      }
+                      onClick={() => setConfirming(true)}
+                    >
+                      {drafts.submitting && <Spinner aria-hidden="true" />}
+                      {t("submitQuiz")}
+                    </Button>
+                  )
+                ) : (
                   <Button
-                    key={question._id}
                     type="button"
                     variant="outline"
-                    className={cn(
-                      "size-11 p-0",
-                      answeredIds.has(question._id) && "bg-muted",
-                      index === currentIndex &&
-                        "border-primary ring-2 ring-primary/30",
-                    )}
-                    aria-current={index === currentIndex ? "step" : undefined}
-                    aria-label={t("navigateQuestion", {
-                      number: index + 1,
-                      status: t(
-                        answeredIds.has(question._id)
-                          ? "answered"
-                          : "unanswered",
-                      ),
-                    })}
+                    className="h-auto min-h-11 max-w-full justify-self-end whitespace-normal text-center"
                     disabled={drafts.submitting}
-                    onClick={() => goTo(question._id)}
+                    onClick={() => {
+                      if (drafts.error === "incomplete") drafts.retry();
+                      goTo(pendingQuestions[0]._id);
+                    }}
                   >
-                    {index + 1}
-                    {answeredIds.has(question._id) && (
-                      <Check className="size-3" aria-hidden="true" />
-                    )}
-                  </Button>
-                ))}
-              </nav>
-            </CollapsibleContent>
-          </Collapsible>
-          <CourseQuizInstructions description={task.description} collapsible />
-          {drafts.error && (
-            <div
-              role="alert"
-              className="space-y-3 rounded-md border border-destructive/30 p-3 text-sm"
-            >
-              <p>
-                {t(
-                  drafts.error === "conflict"
-                    ? "answerConflict"
-                    : drafts.error === "expired"
-                      ? "timeExpiredHint"
-                      : drafts.error === "access"
-                        ? "accessLost"
-                        : "answerSaveError",
-                )}
-              </p>
-              {drafts.error === "conflict" ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="min-h-11"
-                  disabled={!connected || !enabled}
-                  onClick={() =>
-                    void drafts.loadSaved(
-                      async () =>
-                        (
-                          await convex.query(
-                            api.courseQuizzes.getAttempt,
-                            queryArgs,
-                          )
-                        ).answers,
-                    )
-                  }
-                >
-                  {t("loadSavedAnswers")}
-                </Button>
-              ) : (
-                drafts.error === "save" && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="min-h-11"
-                    disabled={!connected || !enabled}
-                    onClick={drafts.retry}
-                  >
-                    {t("retrySave")}
+                    {t("reviewPendingQuestions", {
+                      count: pendingQuestions.length,
+                    })}
                   </Button>
                 )
+              ) : (
+                <Button
+                  type="button"
+                  className="min-h-11 justify-self-end"
+                  disabled={!currentQuestion || drafts.submitting}
+                  onClick={() => goTo(questions[currentIndex + 1]._id)}
+                >
+                  {t("nextQuestion")}
+                  <ArrowRight aria-hidden="true" />
+                </Button>
               )}
             </div>
+          </div>
+          {isDesktop && (
+            <aside
+              id={navigatorId}
+              aria-label={t("questionNavigator")}
+              aria-hidden={!desktopNavigatorOpen}
+              inert={!desktopNavigatorOpen}
+              className={cn(
+                "fixed inset-y-0 right-0 top-(--header-height,4rem) z-30 flex w-72 min-h-0 flex-col gap-3 border-l bg-background p-4 transition-transform duration-200 ease-out motion-reduce:transition-none",
+                !desktopNavigatorOpen && "translate-x-full",
+              )}
+            >
+              <h3 className="text-sm font-semibold">
+                {t("questionNavigator")}
+              </h3>
+              {navigator}
+            </aside>
           )}
-          <div ref={protectedContent} className="space-y-6 select-none">
-            {currentQuestion && (
-              <CourseQuizAnswerQuestion
-                key={currentQuestion._id}
-                question={currentQuestion}
-                index={currentIndex}
-                answer={drafts.answerFor(currentQuestion._id)}
-                disabled={!enabled || drafts.submitting}
-                onChange={(answer) => drafts.edit(currentQuestion._id, answer)}
-              />
-            )}
-          </div>
-          <div className="grid grid-cols-2 items-center gap-3 border-t pt-4 sm:grid-cols-3">
-            <Button
-              type="button"
-              variant="outline"
-              className="min-h-11 justify-self-start"
-              disabled={
-                !currentQuestion || currentIndex === 0 || drafts.submitting
-              }
-              onClick={() => goTo(questions[currentIndex - 1]._id)}
+          {isDesktop && navigatorToggle}
+          {!isDesktop && (
+            <Sheet
+              open={mobileNavigatorOpen}
+              onOpenChange={setMobileNavigatorOpen}
             >
-              <ArrowLeft aria-hidden="true" />
-              {t("previousQuestion")}
-            </Button>
-            <span className="order-first col-span-2 text-center text-sm text-foreground/80 sm:order-none sm:col-span-1">
-              {t("questionPosition", {
-                number: currentQuestion ? currentIndex + 1 : 0,
-                total: questions.length,
-              })}
-            </span>
-            <Button
-              type="button"
-              variant="outline"
-              className="min-h-11 justify-self-end"
-              disabled={
-                !currentQuestion ||
-                currentIndex >= questions.length - 1 ||
-                drafts.submitting
-              }
-              onClick={() => goTo(questions[currentIndex + 1]._id)}
-            >
-              {t("nextQuestion")}
-              <ArrowRight aria-hidden="true" />
-            </Button>
-          </div>
+              <SheetContent
+                id={navigatorId}
+                className="w-[min(100vw,22rem)] gap-0 p-0 motion-reduce:animate-none! motion-reduce:transition-none! [&>button:last-child]:hidden"
+                onCloseAutoFocus={(event) => {
+                  event.preventDefault();
+                  if (drawerSelection.current) {
+                    focusQuizElement(
+                      section.current?.querySelector<HTMLElement>(
+                        "[data-quiz-question]",
+                      ),
+                    );
+                  } else
+                    navigatorTrigger.current?.focus({ preventScroll: true });
+                }}
+              >
+                <SheetHeader>
+                  <div className="flex items-center justify-between gap-2">
+                    <SheetTitle>{t("questionNavigator")}</SheetTitle>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="size-11"
+                      aria-label={t("hideQuestions")}
+                      onClick={() => setMobileNavigatorOpen(false)}
+                    >
+                      <X aria-hidden="true" />
+                    </Button>
+                  </div>
+                  <SheetDescription className="sr-only">
+                    {position}
+                  </SheetDescription>
+                </SheetHeader>
+                <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">
+                  {navigator}
+                </div>
+              </SheetContent>
+            </Sheet>
+          )}
         </>
       )}
       {!attempt && connectionFeedback}
       <AlertDialog
-        open={confirming && !completed && !expired}
+        open={confirming && allAnswered && !completed && !expired}
         onOpenChange={(open) => {
           if (!drafts.submitting) setConfirming(open);
         }}
@@ -701,41 +849,9 @@ function QuizAttempt({ task, timeZone, userId }: Props & { userId: string }) {
           <AlertDialogHeader>
             <AlertDialogTitle>{t("confirmSubmitTitle")}</AlertDialogTitle>
             <AlertDialogDescription>
-              {t("confirmSubmitHint", {
-                count: answered,
-                total: questions.length,
-              })}
+              {t("confirmSubmitHint")}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          {pendingQuestions.length > 0 && (
-            <nav
-              aria-label={t("pendingQuestions")}
-              className="flex max-h-40 flex-wrap gap-2 overflow-y-auto"
-            >
-              {questions.map(
-                (question, index) =>
-                  !answeredIds.has(question._id) && (
-                    <Button
-                      key={question._id}
-                      type="button"
-                      variant="outline"
-                      className="size-11 p-0"
-                      aria-label={t("navigateQuestion", {
-                        number: index + 1,
-                        status: t("unanswered"),
-                      })}
-                      disabled={drafts.submitting}
-                      onClick={() => {
-                        setConfirming(false);
-                        goTo(question._id);
-                      }}
-                    >
-                      {index + 1}
-                    </Button>
-                  ),
-              )}
-            </nav>
-          )}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={drafts.submitting}>
               {t("keepAnswering")}
@@ -743,7 +859,11 @@ function QuizAttempt({ task, timeZone, userId }: Props & { userId: string }) {
             <Button
               type="button"
               disabled={
-                !enabled || !connected || drafts.submitting || !!drafts.error
+                !allAnswered ||
+                !enabled ||
+                !connected ||
+                drafts.submitting ||
+                !!drafts.error
               }
               onClick={() => void deliver()}
             >

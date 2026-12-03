@@ -26,7 +26,12 @@ export function CourseTaskSummary({
           timeStyle: "short",
           timeZone,
         });
-  const facts = [
+  const facts: {
+    label: string;
+    value: string | number;
+    icon: typeof CalendarClock;
+    hint?: string;
+  }[] = [
     {
       label: t("availableFrom"),
       value: date(task.releasedAt ?? task.availableAt, t("noStartDate")),
@@ -43,6 +48,7 @@ export function CourseTaskSummary({
             label: quizT("durationLabel"),
             value: task.quiz?.durationMinutes ?? "—",
             icon: Clock3,
+            hint: canManage ? undefined : quizT("startNearClosingHint"),
           },
           {
             label: quizT("questionCount"),
@@ -78,7 +84,7 @@ export function CourseTaskSummary({
         {t("datesAndAvailability")}
       </h3>
       <dl className="grid gap-y-4 sm:grid-cols-2">
-        {facts.map(({ label, value, icon: Icon }) => (
+        {facts.map(({ label, value, icon: Icon, hint }) => (
           <div key={label} className="flex min-w-0 items-start gap-2 py-1">
             <span
               className="flex size-9 shrink-0 items-center justify-center"
@@ -92,6 +98,11 @@ export function CourseTaskSummary({
               </dt>
               <dd className="break-words text-sm font-semibold text-foreground">
                 {value}
+                {hint && (
+                  <p className="mt-1 text-xs font-normal text-muted-foreground">
+                    {hint}
+                  </p>
+                )}
               </dd>
             </div>
           </div>

@@ -96,7 +96,7 @@ function Carousel({
         event.target instanceof HTMLElement &&
         (!event.currentTarget.contains(event.target) ||
           event.target.closest(
-            'input, textarea, select, [contenteditable="true"], [role="radiogroup"], [role="tablist"]',
+            'input, textarea, select, [contenteditable="true"], [role="radiogroup"], [role="tablist"], [data-carousel-keyboard-ignore]',
           ))
       )
         return;

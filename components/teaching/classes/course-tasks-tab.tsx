@@ -188,7 +188,7 @@ export function CourseTasksTab({
         )}
       </div>
       <DetailCarousel
-        className="has-[[data-quiz-active=true]]:overflow-visible has-[[data-quiz-active=true]]:[&_[data-slot=card-header]]:hidden"
+        className="has-[[data-quiz-active=true]]:rounded-none has-[[data-quiz-active=true]]:bg-transparent has-[[data-quiz-active=true]]:py-0 has-[[data-quiz-active=true]]:shadow-none has-[[data-quiz-active=true]]:ring-0 has-[[data-quiz-active=true]]:[&_[data-slot=card-content]]:px-0 has-[[data-quiz-active=true]]:overflow-visible has-[[data-quiz-active=true]]:[&_[data-slot=card-header]]:hidden"
         title={t("heading")}
         showTitle={false}
         olderLabel={t("olderTasks")}

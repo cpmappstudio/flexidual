@@ -44,6 +44,9 @@ test.each(["ArrowLeft", "ArrowRight"])(
             Manual grading
           </button>
         </div>
+        <section data-carousel-keyboard-ignore>
+          <button>Question navigation</button>
+        </section>
         {createPortal(<button>Review dialog control</button>, document.body)}
         <button>Activity card</button>
       </Carousel>,
@@ -55,6 +58,7 @@ test.each(["ArrowLeft", "ArrowRight"])(
       screen.getByTestId("editable"),
       screen.getByRole("radio"),
       screen.getByRole("tab"),
+      screen.getByRole("button", { name: "Question navigation" }),
       screen.getByRole("button", { name: "Review dialog control" }),
     ]) {
       expect(fireEvent.keyDown(target, { key })).toBe(true);

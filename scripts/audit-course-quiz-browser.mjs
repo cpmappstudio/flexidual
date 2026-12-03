@@ -338,12 +338,33 @@ async function preparedGradeFor(teacher, student, taskId) {
 }
 
 async function showQuizQuestion(page, number) {
+  const trigger = page.getByRole("button", { name: /^Preguntas:/ });
+  if (page.viewportSize().width < 1280)
+    await expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
+  else await expect(trigger).not.toHaveAttribute("aria-haspopup", "dialog");
+  if (
+    !(await page
+      .getByRole("navigation", { name: "Preguntas", exact: true })
+      .isVisible())
+  )
+    await trigger.click();
   await page
-    .getByRole("button", { name: "Ir a una pregunta", exact: true })
-    .click();
-  await page
-    .getByRole("navigation", { name: "Ir a una pregunta", exact: true })
+    .getByRole("navigation", { name: "Preguntas", exact: true })
     .getByRole("button", { name: new RegExp(`^Pregunta ${number}:`) })
+    .click();
+}
+
+async function openQuizSubmission(page) {
+  const region = page.getByRole("region", {
+    name: "Responder quiz",
+    exact: true,
+  });
+  const position = await region.getByText(/^Pregunta \d+ de \d+$/).innerText();
+  const total = Number(position.match(/de (\d+)$/)?.[1]);
+  assert.ok(total > 0);
+  await showQuizQuestion(page, total);
+  await region
+    .getByRole("button", { name: "Entregar quiz", exact: true })
     .click();
 }
 
@@ -472,7 +493,7 @@ async function auditStudentUi() {
         region.getByRole("checkbox", { name: "Perro", exact: true }),
       ).toBeChecked();
       await expect(
-        region.getByText("Todas las respuestas están guardadas.", {
+        region.getByText("Guardado", {
           exact: true,
         }),
       ).toBeVisible();
@@ -499,7 +520,7 @@ async function auditStudentUi() {
     await page.setViewportSize({ width, height });
     await showQuizQuestion(page, longPosition);
     await check(
-      `timer and submit action stay visible while scrolling a long question on ${name}`,
+      `timer stays visible while submission is hidden for an incomplete quiz on ${name}`,
       async () => {
         await region.getByRole("textbox").scrollIntoViewIfNeeded();
         const metrics = await region.evaluate((element) => {
@@ -510,7 +531,7 @@ async function auditStudentUi() {
           const timer = element.querySelector('[role="timer"]');
           return {
             timer: rect(timer),
-            sticky: rect(timer.closest(".sticky")),
+            actions: rect(element.querySelector("[data-quiz-actions]")),
             viewport: innerHeight,
             overflow: document.documentElement.scrollWidth > innerWidth,
             header: document
@@ -522,7 +543,7 @@ async function auditStudentUi() {
         assert.equal(metrics.overflow, false);
         await expect(
           region.getByRole("button", { name: "Entregar quiz", exact: true }),
-        ).toBeInViewport();
+        ).toHaveCount(0);
         layouts.push({ name, ...metrics });
         await page.screenshot({
           animations: "disabled",
@@ -576,32 +597,84 @@ async function auditStudentUi() {
     },
   );
   await check(
-    "confirmation exposes pending questions and returns focus to the chosen answer",
+    "the last question lists missing answers and the server rejects an incomplete manual submission",
     async () => {
-      await region
-        .getByRole("button", { name: "Entregar quiz", exact: true })
-        .click();
-      const dialog = page.getByRole("alertdialog");
-      const pending = dialog.getByRole("navigation", {
-        name: "Preguntas sin responder",
+      await showQuizQuestion(page, questions.length);
+      await expect(
+        region.getByRole("button", { name: "Entregar quiz", exact: true }),
+      ).toHaveCount(0);
+      const pending = region.getByRole("button", {
+        name: "Responder pendientes (47)",
         exact: true,
       });
-      await expect(pending.getByRole("button")).toHaveCount(47);
+      await expect(pending).toBeVisible();
+      await assert.rejects(
+        student.client.mutation(api.courseQuizzes.submit, { taskId }),
+        /QUIZ_ANSWERS_REQUIRED/,
+      );
+      await pending.click();
+      await expect(region.locator("fieldset")).toBeFocused();
+      await expect(
+        region.getByRole("button", { name: "Entregar quiz", exact: true }),
+      ).toHaveCount(0);
+    },
+  );
+  await check(
+    "completing all 50 answers reveals submission only on the last question",
+    async () => {
+      await expect(
+        region.getByText("Guardado", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      const saved = await student.client.query(api.courseQuizzes.getAttempt, {
+        taskId,
+        now: Date.now(),
+      });
+      const byQuestion = new Map(
+        saved.answers.map((entry) => [entry.questionId, entry]),
+      );
+      const pending = questions.filter(
+        (question) => !byQuestion.has(question._id),
+      );
+      await student.client.mutation(api.courseQuizzes.saveAnswers, {
+        taskId,
+        answers: pending.map((question) => ({
+          questionId: question._id,
+          expectedVersion: byQuestion.get(question._id)?.version ?? 0,
+          answer:
+            question.kind === "text"
+              ? { kind: "text", text: `Respuesta ${question.order + 1}` }
+              : question.kind === "single_choice"
+                ? { kind: "single_choice", optionId: question.options[0].id }
+                : {
+                    kind: "multiple_choice",
+                    optionIds: [question.options[0].id],
+                  },
+        })),
+      });
+      await showQuizQuestion(page, 1);
+      await expect(
+        region.getByText("50 de 50 respondidas", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        region.getByRole("button", { name: "Entregar quiz", exact: true }),
+      ).toHaveCount(0);
+      await openQuizSubmission(page);
+      await expect(page.getByRole("alertdialog")).toBeVisible();
       await page.screenshot({
         animations: "disabled",
         path: `${output}/confirmation-mobile.png`,
       });
-      await pending.getByRole("button").first().click();
-      await expect(dialog).toHaveCount(0);
-      await expect(region.locator("fieldset")).toBeFocused();
+      await page
+        .getByRole("button", { name: "Seguir respondiendo", exact: true })
+        .click();
     },
   );
   await check(
     "submission focuses the receipt and retains the existing pending manual grade and locked answer keys",
     async () => {
-      await region
-        .getByRole("button", { name: "Entregar quiz", exact: true })
-        .click();
+      await openQuizSubmission(student.page);
       await page
         .getByRole("alertdialog")
         .getByRole("button", { name: "Confirmar entrega", exact: true })
@@ -630,6 +703,55 @@ async function auditStudentUi() {
       await expect(teacher.page.getByRole("dialog")).toBeVisible();
     },
   );
+  await check(
+    "global expiry automatically submits an unanswered quiz with zero points despite mandatory manual answers",
+    async () => {
+      const emptyId = await teacher.client.mutation(api.courseQuizzes.create, {
+        classId: fixture.classId,
+        title: `Quiz obligatorio sin respuestas ${Date.now()}`,
+        durationMinutes: 10,
+        dueAt: Date.now() + 1_200_000,
+        questions: [
+          {
+            kind: "single_choice",
+            prompt: "Responde antes de que venza el plazo.",
+            maxPoints: 1,
+            options: [
+              { id: "a", label: "Primera" },
+              { id: "b", label: "Segunda" },
+            ],
+            correctOptionId: "a",
+          },
+        ],
+      });
+      tasks.push(emptyId);
+      await page.goto(`${courseUrl}?task=${emptyId}`);
+      await page
+        .getByRole("button", { name: "Iniciar quiz", exact: true })
+        .click();
+      await expect(region.getByRole("timer")).not.toHaveText("—");
+      await expect(
+        region.getByRole("button", { name: "Entregar quiz", exact: true }),
+      ).toHaveCount(0);
+      const dueAt = Date.now() + 1500;
+      await teacher.client.mutation(api.courseTasks.update, {
+        taskId: emptyId,
+        dueAt,
+      });
+      await expect(
+        page.getByRole("heading", { name: "Quiz entregado", exact: true }),
+      ).toBeVisible({ timeout: 20_000 });
+      const grade = await student.client.query(api.courseTaskGrades.get, {
+        taskId: emptyId,
+      });
+      assert.equal(grade.published.points, 0);
+      const submission = await student.client.query(
+        api.courseTaskSubmissions.get,
+        { taskId: emptyId },
+      );
+      assert.equal(submission.submittedAt, dueAt);
+    },
+  );
   await writeFile(`${output}/layouts.json`, JSON.stringify(layouts, null, 2));
 }
 
@@ -638,8 +760,7 @@ async function auditStudent() {
   const student = await session(fixture.users[1]);
   const region = (page) =>
     page.getByRole("region", { name: "Responder quiz", exact: true });
-  const saved = (page) =>
-    page.getByText("Todas las respuestas están guardadas.", { exact: true });
+  const saved = (page) => page.getByText("Guardado", { exact: true });
   const choice = {
     kind: "single_choice",
     prompt: "¿Cuánto es 1 + 1?",
@@ -737,9 +858,7 @@ async function auditStudent() {
   await check(
     "manual delivery prepares one automatic grade and keeps the total and keys locked until closing",
     async () => {
-      await student.page
-        .getByRole("button", { name: "Entregar quiz", exact: true })
-        .click();
+      await openQuizSubmission(student.page);
       await student.page
         .getByRole("button", { name: "Confirmar entrega", exact: true })
         .click();
@@ -783,9 +902,10 @@ async function auditStudent() {
   ]);
   await open(student.page, mixedId);
   await begin(student.page);
+  await student.page.getByRole("radio", { name: "Dos", exact: true }).check();
   await showQuizQuestion(student.page, 2);
   await student.page
-    .getByLabel("Explica tu respuesta", { exact: true })
+    .getByRole("textbox", { name: "Explica tu respuesta", exact: true })
     .fill("Respuesta guardada");
   await expect(saved(student.page)).toBeVisible();
   for (const [name, width, height] of [
@@ -864,10 +984,10 @@ async function auditStudent() {
         student.page.getByText(/Sin conexión con el servidor/),
       ).toBeVisible();
       await student.page
-        .getByLabel("Explica tu respuesta", { exact: true })
+        .getByRole("textbox", { name: "Explica tu respuesta", exact: true })
         .fill("Borrador sin red");
       await expect(
-        student.page.getByText("Hay respuestas pendientes de guardar.", {
+        student.page.getByText("Cambios sin guardar", {
           exact: true,
         }),
       ).toBeVisible();
@@ -900,7 +1020,7 @@ async function auditStudent() {
     "switching activities before debounce restores the pending session draft on return",
     async () => {
       await student.page
-        .getByLabel("Explica tu respuesta", { exact: true })
+        .getByRole("textbox", { name: "Explica tu respuesta", exact: true })
         .fill("Borrador al volver a la actividad");
       await student.page.goto(`${courseUrl}?task=${automaticId}`);
       await expect(
@@ -908,7 +1028,10 @@ async function auditStudent() {
       ).toBeVisible();
       await student.page.goto(`${courseUrl}?task=${mixedId}`);
       await expect(
-        student.page.getByLabel("Explica tu respuesta", { exact: true }),
+        student.page.getByRole("textbox", {
+          name: "Explica tu respuesta",
+          exact: true,
+        }),
       ).toHaveValue("Borrador al volver a la actividad");
       await expect(saved(student.page)).toBeVisible();
     },
@@ -920,17 +1043,20 @@ async function auditStudent() {
       await open(other.page, mixedId);
       await showQuizQuestion(other.page, 2);
       await expect(
-        other.page.getByLabel("Explica tu respuesta", { exact: true }),
+        other.page.getByRole("textbox", {
+          name: "Explica tu respuesta",
+          exact: true,
+        }),
       ).toBeEnabled();
       await student.context.setOffline(true);
       await expect(
         student.page.getByText(/Sin conexión con el servidor/),
       ).toBeVisible();
       await student.page
-        .getByLabel("Explica tu respuesta", { exact: true })
+        .getByRole("textbox", { name: "Explica tu respuesta", exact: true })
         .fill("Cambios locales pendientes");
       await other.page
-        .getByLabel("Explica tu respuesta", { exact: true })
+        .getByRole("textbox", { name: "Explica tu respuesta", exact: true })
         .fill("Desde otra pestaña");
       await expect(saved(other.page)).toBeVisible();
       await student.context.setOffline(false);
@@ -938,7 +1064,10 @@ async function auditStudent() {
         "Las respuestas cambiaron en otra pestaña",
       );
       await expect(
-        student.page.getByLabel("Explica tu respuesta", { exact: true }),
+        student.page.getByRole("textbox", {
+          name: "Explica tu respuesta",
+          exact: true,
+        }),
       ).toHaveValue("Cambios locales pendientes");
       await student.page
         .getByRole("button", {
@@ -947,15 +1076,16 @@ async function auditStudent() {
         })
         .click();
       await expect(
-        student.page.getByLabel("Explica tu respuesta", { exact: true }),
+        student.page.getByRole("textbox", {
+          name: "Explica tu respuesta",
+          exact: true,
+        }),
       ).toHaveValue("Desde otra pestaña");
       await other.context.close();
       await student.page
-        .getByLabel("Explica tu respuesta", { exact: true })
+        .getByRole("textbox", { name: "Explica tu respuesta", exact: true })
         .fill("Respuesta final al entregar");
-      await student.page
-        .getByRole("button", { name: "Entregar quiz", exact: true })
-        .click();
+      await openQuizSubmission(student.page);
       await student.page
         .getByRole("button", { name: "Confirmar entrega", exact: true })
         .click();
@@ -1550,11 +1680,9 @@ async function auditReview() {
         .getByRole("button", { name: "Iniciar quiz", exact: true })
         .click();
       await student.page
-        .getByLabel(prompt, { exact: true })
+        .getByRole("textbox", { name: prompt, exact: true })
         .fill("Comprobé la suma restando una unidad del total.");
-      await student.page
-        .getByRole("button", { name: "Entregar quiz", exact: true })
-        .click();
+      await openQuizSubmission(student.page);
       await student.page
         .getByRole("button", { name: "Confirmar entrega", exact: true })
         .click();
@@ -2011,9 +2139,7 @@ async function auditMultipleChoice() {
     ).toBeEnabled();
   };
   const submit = async (id, points) => {
-    await student.page
-      .getByRole("button", { name: "Entregar quiz", exact: true })
-      .click();
+    await openQuizSubmission(student.page);
     await student.page
       .getByRole("button", { name: "Confirmar entrega", exact: true })
       .click();
@@ -2110,7 +2236,7 @@ async function auditMultipleChoice() {
         .getByRole("checkbox", { name: "Gato", exact: true })
         .check();
       await expect(
-        student.page.getByText("Todas las respuestas están guardadas.", {
+        student.page.getByText("Guardado", {
           exact: true,
         }),
       ).toBeVisible();
@@ -2153,7 +2279,7 @@ async function auditMultipleChoice() {
       await student.page.keyboard.press("Space");
       await expect(cat).toBeChecked();
       await expect(
-        student.page.getByText("Todas las respuestas están guardadas.", {
+        student.page.getByText("Guardado", {
           exact: true,
         }),
       ).toBeVisible();
@@ -2336,10 +2462,10 @@ async function auditShuffle() {
       const text = questions.find((q) => q.kind === "text");
       await showKind(student.page, "text");
       await student.page
-        .getByLabel(text.prompt, { exact: true })
+        .getByRole("textbox", { name: text.prompt, exact: true })
         .fill("Dos unidades forman dos.");
       await expect(
-        student.page.getByText("Todas las respuestas están guardadas.", {
+        student.page.getByText("Guardado", {
           exact: true,
         }),
       ).toBeVisible();
@@ -2347,9 +2473,8 @@ async function auditShuffle() {
         "student cannot select or copy questions and options while written answers remain editable",
         async () => {
           await showKind(student.page, "single_choice");
-          const prompt = student.page.getByText(
-            questions.find((q) => q.kind === "single_choice").prompt,
-            { exact: true },
+          const prompt = student.page.locator(
+            `#prompt-${questions.find((q) => q.kind === "single_choice")._id}`,
           );
           assert.equal(
             await prompt.evaluate(
@@ -2364,7 +2489,10 @@ async function auditShuffle() {
             true,
           );
           await showKind(student.page, "text");
-          const input = student.page.getByLabel(text.prompt, { exact: true });
+          const input = student.page.getByRole("textbox", {
+            name: text.prompt,
+            exact: true,
+          });
           assert.equal(
             await input.evaluate(
               (element) => getComputedStyle(element).userSelect,
@@ -2389,7 +2517,7 @@ async function auditShuffle() {
       await assertOrder(other.page);
       await showKind(other.page, "text");
       await expect(
-        other.page.getByLabel(text.prompt, { exact: true }),
+        other.page.getByRole("textbox", { name: text.prompt, exact: true }),
       ).toHaveValue("Dos unidades forman dos.");
       await other.context.close();
       await student.page.setViewportSize({ width: 390, height: 844 });
@@ -2404,7 +2532,7 @@ async function auditShuffle() {
       ).toBeChecked();
       await showKind(student.page, "text");
       await expect(
-        student.page.getByLabel(text.prompt, { exact: true }),
+        student.page.getByRole("textbox", { name: text.prompt, exact: true }),
       ).toHaveValue("Dos unidades forman dos.");
       await student.page
         .getByRole("region", { name: "Responder quiz", exact: true })
@@ -2441,9 +2569,7 @@ async function auditShuffle() {
         ).map((q) => q._id),
         questions.map((q) => q._id),
       );
-      await student.page
-        .getByRole("button", { name: "Entregar quiz", exact: true })
-        .click();
+      await openQuizSubmission(student.page);
       await student.page
         .getByRole("button", { name: "Confirmar entrega", exact: true })
         .click();
@@ -3743,13 +3869,11 @@ async function auditDefinitionEditing() {
       await showQuizQuestion(student.page, 2);
       await region.getByRole("radio", { name: "Second", exact: true }).check();
       await expect(
-        region.getByText("Todas las respuestas están guardadas.", {
+        region.getByText("Guardado", {
           exact: true,
         }),
       ).toBeVisible();
-      await region
-        .getByRole("button", { name: "Entregar quiz", exact: true })
-        .click();
+      await openQuizSubmission(student.page);
       await student.page
         .getByRole("alertdialog")
         .getByRole("button", { name: "Confirmar entrega", exact: true })
