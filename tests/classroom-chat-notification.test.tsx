@@ -7,6 +7,9 @@ import type { Id } from "@/convex/_generated/dataModel";
 import messages from "@/messages/es.json";
 
 vi.mock("@/i18n/navigation", () => ({ Link: () => null }));
+vi.mock("@/hooks/use-org-base-path", () => ({
+  useOrgBasePath: () => "/campus",
+}));
 
 const state = vi.hoisted(() => ({
   message: null as ChatMessage | null,
@@ -138,3 +141,34 @@ describe("floating classroom chat message", () => {
     },
   );
 });
+
+it.each(["course_task", "course_task_reminder"] as const)(
+  "quiz %s preview uses the same type in visible copy and accessible announcement",
+  (kind) => {
+    state.message!.authorRole = "system";
+    state.message!.event = {
+      kind,
+      taskKind: "quiz",
+      taskId: "task" as Id<"courseTasks">,
+      title: "Quiz preview",
+      available: true,
+    };
+    render(
+      <NextIntlClientProvider locale="es" timeZone="UTC" messages={messages}>
+        <ClassroomChatNotification
+          courseId={"course" as Id<"classes">}
+          chatVisible={false}
+          targetRef={{ current: target }}
+          onOpenChat={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+    const label = kind === "course_task" ? "Nuevo quiz" : "Quiz pendiente";
+    expect(screen.getByText(label)).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: new RegExp(label) }),
+    ).toBeTruthy();
+    expect(target.querySelector('img[src="/quizzes-icon.svg"]')).not.toBeNull();
+    expect(target.querySelector("a")).toBeNull();
+  },
+);

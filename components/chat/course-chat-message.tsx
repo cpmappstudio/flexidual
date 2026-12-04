@@ -51,9 +51,6 @@ export function CourseChatMessage({
   const isOwn = message.isOwn;
   const isCourseEvent = "event" in message && Boolean(message.event);
   const isEventChat = "eventId" in message;
-  const authorName = isCourseEvent
-    ? t("courseEvents.sender")
-    : message.authorName;
   const isTeacher = message.authorRole === "teacher";
   const variant =
     isOwn || isTeacher
@@ -98,59 +95,54 @@ export function CourseChatMessage({
             isCourseEvent && "w-full max-w-[min(24rem,100%)]",
           )}
         >
-          <BubbleContent
-            className={cn(
-              "flex flex-col gap-0.5 px-2.5 py-1.5 text-sm leading-snug shadow-sm sm:text-base",
-              startsGroup && (isOwn ? "rounded-br-sm" : "rounded-bl-sm"),
-              preview && "px-3 py-2 shadow-lg",
-              isCourseEvent && "w-full",
-            )}
-          >
-            {startsGroup && (
-              <span
-                className={cn(
-                  "text-xs font-bold sm:text-sm",
-                  preview && "line-clamp-1 [overflow-wrap:anywhere]",
-                )}
-              >
-                {authorName}
-                {isTeacher && (
-                  <>
-                    {" "}
-                    <TeacherIcon label={t("teacher")} />
-                  </>
-                )}
-              </span>
-            )}
-            {preview && Boolean(message.attachments?.length) && (
-              <span className="flex min-w-0 items-center gap-1 text-xs">
-                <Paperclip className="size-3 shrink-0" aria-hidden="true" />
-                <span className="truncate">
-                  {message.attachments?.map((file) => file.name).join(", ")}
-                </span>
-              </span>
-            )}
-            {!preview &&
-              message.attachments?.map((file) => (
-                <ChatAttachment
-                  key={file.id}
-                  file={file}
-                  kind={isEventChat ? "event" : "course"}
-                />
-              ))}
-            {isCourseEvent && (
-              <CourseEventContent
-                message={message as ChatMessage}
-                preview={preview}
-              />
-            )}
-            <div
+          {isCourseEvent ? (
+            <CourseEventContent
+              message={message as ChatMessage}
+              preview={preview}
+              timeZone={timeZone}
+              canPin={canPin}
+            />
+          ) : (
+            <BubbleContent
               className={cn(
-                "flex min-w-0 items-end gap-2",
-                isCourseEvent && "justify-end",
+                "flex flex-col gap-0.5 px-2.5 py-1.5 text-sm leading-snug shadow-sm sm:text-base",
+                startsGroup && (isOwn ? "rounded-br-sm" : "rounded-bl-sm"),
+                preview && "px-3 py-2 shadow-lg",
               )}
             >
-              {!isCourseEvent && (
+              {startsGroup && (
+                <span
+                  className={cn(
+                    "text-xs font-bold sm:text-sm",
+                    preview && "line-clamp-1 [overflow-wrap:anywhere]",
+                  )}
+                >
+                  {message.authorName}
+                  {isTeacher && (
+                    <>
+                      {" "}
+                      <TeacherIcon label={t("teacher")} />
+                    </>
+                  )}
+                </span>
+              )}
+              {preview && Boolean(message.attachments?.length) && (
+                <span className="flex min-w-0 items-center gap-1 text-xs">
+                  <Paperclip className="size-3 shrink-0" aria-hidden="true" />
+                  <span className="truncate">
+                    {message.attachments?.map((file) => file.name).join(", ")}
+                  </span>
+                </span>
+              )}
+              {!preview &&
+                message.attachments?.map((file) => (
+                  <ChatAttachment
+                    key={file.id}
+                    file={file}
+                    kind={isEventChat ? "event" : "course"}
+                  />
+                ))}
+              <div className="flex min-w-0 items-end gap-2">
                 <p
                   className={cn(
                     "min-w-0 flex-1 text-left whitespace-pre-wrap [overflow-wrap:anywhere]",
@@ -169,30 +161,33 @@ export function CourseChatMessage({
                     plain={isEventChat}
                   />
                 </p>
-              )}
-              {message.pinnedAt !== undefined && (
-                <Pin
-                  className="size-3 shrink-0 opacity-80"
-                  aria-label={t("pinnedMessage")}
-                />
-              )}
-              {!preview && (
-                <time
-                  className="mb-0.5 shrink-0 whitespace-nowrap text-[10px] leading-none opacity-80 sm:text-xs"
-                  dateTime={new Date(message._creationTime).toISOString()}
-                  title={timeZone}
-                >
-                  {timeZone &&
-                    format.dateTime(message._creationTime, {
-                      timeZone,
-                      hour: "numeric",
-                      minute: "2-digit",
-                    })}
-                </time>
-              )}
-            </div>
-            {canPin && !preview && <MessagePinMenu message={message} />}
-          </BubbleContent>
+                {message.pinnedAt !== undefined && (
+                  <Pin
+                    className="size-3 shrink-0 opacity-80"
+                    aria-label={t("pinnedMessage")}
+                  />
+                )}
+                {!preview && (
+                  <time
+                    className="mb-0.5 shrink-0 whitespace-nowrap text-[10px] leading-none opacity-80 sm:text-xs"
+                    dateTime={new Date(message._creationTime).toISOString()}
+                    title={timeZone}
+                  >
+                    {timeZone &&
+                      format.dateTime(message._creationTime, {
+                        timeZone,
+                        hour: "numeric",
+                        minute: "2-digit",
+                      })}
+                  </time>
+                )}
+              </div>
+              {canPin && !preview && <MessagePinMenu message={message} />}
+            </BubbleContent>
+          )}
+          {isCourseEvent && canPin && !preview && (
+            <MessagePinMenu message={message} />
+          )}
         </Bubble>
       </MessageContent>
     </Message>
@@ -230,7 +225,7 @@ function MessagePinMenu({
           size="icon-xs"
           variant="ghost"
           aria-label={t("messageOptions")}
-          className="absolute top-1 right-1 z-20 cursor-pointer border-0 bg-transparent text-inherit shadow-none hover:bg-transparent hover:text-inherit dark:hover:bg-transparent sm:opacity-0 sm:group-hover/bubble:opacity-100 sm:group-focus-within/bubble:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100"
+          className="absolute top-1 right-1 z-20 cursor-pointer border-0 bg-transparent text-inherit shadow-none hover:bg-transparent hover:text-inherit dark:hover:bg-transparent group-data-[variant=event]/bubble:text-primary-foreground sm:opacity-0 sm:group-hover/bubble:opacity-100 sm:group-focus-within/bubble:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100"
         >
           <ChevronDown className="size-4" />
         </Button>

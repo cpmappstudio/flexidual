@@ -72,6 +72,7 @@ export type SystemNotificationInput = {
 };
 
 type VisibleNotification = Doc<"systemNotifications"> & {
+  taskKind?: Doc<"courseTasks">["kind"];
   taskDueAt?: number;
   taskTimeZone?: string;
 };
@@ -176,6 +177,7 @@ async function getVisibleNotification(
     return {
       ...notification,
       taskTitle: task.title,
+      taskKind: task.kind ?? "files",
       className: access.course.name,
       ...(task.dueAt === undefined ? {} : { taskDueAt: task.dueAt }),
       ...(timeZone && isValidTimeZone(timeZone)

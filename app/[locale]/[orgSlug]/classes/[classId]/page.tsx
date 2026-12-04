@@ -32,7 +32,7 @@ import {
   ExternalLink,
   LoaderCircle,
   Pencil,
-  ClipboardList,
+  LayoutList,
   Users,
 } from "lucide-react";
 
@@ -411,7 +411,7 @@ export default function ClassDetailPage() {
                   {t("courseNotebook.tab")}
                 </TabsTrigger>
                 <TabsTrigger value="tasks" className={classTabTriggerClassName}>
-                  <ClipboardList className="size-4" aria-hidden="true" />
+                  <LayoutList className="size-4" aria-hidden="true" />
                   {t("courseTasks.tab")}
                   {pendingTasks && pendingTasks.length > 0 && (
                     <>

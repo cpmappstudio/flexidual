@@ -57,6 +57,7 @@ import {
   type ChatSource,
 } from "./model/chatSource";
 import { getBroadcastRole, getBroadcastWriter } from "./model/broadcastAccess";
+import { courseTaskKindValidator } from "./model/courseQuizValidators";
 
 const DELETE_BATCH_SIZE = 100;
 
@@ -88,6 +89,7 @@ const messageValidator = v.object({
       ),
       taskId: v.id("courseTasks"),
       title: v.string(),
+      taskKind: v.optional(courseTaskKindValidator),
       dueAt: v.optional(v.number()),
       timeZone: v.optional(v.string()),
       available: v.boolean(),
@@ -266,6 +268,7 @@ async function hydrateMessages(
           taskId: message.event.taskId,
           title: available && task ? task.title : message.event.title,
           available,
+          ...(task ? { taskKind: task.kind ?? "files" } : {}),
           ...(available &&
           (message.event.reminderDueAt ?? task?.dueAt) !== undefined
             ? {
@@ -508,7 +511,11 @@ export const listReferenceTasks = query({
     paginationOpts: paginationOptsValidator,
   },
   returns: paginationResultValidator(
-    v.object({ taskId: v.id("courseTasks"), title: v.string() }),
+    v.object({
+      taskId: v.id("courseTasks"),
+      title: v.string(),
+      taskKind: courseTaskKindValidator,
+    }),
   ),
   handler: async (ctx, args) => {
     const user = await getCurrentUserOrThrow(ctx);
@@ -541,7 +548,11 @@ export const listReferenceTasks = query({
           return null;
         if ((await getCourseTaskAccess(ctx, task, user._id)).kind === "none")
           return null;
-        return { taskId: task._id, title: task.title };
+        return {
+          taskId: task._id,
+          title: task.title,
+          taskKind: task.kind ?? "files",
+        };
       }),
     );
     return { ...result, page: page.filter((task) => task !== null) };
