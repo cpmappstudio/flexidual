@@ -1,5 +1,6 @@
 "use client";
 
+import { CourseQuizQuestionImage } from "./course-quiz-question-image";
 import { useId, useState } from "react";
 import { Check, ChevronDown, X } from "lucide-react";
 import { useFormatter, useTranslations } from "next-intl";
@@ -81,6 +82,11 @@ export function CourseQuizReviewQuestion({
         <span aria-hidden="true">{number}. </span>
         <span>{question.prompt}</span>
       </h4>
+      {question.image && (
+        <div className="px-2 pb-2">
+          <CourseQuizQuestionImage image={question.image} />
+        </div>
+      )}
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 bg-primary/5 p-2">
         <div
           className={`min-w-0 space-y-1 ${manual ? "col-span-2 sm:col-span-1" : ""}`}

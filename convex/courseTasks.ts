@@ -474,7 +474,7 @@ export const update = mutation({
     });
     if (args.questions !== undefined) {
       requireQuiz(task);
-      grading = await updateQuizQuestions(ctx, task, args.questions);
+      grading = await updateQuizQuestions(ctx, task, args.questions, user._id);
     }
     const gradingCategory = await resolveTaskGradingCategory(
       ctx,

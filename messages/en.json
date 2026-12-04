@@ -202,6 +202,25 @@
       "gradePending": "Grade pending",
       "checkScores": "Check the scores",
       "scheduled": "Publication scheduled"
+    },
+    "images": {
+      "add": "Add image",
+      "replace": "Replace image",
+      "remove": "Remove image",
+      "paste": "Paste or upload an image (optional)",
+      "pasteHint": "To paste, press Ctrl+V or Cmd+V.",
+      "chooseFile": "Choose from device",
+      "hint": "PNG, JPG or WebP · Max. 5 MB.",
+      "rejected": "Choose a PNG, JPG or WebP image up to 5 MB.",
+      "replaceTitle": "Replace this image?",
+      "replaceDescription": "The pasted image will replace the current one when you save the quiz.",
+      "cancel": "Cancel",
+      "questionImage": "Question image",
+      "enlarge": "Enlarge image",
+      "loading": "Loading image…",
+      "loadError": "The image could not be loaded.",
+      "retry": "Retry",
+      "uploadError": "The image could not be saved. Check it and try again."
     }
   },
   "grading": {

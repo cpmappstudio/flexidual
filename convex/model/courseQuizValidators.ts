@@ -28,10 +28,16 @@ export const courseQuizAttemptValidator = v.object({
   ),
 });
 
+export const courseQuizImageReferenceValidator = v.object({
+  id: v.id("courseQuizImages"),
+  alt: v.optional(v.string()),
+});
+
 const questionFields = {
   taskId: v.id("courseTasks"),
   order: v.number(),
   prompt: v.string(),
+  image: v.optional(courseQuizImageReferenceValidator),
   maxPoints: v.number(),
 };
 

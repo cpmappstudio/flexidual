@@ -202,6 +202,25 @@
       "gradePending": "Nota pendente",
       "checkScores": "Revise as pontuações",
       "scheduled": "Publicação programada"
+    },
+    "images": {
+      "add": "Adicionar imagem",
+      "replace": "Substituir imagem",
+      "remove": "Remover imagem",
+      "paste": "Cole ou envie uma imagem (opcional)",
+      "pasteHint": "Para colar, pressione Ctrl+V ou Cmd+V.",
+      "chooseFile": "Selecionar do dispositivo",
+      "hint": "PNG, JPG ou WebP · Máx. 5 MB.",
+      "rejected": "Selecione uma imagem PNG, JPG ou WebP de até 5 MB.",
+      "replaceTitle": "Substituir esta imagem?",
+      "replaceDescription": "A imagem colada substituirá a atual quando você salvar o quiz.",
+      "cancel": "Cancelar",
+      "questionImage": "Imagem da pergunta",
+      "enlarge": "Ampliar imagem",
+      "loading": "Carregando imagem…",
+      "loadError": "Não foi possível carregar a imagem.",
+      "retry": "Tentar novamente",
+      "uploadError": "Não foi possível salvar a imagem. Verifique-a e tente novamente."
     }
   },
   "grading": {

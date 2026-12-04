@@ -19,11 +19,13 @@ import {
 } from "@/lib/course-quizzes";
 import { CourseQuizQuestionEditor } from "./course-quiz-question-editor";
 
+import type { QuizQuestionImageDraft } from "@/lib/course-quiz-images";
 type ChoiceQuestion = Extract<QuizQuestionInput, { kind: "single_choice" }>;
 export type QuizQuestionDraft = {
   id: string;
   _id?: Id<"courseQuizQuestions">;
   prompt: string;
+  image?: QuizQuestionImageDraft;
   maxPoints: string;
 } & (
   | { kind: "text" }
@@ -46,6 +48,7 @@ export function quizQuestionToDraft(
     id: question._id,
     _id: question._id,
     prompt: question.prompt,
+    ...(question.image && { image: question.image }),
     maxPoints: String(question.maxPoints),
   };
   if (question.kind === "text") return { ...common, kind: question.kind };

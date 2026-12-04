@@ -1,5 +1,6 @@
 "use client";
 
+import { CourseQuizQuestionImage } from "./course-quiz-question-image";
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "@/convex/_generated/api";
 import type { QuizAnswer } from "@/hooks/use-course-quiz-answers";
@@ -65,6 +66,7 @@ export function CourseQuizAnswerQuestion({
           *
         </span>
       </Label>
+      {question.image && <CourseQuizQuestionImage image={question.image} />}
       {question.kind !== "text" ? (
         <>
           <p

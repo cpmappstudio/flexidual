@@ -1,5 +1,6 @@
 "use client";
 
+import { CourseQuizQuestionImage } from "./course-quiz-question-image";
 import { useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { useQuery } from "convex/react";
@@ -72,6 +73,9 @@ export function CourseQuizDefinition({
                     <p className="whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">
                       {question.prompt}
                     </p>
+                    {question.image && (
+                      <CourseQuizQuestionImage image={question.image} />
+                    )}
                     {question.kind !== "text" && (
                       <ul className="space-y-2">
                         {question.options.map((option) => (

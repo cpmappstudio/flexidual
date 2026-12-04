@@ -131,7 +131,7 @@ export const create = mutation({
       allowLateSubmissions: false,
       updatedAt: now,
     });
-    await writeQuizQuestions(ctx, taskId, args.questions);
+    await writeQuizQuestions(ctx, taskId, args.questions, user._id);
     const task = await ctx.db.get("courseTasks", taskId);
     requireQuiz(task);
     await scheduleQuizClose(ctx, task);

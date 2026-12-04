@@ -496,6 +496,17 @@ export default defineSchema({
     ["taskId", "order"],
   ),
 
+  courseQuizImages: defineTable({
+    classId: v.id("classes"),
+    uploadedBy: v.id("users"),
+    taskId: v.optional(v.id("courseTasks")),
+    questionId: v.optional(v.id("courseQuizQuestions")),
+    contentType: v.string(),
+    size: v.number(),
+    storageId: v.optional(v.id("_storage")),
+    expiresAt: v.optional(v.number()),
+  }),
+
   courseQuizAnswers: defineTable(courseQuizAnswerValidator).index(
     "by_taskId_and_recipientId_and_questionId",
     ["taskId", "recipientId", "questionId"],

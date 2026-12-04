@@ -2,14 +2,9 @@
 
 import { useAuth } from "@clerk/nextjs";
 import Image from "next/image";
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type ComponentProps,
-} from "react";
+import { useCallback, useEffect, useState, type ComponentProps } from "react";
 import { Download, FileText, LoaderCircle, RotateCcw, X } from "lucide-react";
+import { useNearViewport } from "@/hooks/use-near-viewport";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -25,42 +20,6 @@ import {
   AttachmentTitle,
   AttachmentTrigger,
 } from "@/components/ui/attachment";
-
-export async function optimizeChatImage(file: File): Promise<File> {
-  if (
-    !file.type.startsWith("image/") ||
-    typeof createImageBitmap === "undefined"
-  )
-    return file;
-  try {
-    const bitmap = await createImageBitmap(file);
-    try {
-      const scale = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height));
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      const context = canvas.getContext("2d");
-      if (!context) return file;
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, "image/webp", 0.85),
-      );
-      if (!blob || blob.type !== "image/webp" || blob.size >= file.size)
-        return file;
-      return new File(
-        [blob],
-        `${file.name.replace(/\.[^.]+$/, "").slice(0, 175)}.webp`,
-        {
-          type: blob.type,
-        },
-      );
-    } finally {
-      bitmap.close();
-    }
-  } catch {
-    return file;
-  }
-}
 
 export function useChatFileRequest(kind: "course" | "event" = "course") {
   const { getToken } = useAuth();
@@ -178,8 +137,6 @@ export function ChatAttachment({
 }) {
   const t = useTranslations("classroom");
   const request = useChatFileRequest(kind);
-  const ref = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
   const [url, setUrl] = useState<string>();
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -194,20 +151,7 @@ export function ChatAttachment({
   const [downloading, setDownloading] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const isImage = file.contentType.startsWith("image/");
-  useEffect(() => {
-    if (!isImage || !ref.current) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setVisible(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: "150px" },
-    );
-    observer.observe(ref.current);
-    return () => observer.disconnect();
-  }, [isImage]);
+  const { ref, visible } = useNearViewport<HTMLDivElement>(isImage);
   useEffect(() => {
     if (!isImage || !visible) return;
     const controller = new AbortController();

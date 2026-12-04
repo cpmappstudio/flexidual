@@ -64,6 +64,7 @@ import {
 import { isQuizAnswerPresent } from "@/lib/course-quizzes";
 import { useSessionDraft } from "@/hooks/use-session-draft";
 import { CourseQuizAnswerQuestion } from "./course-quiz-answer-question";
+import { CourseQuizImageSession } from "./course-quiz-image-session";
 import { CourseQuizQuestionNavigator } from "./course-quiz-question-navigator";
 import { useRetainedQueryResult } from "@/hooks/use-retained-query-result";
 import { useCourseQuizCopyProtection } from "@/hooks/use-course-quiz-copy-protection";
@@ -688,17 +689,23 @@ function QuizAttempt({ task, timeZone, userId }: Props & { userId: string }) {
                 className="flex flex-1 flex-col select-none"
               >
                 {currentQuestion && (
-                  <CourseQuizAnswerQuestion
-                    key={currentQuestion._id}
-                    question={currentQuestion}
-                    index={currentIndex}
-                    total={questions.length}
-                    answer={drafts.answerFor(currentQuestion._id)}
-                    disabled={!enabled || drafts.submitting}
-                    onChange={(answer) =>
-                      drafts.edit(currentQuestion._id, answer)
-                    }
-                  />
+                  <CourseQuizImageSession
+                    questions={questions}
+                    currentIndex={currentIndex}
+                    preload={connected && !expired && clockError === null}
+                  >
+                    <CourseQuizAnswerQuestion
+                      key={currentQuestion._id}
+                      question={currentQuestion}
+                      index={currentIndex}
+                      total={questions.length}
+                      answer={drafts.answerFor(currentQuestion._id)}
+                      disabled={!enabled || drafts.submitting}
+                      onChange={(answer) =>
+                        drafts.edit(currentQuestion._id, answer)
+                      }
+                    />
+                  </CourseQuizImageSession>
                 )}
               </div>
             </div>

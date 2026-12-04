@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
   connected: true,
   connectionCount: 1,
   serverNow: 0,
+  imageRequest: vi.fn(),
   start: vi.fn(),
   save: vi.fn(),
   submit: vi.fn(),
@@ -34,6 +35,9 @@ const state = vi.hoisted(() => ({
   layoutListeners: new Set<() => void>(),
 }));
 vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ userId: state.userId }) }));
+vi.mock("@/hooks/use-authenticated-file-request", () => ({
+  useAuthenticatedFileRequest: () => state.imageRequest,
+}));
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
@@ -1228,4 +1232,46 @@ test("narrowing the viewport closes the desktop board without remounting the ans
   await tick(0);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(input.closest("fieldset"));
+});
+
+test("image preloading waits for an explicit start and releases the attempt cache on logout", async () => {
+  let sequence = 0;
+  vi.stubGlobal(
+    "URL",
+    Object.assign(class extends URL {}, {
+      createObjectURL: vi.fn(() => `blob:attempt-${++sequence}`),
+      revokeObjectURL: vi.fn(),
+    }),
+  );
+  state.imageRequest
+    .mockReset()
+    .mockImplementation(async () => new Response(new Uint8Array([1, 2, 3])));
+  state.data = {
+    ...initialData(),
+    questions: questions.map((question, index) => ({
+      ...question,
+      image: {
+        id: `image-${index}` as import("@/convex/_generated/dataModel").Id<"courseQuizImages">,
+      },
+    })),
+  };
+  const { rerender, component } = setup();
+  await flush();
+  expect(state.imageRequest).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getByRole("button", { name: es.courseQuizzes.startQuiz }),
+  );
+  await flush();
+  await flush();
+  expect(state.imageRequest).toHaveBeenCalledTimes(2);
+  expect(
+    screen.getByRole("button", { name: es.courseQuizzes.images.enlarge }),
+  ).toBeTruthy();
+  state.userId = "";
+  rerender(component());
+  await flush();
+  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+  expect(
+    screen.queryByRole("img", { name: es.courseQuizzes.images.questionImage }),
+  ).toBeNull();
 });

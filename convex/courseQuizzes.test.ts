@@ -1,3 +1,4 @@
+import rateLimiter from "@convex-dev/rate-limiter/test";
 import { convexTest } from "convex-test";
 import type { FunctionArgs } from "convex/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -2788,4 +2789,330 @@ test("manual submission rechecks persisted answers cleared in another session", 
     s.student.mutation(api.courseQuizzes.submit, { taskId: s.taskId }),
   ).rejects.toThrow("QUIZ_ANSWERS_REQUIRED");
   expect((await s.recipient())?.submittedAt).toBeUndefined();
+});
+
+async function imageScenario() {
+  const s = await setup();
+  rateLimiter.register(s.t);
+  const bytes = Uint8Array.from(
+    atob(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+    ),
+    (c) => c.charCodeAt(0),
+  );
+  const body = new Blob([bytes], { type: "image/png" });
+  async function upload(taskId?: Id<"courseTasks">) {
+    const response = await s.teacher.fetch(
+      `/course-quiz-images?classId=${s.classId}${taskId ? `&taskId=${taskId}` : ""}`,
+      {
+        method: "POST",
+        body,
+        headers: {
+          "Content-Type": body.type,
+          "X-File-Size": String(body.size),
+        },
+      },
+    );
+    expect(response.status, await response.clone().text()).toBe(200);
+    const result = await response.json();
+    expect(result).toMatchObject({ serverNow: NOW, expiresAt: NOW + HOUR });
+    return result.id as Id<"courseQuizImages">;
+  }
+  return { ...s, upload, body };
+}
+
+test.each([CHOICE, MULTIPLE, TEXT])(
+  "question images preserve $kind and only become readable after starting",
+  async (question) => {
+    const s = await imageScenario();
+    const id = await s.upload();
+    const taskId = await s.teacher.mutation(api.courseQuizzes.create, {
+      ...s.createArgs,
+      questions: [
+        { ...question, image: { id, alt: "  Three groups of counters  " } },
+      ],
+    });
+    const definition = await s.teacher.query(api.courseQuizzes.get, {
+      taskId,
+      now: NOW,
+    });
+    expect(definition.questions[0]).toMatchObject({
+      ...question,
+      image: { id, alt: "Three groups of counters" },
+    });
+    expect((await s.teacher.fetch(`/course-quiz-images?id=${id}`)).status).toBe(
+      200,
+    );
+    expect((await s.student.fetch(`/course-quiz-images?id=${id}`)).status).toBe(
+      403,
+    );
+    expect(
+      (await s.outsider.fetch(`/course-quiz-images?id=${id}`)).status,
+    ).toBe(403);
+    expect((await s.t.fetch(`/course-quiz-images?id=${id}`)).status).toBe(403);
+    await s.student.mutation(api.courseQuizzes.start, { taskId });
+    const response = await s.student.fetch(`/course-quiz-images?id=${id}`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("Content-Type")).toBe("image/png");
+    expect((await response.blob()).size).toBe(s.body.size);
+    await s.t.mutation(internal.courseQuizImages.expire, { id });
+    expect((await s.teacher.fetch(`/course-quiz-images?id=${id}`)).status).toBe(
+      200,
+    );
+    await expect(
+      s.teacher.mutation(api.courseQuizzes.create, {
+        ...s.createArgs,
+        questions: [{ ...TEXT, image: { id, alt: "Reused" } }],
+      }),
+    ).rejects.toThrow("INVALID_QUIZ_IMAGE");
+  },
+);
+
+test("images can be created and replaced without a description before publication", async () => {
+  const s = await imageScenario();
+  const id = await s.upload();
+  const taskId = await s.teacher.mutation(api.courseQuizzes.create, {
+    ...s.createArgs,
+    availableAt: NOW + MINUTE,
+    questions: [{ ...TEXT, image: { id } }],
+  });
+  const snapshot = await s.teacher.query(api.courseQuizzes.getForEditing, {
+    taskId,
+  });
+  const question = snapshot.questions![0];
+  expect(question.image).toEqual({ id });
+  const replacement = await s.upload(taskId);
+  await s.teacher.mutation(api.courseTasks.update, {
+    taskId,
+    expectedUpdatedAt: snapshot.task.updatedAt,
+    availableAt: null,
+    questions: [{ ...TEXT, _id: question._id, image: { id: replacement } }],
+  });
+  expect(await s.t.run((ctx) => ctx.db.get("courseQuizImages", id))).toBeNull();
+  await s.student.mutation(api.courseQuizzes.start, { taskId });
+  const definition = await s.student.query(api.courseQuizzes.get, {
+    taskId,
+    now: NOW,
+  });
+  expect(definition.questions[0].image).toEqual({ id: replacement });
+  expect(
+    (await s.student.fetch(`/course-quiz-images?id=${replacement}`)).status,
+  ).toBe(200);
+});
+
+test("question image upload validates bytes, size, format and manager access", async () => {
+  const s = await imageScenario();
+  const url = `/course-quiz-images?classId=${s.classId}`;
+  for (const client of [s.student, s.outsider, s.t]) {
+    const response = await client.fetch(url, {
+      method: "POST",
+      body: s.body,
+      headers: {
+        "Content-Type": "image/png",
+        "X-File-Size": String(s.body.size),
+      },
+    });
+    expect(response.status).toBe(400);
+  }
+  for (const [body, type, size] of [
+    [new Blob(["fake image"]), "image/png", 10],
+    [s.body, "image/jpeg", s.body.size],
+    [s.body, "image/png", s.body.size - 1],
+    [s.body, "image/png", 5 * 1024 * 1024 + 1],
+    [new Blob(["<svg/>"]), "image/svg+xml", 6],
+  ] as const) {
+    expect(
+      (
+        await s.teacher.fetch(url, {
+          method: "POST",
+          body,
+          headers: { "Content-Type": type, "X-File-Size": String(size) },
+        })
+      ).status,
+    ).toBe(400);
+  }
+  expect(
+    await s.t.run((ctx) => ctx.db.system.query("_storage").collect()),
+  ).toHaveLength(0);
+});
+
+test("unattached images expire and cannot be claimed by another author or course", async () => {
+  const s = await imageScenario();
+  const id = await s.upload();
+  const file = await s.t.run((ctx) => ctx.db.get("courseQuizImages", id));
+  expect((await s.teacher.fetch(`/course-quiz-images?id=${id}`)).status).toBe(
+    403,
+  );
+  const otherClassId = await s.t.run(async (ctx) => {
+    const { _id, _creationTime, ...course } = (await ctx.db.get(
+      "classes",
+      s.classId,
+    ))!;
+    return ctx.db.insert("classes", { ...course, name: "Other class" });
+  });
+  for (const patch of [
+    { uploadedBy: s.users.student },
+    { classId: otherClassId },
+  ]) {
+    await s.t.run((ctx) => ctx.db.patch("courseQuizImages", id, patch));
+    await expect(
+      s.teacher.mutation(api.courseQuizzes.create, {
+        ...s.createArgs,
+        questions: [{ ...TEXT, image: { id, alt: "Counters" } }],
+      }),
+    ).rejects.toThrow("INVALID_QUIZ_IMAGE");
+    await s.t.run((ctx) =>
+      ctx.db.patch("courseQuizImages", id, {
+        uploadedBy: file!.uploadedBy,
+        classId: file!.classId,
+      }),
+    );
+  }
+  vi.setSystemTime(NOW + HOUR + 1);
+  await s.t.mutation(internal.courseQuizImages.expire, { id });
+  expect(await s.t.run((ctx) => ctx.db.get("courseQuizImages", id))).toBeNull();
+  expect(
+    await s.t.run(
+      async (ctx) => (await ctx.storage.get(file!.storageId!)) !== null,
+    ),
+  ).toBe(false);
+});
+
+test("image replacement and removal are atomic, retain question IDs and respect the publication lock", async () => {
+  const s = await imageScenario();
+  const id = await s.upload();
+  const taskId = await s.teacher.mutation(api.courseQuizzes.create, {
+    ...s.createArgs,
+    availableAt: NOW + MINUTE,
+    questions: [{ ...TEXT, image: { id, alt: "Counters" } }],
+  });
+  const snapshot = await s.teacher.query(api.courseQuizzes.getForEditing, {
+    taskId,
+  });
+  const question = snapshot.questions![0];
+  const next = await s.upload(taskId);
+  const before = await s.t.run((ctx) => ctx.db.get("courseQuizImages", id));
+  await expect(
+    s.teacher.mutation(api.courseTasks.update, {
+      taskId,
+      expectedUpdatedAt: snapshot.task.updatedAt,
+      questions: [
+        {
+          ...TEXT,
+          _id: question._id,
+          image: { id: next, alt: "x".repeat(1001) },
+        },
+      ],
+    }),
+  ).rejects.toThrow("INVALID_QUIZ_IMAGE");
+  expect(
+    await s.t.run(
+      async (ctx) => (await ctx.storage.get(before!.storageId!)) !== null,
+    ),
+  ).toBe(true);
+  await s.teacher.mutation(api.courseTasks.update, {
+    taskId,
+    expectedUpdatedAt: snapshot.task.updatedAt,
+    questions: [
+      { ...TEXT, _id: question._id, image: { id: next, alt: "New counters" } },
+    ],
+  });
+  expect(
+    await s.t.run(
+      async (ctx) => (await ctx.storage.get(before!.storageId!)) !== null,
+    ),
+  ).toBe(false);
+  const current = await s.teacher.query(api.courseQuizzes.getForEditing, {
+    taskId,
+  });
+  expect(current.questions![0]._id).toBe(question._id);
+  await s.teacher.mutation(api.courseTasks.update, {
+    taskId,
+    expectedUpdatedAt: current.task.updatedAt,
+    questions: [{ ...TEXT, _id: question._id }],
+  });
+  expect(
+    await s.t.run((ctx) => ctx.db.get("courseQuizImages", next)),
+  ).toBeNull();
+  expect(
+    (
+      await s.teacher.fetch(
+        `/course-quiz-images?classId=${s.classId}&taskId=${s.taskId}`,
+        {
+          method: "POST",
+          body: s.body,
+          headers: {
+            "Content-Type": "image/png",
+            "X-File-Size": String(s.body.size),
+          },
+        },
+      )
+    ).status,
+  ).toBe(400);
+});
+
+test("deleting a quiz cleans its question images and stored bodies", async () => {
+  const s = await imageScenario();
+  const id = await s.upload();
+  const taskId = await s.teacher.mutation(api.courseQuizzes.create, {
+    ...s.createArgs,
+    availableAt: NOW + MINUTE,
+    questions: [{ ...TEXT, image: { id, alt: "Counters" } }],
+  });
+  const file = await s.t.run((ctx) => ctx.db.get("courseQuizImages", id));
+  await s.teacher.mutation(api.courseTasks.remove, { taskId });
+  await s.t.mutation(internal.courseTasks.removeDeletedTask, { taskId });
+  expect(await s.t.run((ctx) => ctx.db.get("courseQuizImages", id))).toBeNull();
+  expect(
+    await s.t.run(
+      async (ctx) => (await ctx.storage.get(file!.storageId!)) !== null,
+    ),
+  ).toBe(false);
+});
+
+test("images remain part of mixed quiz review only after closing and teacher publication", async () => {
+  const s = await imageScenario();
+  const id = await s.upload();
+  const taskId = await s.teacher.mutation(api.courseQuizzes.create, {
+    ...s.createArgs,
+    questions: [CHOICE, { ...TEXT, image: { id, alt: "Counters" } }],
+  });
+  const task = (await s.teacher.query(api.courseTasks.get, { taskId }))!;
+  const definition = await s.teacher.query(api.courseQuizzes.get, {
+    taskId,
+    now: NOW,
+  });
+  await s.student.mutation(api.courseQuizzes.start, { taskId });
+  await s.student.mutation(api.courseQuizzes.submit, {
+    taskId,
+    answers: [
+      choice(definition.questions[0]._id),
+      textAnswer(definition.questions[1]._id),
+    ],
+  });
+  await expect(
+    s.student.query(api.courseQuizzes.getReview, { taskId }),
+  ).rejects.toThrow("QUIZ_REVIEW_LOCKED");
+  vi.setSystemTime(NOW + HOUR);
+  await s.t.mutation(internal.courseQuizzes.close, {
+    taskId,
+    expectedDueAt: NOW + HOUR,
+  });
+  expect(
+    await s.student.query(api.courseQuizzes.getReview, { taskId }),
+  ).toBeNull();
+  await s.teacher.mutation(api.courseQuizzes.saveReview, {
+    ...s.reviewArgs,
+    taskId,
+    expectedGrading: task.grading!,
+    scores: [{ questionId: definition.questions[1]._id, points: 6 }],
+    publish: true,
+  });
+  const review = await s.student.query(api.courseQuizzes.getReview, { taskId });
+  expect(review!.questions[1].image).toEqual({ id, alt: "Counters" });
+  expect(review!.scores.map((score) => score.points)).toEqual([2, 6]);
+  expect((await s.student.fetch(`/course-quiz-images?id=${id}`)).status).toBe(
+    200,
+  );
 });
