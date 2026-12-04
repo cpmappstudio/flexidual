@@ -6,6 +6,11 @@ import {
   type EventChatMessage,
 } from "./course-chat-message";
 import { CourseChatReferenceInput } from "./course-chat-reference-input";
+import {
+  CHAT_PAGE_SIZE,
+  ChatLoadEarlier,
+  ChatMessageHistory,
+} from "./chat-message-history";
 import { useDocumentActive } from "@/hooks/use-document-active";
 import { useBrowserTimeZone } from "@/hooks/use-browser-time-zone";
 import {
@@ -42,13 +47,11 @@ import type { Id } from "@/convex/_generated/dataModel";
 import {
   MessageScroller,
   MessageScrollerButton,
-  MessageScrollerContent,
   MessageScrollerItem,
   MessageScrollerProvider,
   MessageScrollerViewport,
   useMessageScrollerVisibility,
 } from "@/components/ui/message-scroller";
-import { Button } from "@/components/ui/button";
 import { api } from "@/convex/_generated/api";
 import { parseConvexError } from "@/lib/error-utils";
 import { isRateLimitError } from "@convex-dev/rate-limiter";
@@ -221,12 +224,12 @@ function ChatMessages({
   const coursePage = usePaginatedQuery(
     api.courseChatMessages.list,
     courseArgs,
-    { initialNumItems: 40 },
+    { initialNumItems: CHAT_PAGE_SIZE },
   );
   const eventPage = usePaginatedQuery(
     api.eventChatMessages.list,
     isAuthenticated && eventId ? { eventId } : "skip",
-    { initialNumItems: 40 },
+    { initialNumItems: CHAT_PAGE_SIZE },
   );
   const chatStatus = eventId ? eventStatus : courseStatus;
   const { results, status, loadMore } = eventId ? eventPage : coursePage;
@@ -281,7 +284,7 @@ function ChatMessages({
         />
         <MessageScroller className="min-h-0 flex-1">
           <MessageScrollerViewport>
-            <MessageScrollerContent className="gap-1 px-3 py-4">
+            <ChatMessageHistory>
               <MessageScrollerItem messageId="chat-visibility-note">
                 <Marker variant="separator">
                   <MarkerContent className="text-xs leading-relaxed sm:text-sm">
@@ -296,23 +299,7 @@ function ChatMessages({
                 </Marker>
               </MessageScrollerItem>
               {status === "CanLoadMore" || status === "LoadingMore" ? (
-                <MessageScrollerItem messageId="load-earlier-messages">
-                  <div className="flex justify-center">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={status === "LoadingMore"}
-                      onClick={() => loadMore(40)}
-                      className="text-muted-foreground"
-                    >
-                      {status === "LoadingMore" && (
-                        <LoaderCircle className="animate-spin" />
-                      )}
-                      {t("loadEarlierMessages")}
-                    </Button>
-                  </div>
-                </MessageScrollerItem>
+                <ChatLoadEarlier status={status} loadMore={loadMore} />
               ) : null}
               {status === "LoadingFirstPage" ? (
                 <MessageScrollerItem messageId="loading-messages">
@@ -347,6 +334,7 @@ function ChatMessages({
                     )}
                     <MessageScrollerItem
                       messageId={message._id}
+                      data-chat-message
                       className={startsGroup && !startsDay ? "pt-3" : undefined}
                     >
                       <CourseChatMessage
@@ -365,7 +353,7 @@ function ChatMessages({
                     message.attachments?.map((file) => file.id) ?? [],
                 )}
               />
-            </MessageScrollerContent>
+            </ChatMessageHistory>
           </MessageScrollerViewport>
           <MessageScrollerButton>
             <ArrowDown />

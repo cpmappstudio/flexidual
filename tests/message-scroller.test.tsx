@@ -4,8 +4,14 @@ import {
   MessageScrollerThread,
   type ScrollMessage,
 } from "./fixtures/message-scroller";
+import { CHAT_PAGE_SIZE } from "@/components/chat/chat-message-history";
 
 const resizeCallbacks = new Set<ResizeObserverCallback>();
+const intersections: {
+  callback: IntersectionObserverCallback;
+  options: IntersectionObserverInit;
+  targets: Set<Element>;
+}[] = [];
 const originalScrollTo = Object.getOwnPropertyDescriptor(
   HTMLElement.prototype,
   "scrollTo",
@@ -24,7 +30,10 @@ function rows() {
 }
 
 function rowHeight(row: HTMLElement) {
-  return Number.parseFloat((row.firstElementChild as HTMLElement).style.height);
+  const height = Number.parseFloat(
+    (row.firstElementChild as HTMLElement).style.height,
+  );
+  return Number.isFinite(height) ? height : 32;
 }
 
 function contentHeight() {
@@ -52,6 +61,22 @@ async function resize() {
 function scroll(viewport: HTMLElement, top: number) {
   viewport.scrollTop = top;
   fireEvent.scroll(viewport);
+}
+
+function intersection(
+  target: Element,
+  isIntersecting: boolean,
+): IntersectionObserverEntry {
+  const rect = target.getBoundingClientRect();
+  return {
+    target,
+    isIntersecting,
+    boundingClientRect: rect,
+    intersectionRect: isIntersecting ? rect : new DOMRect(),
+    intersectionRatio: isIntersecting ? 1 : 0,
+    rootBounds: null,
+    time: 0,
+  };
 }
 
 function upwardGesture(viewport: HTMLElement, input: string) {
@@ -82,6 +107,28 @@ function mountThread() {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      private observed;
+      constructor(
+        callback: IntersectionObserverCallback,
+        options: IntersectionObserverInit = {},
+      ) {
+        this.observed = { callback, options, targets: new Set<Element>() };
+        intersections.push(this.observed);
+      }
+      observe(target: Element) {
+        this.observed.targets.add(target);
+      }
+      unobserve(target: Element) {
+        this.observed.targets.delete(target);
+      }
+      disconnect() {
+        this.observed.targets.clear();
+      }
+    },
+  );
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -142,6 +189,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   resizeCallbacks.clear();
+  intersections.length = 0;
   if (originalScrollTo) {
     Object.defineProperty(HTMLElement.prototype, "scrollTo", originalScrollTo);
   } else {
@@ -295,4 +343,255 @@ test("manual return to the bottom respects autoScroll=false", async () => {
   );
   await resize();
   expect(viewport.scrollTop).toBe(position);
+});
+
+test("loaded messages keep their real layout outside the visible area", () => {
+  mountThread();
+  for (const row of rows()) {
+    expect(row.className).not.toMatch(
+      /content-visibility|contain-intrinsic-size/,
+    );
+    expect(row.style.contentVisibility).not.toBe("auto");
+    expect(row.style.containIntrinsicSize).toBe("");
+  }
+});
+
+test("the latest-message button uses positioning supported by the installed CSS compiler", () => {
+  const { getByRole } = mountThread();
+  const button = getByRole("button", { name: "Latest messages", hidden: true });
+  expect(button.classList.contains("start-1/2")).toBe(true);
+  expect(button.classList.contains("inset-s-1/2")).toBe(false);
+});
+
+test("prepending history preserves the visible message despite a fixed notice and a replaced day marker", async () => {
+  const { viewport, update } = mountThread();
+  await settle();
+  upwardGesture(viewport, "wheel");
+  scroll(viewport, 520);
+  const anchor = viewport.querySelector<HTMLElement>(
+    '[data-message-id="message-6"]',
+  )!;
+  const before = anchor.getBoundingClientRect().top;
+  update([
+    ...Array.from({ length: 40 }, (_, index) => ({
+      id: `older-${index}`,
+      height: 60 + (index % 5) * 20,
+    })),
+    ...initialItems,
+  ]);
+  await settle();
+  expect(anchor.isConnected).toBe(true);
+  expect(anchor.getBoundingClientRect().top).toBe(before);
+});
+
+test("history preservation does not apply a second correction when native anchoring already handled the prepend", async () => {
+  const { viewport, update } = mountThread();
+  await settle();
+  upwardGesture(viewport, "wheel");
+  scroll(viewport, 520);
+  const anchor = viewport.querySelector<HTMLElement>(
+    '[data-message-id="message-6"]',
+  )!;
+  const before = anchor.getBoundingClientRect().top;
+  const oldHeight = contentHeight();
+  const oldCount = rows().length;
+  const measure = vi
+    .mocked(HTMLElement.prototype.getBoundingClientRect)
+    .getMockImplementation()!;
+  let nativelyAnchored = false;
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(
+    function (this: HTMLElement) {
+      if (!nativelyAnchored && rows().length > oldCount) {
+        nativelyAnchored = true;
+        viewport.scrollTop += contentHeight() - oldHeight;
+      }
+      return measure.call(this);
+    },
+  );
+  update([{ id: "older-message", height: 100 }, ...initialItems]);
+  await settle();
+  expect(nativelyAnchored).toBe(true);
+  expect(anchor.getBoundingClientRect().top).toBe(before);
+});
+
+test("prepending while following the latest message keeps the viewport at the end", async () => {
+  const { viewport, update } = mountThread();
+  await settle();
+  update([{ id: "older-message", height: 100 }, ...initialItems]);
+  await settle();
+  expect(viewport.scrollTop).toBe(
+    viewport.scrollHeight - viewport.clientHeight,
+  );
+});
+
+test("history prefetch uses one viewport of lookahead, requests once, and rearms after the next page", async () => {
+  const loadMore = vi.fn();
+  const view = render(
+    <MessageScrollerThread
+      items={initialItems}
+      history={{ status: "CanLoadMore", loadMore }}
+    />,
+  );
+  await settle();
+  const sentinel = view.getByRole("button", {
+    name: "Load earlier messages",
+  }).parentElement!;
+  const observer = intersections.find((entry) => entry.targets.has(sentinel))!;
+  const viewport = view.container.querySelector(
+    '[data-slot="message-scroller-viewport"]',
+  );
+  expect(observer.options.root).toBe(viewport);
+  expect(observer.options.rootMargin).toBe("400px 0px 0px 0px");
+  act(() =>
+    observer.callback(
+      [intersection(sentinel, false)],
+      {} as IntersectionObserver,
+    ),
+  );
+  expect(loadMore).not.toHaveBeenCalled();
+  act(() => {
+    for (let i = 0; i < 3; i++) {
+      observer.callback(
+        [intersection(sentinel, true)],
+        {} as IntersectionObserver,
+      );
+    }
+  });
+  expect(loadMore).toHaveBeenCalledExactlyOnceWith(CHAT_PAGE_SIZE);
+
+  view.rerender(
+    <MessageScrollerThread
+      items={initialItems}
+      history={{ status: "LoadingMore", loadMore }}
+    />,
+  );
+  expect(
+    view
+      .getByRole("button", { name: "Load earlier messages" })
+      .hasAttribute("disabled"),
+  ).toBe(true);
+  view.rerender(
+    <MessageScrollerThread
+      items={initialItems}
+      history={{ status: "CanLoadMore", loadMore }}
+    />,
+  );
+  const next = intersections.find((entry) => entry.targets.has(sentinel))!;
+  expect(next).not.toBe(observer);
+  act(() =>
+    next.callback([intersection(sentinel, true)], {} as IntersectionObserver),
+  );
+  expect(loadMore).toHaveBeenCalledTimes(2);
+});
+
+test("prefetch adapts to a resized or newly shown viewport and ignores callbacks after unmount", async () => {
+  const loadMore = vi.fn();
+  const view = render(
+    <MessageScrollerThread
+      items={initialItems}
+      history={{ status: "CanLoadMore", loadMore }}
+    />,
+  );
+  const viewport = view.container.querySelector<HTMLElement>(
+    '[data-slot="message-scroller-viewport"]',
+  )!;
+  const sentinel = view.getByRole("button", {
+    name: "Load earlier messages",
+  }).parentElement!;
+  Object.defineProperty(viewport, "clientHeight", {
+    configurable: true,
+    get: () => 700,
+  });
+  await resize();
+  const observer = intersections.find((entry) => entry.targets.has(sentinel))!;
+  expect(observer.options.rootMargin).toBe("700px 0px 0px 0px");
+  view.unmount();
+  act(() =>
+    observer.callback(
+      [intersection(sentinel, true)],
+      {} as IntersectionObserver,
+    ),
+  );
+  expect(loadMore).not.toHaveBeenCalled();
+});
+
+test("removing the history loader preserves the message and does not expose the latest message", async () => {
+  const loadMore = vi.fn();
+  const view = render(
+    <MessageScrollerThread
+      items={initialItems}
+      history={{ status: "LoadingMore", loadMore }}
+    />,
+  );
+  await settle();
+  const viewport = view.container.querySelector<HTMLElement>(
+    '[data-slot="message-scroller-viewport"]',
+  )!;
+  upwardGesture(viewport, "wheel");
+  scroll(viewport, 520);
+  const anchor = viewport.querySelector<HTMLElement>(
+    '[data-message-id="message-6"]',
+  )!;
+  const latest = viewport.querySelector<HTMLElement>(
+    '[data-message-id="message-19"]',
+  )!;
+  const before = anchor.getBoundingClientRect().top;
+  const visibility = intersections.find((entry) => entry.targets.has(latest))!;
+  act(() =>
+    visibility.callback(
+      [intersection(latest, false), intersection(anchor, true)],
+      {} as IntersectionObserver,
+    ),
+  );
+  await settle();
+  view.rerender(<MessageScrollerThread items={initialItems} />);
+  await settle();
+  expect(anchor.getBoundingClientRect().top).toBe(before);
+  expect(latest.getBoundingClientRect().top).toBeGreaterThan(
+    viewport.clientHeight,
+  );
+  expect(view.getByLabelText("Visible messages").textContent).toBe("message-6");
+});
+
+test("the manual history-loading button remains available", () => {
+  const loadMore = vi.fn();
+  const view = render(
+    <MessageScrollerThread
+      items={initialItems}
+      history={{ status: "CanLoadMore", loadMore }}
+    />,
+  );
+  fireEvent.click(view.getByRole("button", { name: "Load earlier messages" }));
+  expect(loadMore).toHaveBeenCalledExactlyOnceWith(CHAT_PAGE_SIZE);
+});
+
+test("an initially hidden chat does not prefetch until its viewport is shown", async () => {
+  const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get");
+  height.mockReturnValue(0);
+  const loadMore = vi.fn();
+  const view = render(
+    <MessageScrollerThread
+      items={initialItems}
+      history={{ status: "CanLoadMore", loadMore }}
+    />,
+  );
+  const sentinel = view.getByRole("button", {
+    name: "Load earlier messages",
+  }).parentElement!;
+  expect(
+    intersections.find((entry) => entry.targets.has(sentinel)),
+  ).toBeUndefined();
+  height.mockImplementation(function (this: HTMLElement) {
+    return this.dataset.slot === "message-scroller-viewport" ? 400 : 0;
+  });
+  await resize();
+  const observer = intersections.find((entry) => entry.targets.has(sentinel))!;
+  expect(observer.options.rootMargin).toBe("400px 0px 0px 0px");
+  act(() =>
+    observer.callback(
+      [intersection(sentinel, true)],
+      {} as IntersectionObserver,
+    ),
+  );
+  expect(loadMore).toHaveBeenCalledExactlyOnceWith(CHAT_PAGE_SIZE);
 });

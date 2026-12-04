@@ -1,60 +1,80 @@
+import { Fragment, type ComponentProps, type ReactNode } from "react";
+import { NextIntlClientProvider } from "next-intl";
+import {
+  ChatLoadEarlier,
+  ChatMessageHistory,
+} from "@/components/chat/chat-message-history";
 import {
   MessageScroller,
   MessageScrollerButton,
-  MessageScrollerContent,
   MessageScrollerItem,
   MessageScrollerProvider,
   MessageScrollerViewport,
+  useMessageScrollerVisibility,
 } from "@/components/ui/message-scroller";
 
-export type ScrollMessage = { id: string; height: number };
+export type ScrollMessage = { id: string; height: number; node?: ReactNode };
 
 export function MessageScrollerThread({
   items,
   autoScroll = true,
+  history,
 }: {
   items: ScrollMessage[];
   autoScroll?: boolean;
+  history?: ComponentProps<typeof ChatLoadEarlier>;
 }) {
   return (
-    <MessageScrollerProvider
-      autoScroll={autoScroll}
-      defaultScrollPosition="end"
+    <NextIntlClientProvider
+      locale="en"
+      timeZone="UTC"
+      messages={{ classroom: { loadEarlierMessages: "Load earlier messages" } }}
     >
-      <MessageScroller style={{ height: 400, width: 640, maxWidth: "100%" }}>
-        <MessageScrollerViewport
-          style={{
-            height: "100%",
-            overflowY: "auto",
-            overscrollBehavior: "contain",
-            contain: "content",
-          }}
-        >
-          <MessageScrollerContent
+      <MessageScrollerProvider
+        autoScroll={autoScroll}
+        defaultScrollPosition="end"
+      >
+        <MessageScroller style={{ height: 400, width: 640, maxWidth: "100%" }}>
+          <MessageScrollerViewport
             style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 4,
-              minHeight: "100%",
+              height: "100%",
+              overflowY: "auto",
+              overscrollBehavior: "contain",
+              contain: "content",
             }}
           >
-            {items.map((item) => (
-              <MessageScrollerItem
-                key={item.id}
-                messageId={item.id}
-                style={{
-                  flexShrink: 0,
-                  contentVisibility: "auto",
-                  containIntrinsicSize: "auto 160px",
-                }}
-              >
-                <div style={{ height: item.height }}>{item.id}</div>
+            <ChatMessageHistory>
+              <MessageScrollerItem messageId="notice">
+                <div style={{ height: 24 }}>Chat notice</div>
               </MessageScrollerItem>
-            ))}
-          </MessageScrollerContent>
-        </MessageScrollerViewport>
-        <MessageScrollerButton aria-label="Latest messages" />
-      </MessageScroller>
-    </MessageScrollerProvider>
+              {history && <ChatLoadEarlier {...history} />}
+              {items.map((item, index) => (
+                <Fragment key={item.id}>
+                  {index === 0 && (
+                    <MessageScrollerItem messageId={`day:${item.id}`}>
+                      <div style={{ height: 24 }}>Day</div>
+                    </MessageScrollerItem>
+                  )}
+                  <MessageScrollerItem messageId={item.id} data-chat-message>
+                    {item.node ?? (
+                      <div style={{ height: item.height }}>{item.id}</div>
+                    )}
+                  </MessageScrollerItem>
+                </Fragment>
+              ))}
+            </ChatMessageHistory>
+          </MessageScrollerViewport>
+          <MessageScrollerButton aria-label="Latest messages" />
+        </MessageScroller>
+        <VisibleMessages />
+      </MessageScrollerProvider>
+    </NextIntlClientProvider>
+  );
+}
+
+function VisibleMessages() {
+  const { visibleMessageIds } = useMessageScrollerVisibility();
+  return (
+    <output aria-label="Visible messages">{visibleMessageIds.join(",")}</output>
   );
 }
