@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
@@ -16,12 +17,14 @@ import {
 } from "@/components/chat/course-chat-message";
 import type { Id } from "@/convex/_generated/dataModel";
 import messages from "@/messages/es.json";
+import en from "@/messages/en.json";
+import pt from "@/messages/pt-BR.json";
 import { taskChatReference } from "@/lib/chat-references";
 
 const state = vi.hoisted(() => ({
   tasks: [
-    { taskId: "task1", title: "Fracciones" },
-    { taskId: "task2", title: "Geometría" },
+    { taskId: "task1", title: "Fracciones", taskKind: "files" },
+    { taskId: "task2", title: "Geometría", taskKind: "quiz" },
   ],
   query: vi.fn(),
   send: vi.fn(),
@@ -86,7 +89,7 @@ test("slash opens existing course task autocomplete; keyboard inserts a referenc
   const input = screen.getByRole("textbox");
   fireEvent.focus(input);
   fireEvent.change(input, { target: { value: "Recuerda /" } });
-  const option = await screen.findByRole("option", { name: "Fracciones" });
+  const option = await screen.findByRole("option", { name: /Fracciones/ });
   expect(option).toBeTruthy();
   fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(input, { key: "Enter" });
@@ -96,7 +99,7 @@ test("slash opens existing course task autocomplete; keyboard inserts a referenc
   expect(state.send).not.toHaveBeenCalled();
   expect(screen.getByTestId("draft").textContent).toMatch(/^Recuerda \[/);
   fireEvent.change(input, { target: { value: "/" } });
-  await screen.findByRole("option", { name: "Fracciones" });
+  await screen.findByRole("option", { name: /Fracciones/ });
   fireEvent.keyDown(input, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
   expect(screen.getByTestId("draft").textContent).toBe("/");
@@ -110,7 +113,7 @@ test("mouse selection inserts the selected task and queries only while a slash i
   const input = screen.getByRole("textbox");
   fireEvent.focus(input);
   fireEvent.change(input, { target: { value: "/" } });
-  fireEvent.click(await screen.findByRole("option", { name: "Geometría" }));
+  fireEvent.click(await screen.findByRole("option", { name: /Geometría/ }));
   expect(screen.getByTestId("draft").textContent).toBe(
     taskChatReference("task2", "Geometría") + " ",
   );
@@ -132,7 +135,7 @@ test("formatted draft references survive typing, undo, redo and copying into the
   const input = screen.getByRole("textbox") as HTMLInputElement;
   fireEvent.focus(input);
   fireEvent.change(input, { target: { value: "/" } });
-  fireEvent.click(await screen.findByRole("option", { name: "Geometría" }));
+  fireEvent.click(await screen.findByRole("option", { name: /Geometría/ }));
   await waitFor(() => expect(input.selectionStart).toBe(10));
   const source = taskChatReference("task2", "Geometría");
   fireEvent.change(input, {
@@ -249,7 +252,7 @@ test("task suggestions are portaled inside the fullscreen classroom", async () =
     const input = screen.getByRole("textbox");
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "/" } });
-    await screen.findByRole("option", { name: "Fracciones" });
+    await screen.findByRole("option", { name: /Fracciones/ });
     expect(fullscreen.querySelector('[role="listbox"]')).not.toBeNull();
   } finally {
     if (descriptor)
@@ -258,3 +261,44 @@ test("task suggestions are portaled inside the fullscreen classroom", async () =
     fullscreen.remove();
   }
 });
+
+test.each([
+  ["es", messages],
+  ["en", en],
+  ["pt-BR", pt],
+] as const)(
+  "%s: slash picker distinguishes quizzes and assignments while inserting the original reference",
+  async (locale, copy) => {
+    render(
+      <NextIntlClientProvider locale={locale} messages={copy}>
+        <Composer />
+      </NextIntlClientProvider>,
+    );
+    const input = screen.getByRole("textbox");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "/" } });
+    const quiz = await screen.findByRole("option", {
+      name: (name) =>
+        name.includes("Geometría") &&
+        name.includes(`(${copy.courseTasks.quizType})`),
+    });
+    const assignment = screen.getByRole("option", {
+      name: (name) =>
+        name.includes("Fracciones") &&
+        name.includes(`(${copy.courseTasks.assignmentType})`),
+    });
+    expect(screen.getByText(copy.classroom.taskReferences.title)).toBeTruthy();
+    expect(quiz.querySelector('img[src="/quizzes-icon.svg"]')).not.toBeNull();
+    expect(
+      assignment.querySelector('img[src="/assigments-icon.svg"]'),
+    ).not.toBeNull();
+    expect(
+      within(screen.getByRole("listbox")).getAllByRole("option"),
+    ).toHaveLength(2);
+    fireEvent.click(quiz);
+    expect(screen.getByTestId("draft").textContent).toBe(
+      taskChatReference("task2", "Geometría") + " ",
+    );
+    expect(state.send).not.toHaveBeenCalled();
+  },
+);

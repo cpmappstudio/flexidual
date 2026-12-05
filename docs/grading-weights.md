@@ -34,12 +34,14 @@ rango ni repartos cuya suma no sea exactamente 10000. Una categoría omitida tie
 peso cero; esto permite ampliar el catálogo sin redistribuir porcentajes guardados.
 
 `courseTasks.gradingCategory` identifica la categoría de una actividad calificable.
-Los editores asignan `assignment` a las actividades calificables nuevas y `quiz` a
-los quizzes nuevos, sin pedir otra selección. Activar la calificación de una
-actividad antes no calificable también asigna `assignment`. Editar una actividad
-ya calificable conserva su categoría guardada, incluida su ausencia en registros
-antiguos; no se reclasifica el historial. Una categoría asignada no se puede cambiar
-una vez creada una evaluación.
+Las actividades nuevas reciben en el servidor su categoría habitual cuando no se
+especifica otra: `quiz` para quices y `assignment` para entregas calificables.
+Los formularios de creación y edición no muestran un selector de categoría.
+Activar la calificación de una actividad antes no calificable también
+asigna `assignment`. Editar una actividad ya calificable conserva su categoría
+guardada, incluida su ausencia en registros antiguos; no se reclasifica el
+historial ni se muestra la categoría en el resumen de la actividad. Una
+categoría asignada no se puede cambiar una vez creada una evaluación.
 La escala y `expectedGrading` no incluyen porcentajes ni categorías.
 
 ## Responsabilidades y seguridad

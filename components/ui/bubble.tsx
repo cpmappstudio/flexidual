@@ -26,7 +26,7 @@ const bubbleVariants = cva(
         muted:
           "*:data-[slot=bubble-content]:bg-muted [&>[data-slot=bubble-content]:is(button,a):hover]:bg-[color-mix(in_oklch,var(--muted),var(--foreground)_5%)]",
         event:
-          "*:data-[slot=bubble-content]:border-violet-200 *:data-[slot=bubble-content]:bg-violet-50 *:data-[slot=bubble-content]:text-violet-950 dark:*:data-[slot=bubble-content]:border-violet-800 dark:*:data-[slot=bubble-content]:bg-violet-950 dark:*:data-[slot=bubble-content]:text-violet-100",
+          "*:data-[slot=bubble-content]:border-primary/25 *:data-[slot=bubble-content]:bg-card *:data-[slot=bubble-content]:text-card-foreground",
         tinted:
           "*:data-[slot=bubble-content]:bg-[oklch(from_var(--primary)_0.93_calc(c*0.4)_h)] *:data-[slot=bubble-content]:text-foreground dark:*:data-[slot=bubble-content]:bg-[oklch(from_var(--primary)_0.3_calc(c*0.4)_h)] [&>[data-slot=bubble-content]:is(button,a):hover]:bg-[oklch(from_var(--primary)_0.88_calc(c*0.5)_h)] dark:[&>[data-slot=bubble-content]:is(button,a):hover]:bg-[oklch(from_var(--primary)_0.35_calc(c*0.5)_h)]",
         outline:

@@ -1,5 +1,6 @@
 "use client";
 
+import { CourseQuizQuestionImage } from "./course-quiz-question-image";
 import { useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { useQuery } from "convex/react";
@@ -30,11 +31,7 @@ export function CourseQuizDefinition({
     canManage && open ? { taskId: task._id, now: task.updatedAt } : "skip",
   );
   return (
-    <Collapsible
-      open={open}
-      onOpenChange={setOpen}
-      className="group min-w-0 space-y-4"
-    >
+    <Collapsible open={open} onOpenChange={setOpen} className="group min-w-0">
       {canManage && (
         <CollapsibleTrigger asChild>
           <Button
@@ -50,7 +47,7 @@ export function CourseQuizDefinition({
           </Button>
         </CollapsibleTrigger>
       )}
-      <CollapsibleContent>
+      <CollapsibleContent className="pt-3">
         {canManage &&
           (definition === undefined ? (
             <Skeleton className="h-40 w-full" />
@@ -76,6 +73,9 @@ export function CourseQuizDefinition({
                     <p className="whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">
                       {question.prompt}
                     </p>
+                    {question.image && (
+                      <CourseQuizQuestionImage image={question.image} />
+                    )}
                     {question.kind !== "text" && (
                       <ul className="space-y-2">
                         {question.options.map((option) => (
@@ -112,39 +112,17 @@ export function CourseQuizDefinition({
 
 export function CourseQuizInstructions({
   description,
-  collapsible = false,
 }: {
   description?: string;
-  collapsible?: boolean;
 }) {
   const t = useTranslations("courseTasks");
   if (!description?.trim()) return null;
-  const content = (
-    <p className="whitespace-pre-wrap break-words text-sm leading-relaxed [overflow-wrap:anywhere]">
-      {description}
-    </p>
-  );
-  return collapsible ? (
-    <Collapsible className="group">
-      <CollapsibleTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          className="min-h-11 px-0 hover:bg-transparent has-[>svg]:px-0"
-        >
-          {t("instructions")}
-          <ChevronDown
-            aria-hidden="true"
-            className="size-4 transition-transform group-data-[state=open]:rotate-180"
-          />
-        </Button>
-      </CollapsibleTrigger>
-      <CollapsibleContent className="pt-2">{content}</CollapsibleContent>
-    </Collapsible>
-  ) : (
+  return (
     <section className="space-y-2">
-      <h4 className="text-sm font-semibold">{t("instructions")}</h4>
-      {content}
+      <h3 className="font-semibold text-foreground">{t("instructions")}</h3>
+      <p className="whitespace-pre-wrap break-words text-sm leading-relaxed [overflow-wrap:anywhere]">
+        {description}
+      </p>
     </section>
   );
 }

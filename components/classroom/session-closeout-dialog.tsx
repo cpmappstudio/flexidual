@@ -30,9 +30,9 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import {
-  ClassSessionTabsList,
-  ClassSessionTabsTrigger,
-} from "@/components/classroom/class-session-tabs";
+  UnderlinedTabsList,
+  UnderlinedTabsTrigger,
+} from "@/components/underlined-tabs";
 import { SessionLessonPicker } from "@/components/classroom/session-lesson-picker";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -340,14 +340,14 @@ export function SessionCloseoutDialog({
             <DialogDescription>
               {t(alreadyEnded ? "recoveryDescription" : "description")}
             </DialogDescription>
-            <ClassSessionTabsList className="mt-3">
-              <ClassSessionTabsTrigger value="lessons">
+            <UnderlinedTabsList className="mt-3">
+              <UnderlinedTabsTrigger value="lessons">
                 {t("lessonsStep")}
-              </ClassSessionTabsTrigger>
-              <ClassSessionTabsTrigger value="attendance">
+              </UnderlinedTabsTrigger>
+              <UnderlinedTabsTrigger value="attendance">
                 {t("attendanceStep")}
-              </ClassSessionTabsTrigger>
-            </ClassSessionTabsList>
+              </UnderlinedTabsTrigger>
+            </UnderlinedTabsList>
           </DialogHeader>
 
           <ScrollArea ref={scrollAreaRef} className="min-h-0">

@@ -88,6 +88,7 @@ test("opens an older selected event directly and handles invalid or mismatched m
     body: "fallback",
     event: {
       kind: "course_task",
+      taskKind: "files",
       taskId: "task" as Id<"courseTasks">,
       title: "Older task",
       available: true,

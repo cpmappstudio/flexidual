@@ -1678,7 +1678,6 @@ test("new quizzes store their category without copying course weights into gradi
     title: "Quiz",
     dueAt: Date.now() + 60_000,
     durationMinutes: 1,
-    gradingCategory: "quiz",
     questions: [{ kind: "text", prompt: "Explain", maxPoints: 10 }],
   });
   expect(
@@ -1739,4 +1738,30 @@ test("competing institution and course weighting edits admit one complete winner
   expect([weightsForQuiz(6_000), weightsForQuiz(8_000)]).toContainEqual(
     course.weights,
   );
+});
+
+test("new graded file tasks default to assignment without reclassifying legacy or ungraded tasks", async () => {
+  const s = await setupWeighting();
+  const gradedId = await s.teacher.mutation(api.courseTasks.create, {
+    classId: s.classId,
+    title: "New assignment",
+    grading: { maxPoints: 20 },
+  });
+  expect(
+    await s.teacher.query(api.courseTasks.get, { taskId: gradedId }),
+  ).toMatchObject({ gradingCategory: "assignment" });
+  const ungradedId = await s.teacher.mutation(api.courseTasks.create, {
+    classId: s.classId,
+    title: "Ungraded practice",
+  });
+  expect(
+    await s.teacher.query(api.courseTasks.get, { taskId: ungradedId }),
+  ).not.toHaveProperty("gradingCategory");
+  await s.teacher.mutation(api.courseTasks.update, {
+    taskId: s.taskId,
+    title: "Updated legacy title",
+  });
+  expect(
+    await s.teacher.query(api.courseTasks.get, { taskId: s.taskId }),
+  ).not.toHaveProperty("gradingCategory");
 });

@@ -1,3 +1,4 @@
+import { attachQuizImage, deleteQuizImage } from "./courseQuizImages";
 import { compareValues, ConvexError, type Infer } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
@@ -20,6 +21,7 @@ import {
   MAX_QUIZ_TEXT_LENGTH,
   areQuizQuestionsValid,
   isAutomaticQuizQuestion,
+  isQuizAnswerPresent,
   isValidQuizDuration,
   sumQuizPoints,
   sameQuizAnswer,
@@ -92,8 +94,11 @@ export async function writeQuizQuestions(
   ctx: MutationCtx,
   taskId: Id<"courseTasks">,
   questions: Infer<typeof courseQuizQuestionEditValidator>[],
+  userId: Id<"users">,
   existing: Doc<"courseQuizQuestions">[] = [],
 ) {
+  const task = await ctx.db.get("courseTasks", taskId);
+  if (!task) throw new ConvexError("QUIZ_NOT_FOUND");
   const existingById = new Map(
     existing.map((question) => [question._id, question]),
   );
@@ -109,9 +114,24 @@ export async function writeQuizQuestions(
     const value = {
       ...question,
       prompt: question.prompt.trim(),
+      ...(question.image && {
+        image: {
+          ...question.image,
+          ...(question.image.alt !== undefined && {
+            alt: question.image.alt.trim(),
+          }),
+        },
+      }),
       taskId,
       order,
     };
+    const questionId =
+      _id ?? (await ctx.db.insert("courseQuizQuestions", value));
+    if (question.image)
+      await attachQuizImage(ctx, task, questionId, question.image, userId);
+    const previousImage = _id && existingById.get(_id)?.image;
+    if (previousImage && previousImage.id !== question.image?.id)
+      await deleteQuizImage(ctx, previousImage.id);
     if (_id) {
       const previous = existingById.get(_id)!;
       const next = { ...value, _id, _creationTime: previous._creationTime };
@@ -122,11 +142,13 @@ export async function writeQuizQuestions(
         ) !== 0
       )
         await ctx.db.replace("courseQuizQuestions", _id, value);
-    } else await ctx.db.insert("courseQuizQuestions", value);
+    }
   }
   for (const question of existing) {
-    if (!retained.has(question._id))
+    if (!retained.has(question._id)) {
+      if (question.image) await deleteQuizImage(ctx, question.image.id);
       await ctx.db.delete("courseQuizQuestions", question._id);
+    }
   }
 }
 
@@ -134,6 +156,7 @@ export async function updateQuizQuestions(
   ctx: MutationCtx,
   task: QuizTask,
   questions: Infer<typeof courseQuizQuestionEditValidator>[],
+  userId: Id<"users">,
 ) {
   if (!canEditQuizQuestions(task))
     throw new ConvexError("QUIZ_QUESTIONS_LOCKED");
@@ -142,7 +165,7 @@ export async function updateQuizQuestions(
     task.grading.decimalPlaces,
   );
   const existing = await listQuizQuestions(ctx, task._id);
-  await writeQuizQuestions(ctx, task._id, questions, existing);
+  await writeQuizQuestions(ctx, task._id, questions, userId, existing);
   return { ...task.grading, maxPoints };
 }
 
@@ -208,6 +231,7 @@ export function quizQuestionView(
     _id: question._id,
     order: question.order,
     prompt: question.prompt,
+    ...(question.image && { image: question.image }),
     maxPoints: question.maxPoints,
   };
   if (question.kind === "text") return { ...common, kind: question.kind };
@@ -436,6 +460,21 @@ export async function finalizeQuiz(
   if (recipient.submittedAt !== undefined) return recipient.submittedAt;
   const deadline = quizEndsAt(task, recipient);
   if (!manual && now < deadline) throw new ConvexError("QUIZ_STILL_OPEN");
+  const answers =
+    manual && now < deadline
+      ? await listQuizAnswers(ctx, task._id, recipient._id)
+      : undefined;
+  if (answers) {
+    const byQuestion = new Map(
+      answers.map(({ questionId, answer }) => [questionId, answer]),
+    );
+    if (
+      questions.some(
+        (question) => !isQuizAnswerPresent(byQuestion.get(question._id)),
+      )
+    )
+      throw new ConvexError("QUIZ_ANSWERS_REQUIRED");
+  }
   const submittedAt = now >= deadline ? deadline : now;
   const submissionRevision = recipient.submissionRevision + 1;
   const attempt = recipient.quizAttempt!;
@@ -458,7 +497,7 @@ export async function finalizeQuiz(
       throw new ConvexError("QUIZ_GRADE_EXISTS");
     const quizScores = scoreQuizAnswers(
       questions,
-      await listQuizAnswers(ctx, task._id, recipient._id),
+      answers ?? (await listQuizAnswers(ctx, task._id, recipient._id)),
     ).map((score) => ({ ...score, points: score.points ?? 0 }));
     const operationId = `quiz:${recipient._id}:${submissionRevision}`;
     const gradeId = await ctx.db.insert("courseTaskGrades", {
@@ -506,8 +545,10 @@ export async function deleteQuizDataBatch(
       q.eq("taskId", taskId),
     )
     .take(50);
-  for (const question of questions)
+  for (const question of questions) {
+    if (question.image) await deleteQuizImage(ctx, question.image.id);
     await ctx.db.delete("courseQuizQuestions", question._id);
+  }
   for (const answer of answers)
     await ctx.db.delete("courseQuizAnswers", answer._id);
   return questions.length === 50 || answers.length === 50;

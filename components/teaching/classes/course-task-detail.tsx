@@ -54,7 +54,6 @@ import {
 import { useTaskFileRequest } from "@/hooks/use-task-file-request";
 import { useTaskFeedbackDraft } from "@/hooks/use-task-feedback-draft";
 import { hasUnloadedTaskGradeDraft } from "@/hooks/use-task-grade-draft";
-import { hasLocalQuizReviewDraft } from "@/hooks/use-course-quiz-review-draft";
 import { TaskPreviousCorrection } from "./course-task-previous-correction";
 import { CourseTaskGrade, GradeEditor, GradeValue } from "./course-task-grade";
 import { CourseTaskHeader } from "./course-task-header";
@@ -136,17 +135,16 @@ export function CourseTaskDetail({
           onEdit={() => onEdit(task, materials)}
           onDelete={() => onDelete(task)}
         />
-        <div className="min-w-0 space-y-1">
-          <h3 className="font-semibold text-foreground">{t("instructions")}</h3>
-          <p
-            className={cn(
-              "whitespace-pre-wrap break-words text-sm leading-relaxed [overflow-wrap:anywhere]",
-              !task.description && "text-muted-foreground",
-            )}
-          >
-            {task.description || t("noDescription")}
-          </p>
-        </div>
+        {!!task.description?.trim() && (
+          <div className="min-w-0 space-y-1">
+            <h3 className="font-semibold text-foreground">
+              {t("instructions")}
+            </h3>
+            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed [overflow-wrap:anywhere]">
+              {task.description}
+            </p>
+          </div>
+        )}
       </section>
 
       <CourseTaskSummary
@@ -490,13 +488,12 @@ function TeacherTaskSubmissions({
     if (
       submissionsRef.current?.querySelector("[data-pending-grade]") ||
       (quiz &&
-        (hasLocalQuizReviewDraft(userId, taskId) ||
-          Array.from(
-            document.querySelectorAll("[data-pending-quiz-review]"),
-          ).some(
-            (element) =>
-              element.getAttribute("data-pending-quiz-review") === taskId,
-          ))) ||
+        Array.from(
+          document.querySelectorAll("[data-pending-quiz-review]"),
+        ).some(
+          (element) =>
+            element.getAttribute("data-pending-quiz-review") === taskId,
+        )) ||
       hasUnloadedTaskGradeDraft(
         userId,
         taskId,

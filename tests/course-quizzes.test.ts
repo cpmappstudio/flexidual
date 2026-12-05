@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   areQuizQuestionsValid,
   getQuizQuestionIssue,
+  isQuizAnswerPresent,
   type QuizQuestionInput,
 } from "../lib/course-quizzes";
 
@@ -104,4 +105,30 @@ test("whole-quiz limits and institutional precision remain independent of field 
     false,
   );
   assert.equal(areQuizQuestionsValid([{ ...single, maxPoints: 1.5 }], 1), true);
+});
+
+test("answer presence requires a selection or non-whitespace text without revealing correctness", () => {
+  assert.equal(isQuizAnswerPresent(undefined), false);
+  assert.equal(
+    isQuizAnswerPresent({ kind: "single_choice", optionId: null }),
+    false,
+  );
+  assert.equal(
+    isQuizAnswerPresent({ kind: "single_choice", optionId: "" }),
+    false,
+  );
+  assert.equal(
+    isQuizAnswerPresent({ kind: "multiple_choice", optionIds: [] }),
+    false,
+  );
+  assert.equal(isQuizAnswerPresent({ kind: "text", text: " \n\t " }), false);
+  assert.equal(
+    isQuizAnswerPresent({ kind: "single_choice", optionId: "incorrect" }),
+    true,
+  );
+  assert.equal(
+    isQuizAnswerPresent({ kind: "multiple_choice", optionIds: ["one-option"] }),
+    true,
+  );
+  assert.equal(isQuizAnswerPresent({ kind: "text", text: "0" }), true);
 });

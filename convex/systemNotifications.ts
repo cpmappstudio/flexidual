@@ -18,6 +18,7 @@ import {
   listClassNotificationRecipients,
 } from "./model/systemNotificationEvents";
 import { getCurrentUserOrThrow } from "./users";
+import { courseTaskKindValidator } from "./model/courseQuizValidators";
 
 const notificationKindValidator = v.union(
   v.literal("course_enrollment"),
@@ -96,6 +97,7 @@ const notificationValidator = v.object({
   _id: v.id("systemNotifications"),
   _creationTime: v.number(),
   ...notificationFields,
+  taskKind: v.optional(courseTaskKindValidator),
   taskDueAt: v.optional(v.number()),
   taskTimeZone: v.optional(v.string()),
 });

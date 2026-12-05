@@ -18,7 +18,7 @@ import {
 import { useConvexAuth, useMutation, usePaginatedQuery } from "convex/react";
 import { useFormatter, useNow, useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
-import type { Doc } from "@/convex/_generated/dataModel";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -31,11 +31,12 @@ import { requestSurveyOpen } from "@/lib/survey-navigation";
 import { cn } from "@/lib/utils";
 import { UnreadIndicator } from "./unread-indicator";
 import { CourseEventAvatar } from "@/components/chat/course-event";
+import { CourseActivityIcon } from "@/components/course-activity-icon";
+import { getCourseActivityEventKey } from "@/lib/course-activities";
 
-type SystemNotification = Doc<"systemNotifications"> & {
-  taskDueAt?: number;
-  taskTimeZone?: string;
-};
+type SystemNotification = FunctionReturnType<
+  typeof api.systemNotifications.list
+>["page"][number];
 
 const notificationToneClasses = {
   destructive: "bg-destructive/10 text-destructive",
@@ -87,9 +88,7 @@ function NotificationIcon({ kind }: Pick<SystemNotification, "kind">) {
       />
     );
   const Icon =
-    kind === "survey_invitation" ||
-    kind === "course_task" ||
-    kind === "course_task_reminder"
+    kind === "survey_invitation"
       ? ClipboardList
       : kind === "class_starting_soon"
         ? AlarmClock
@@ -153,6 +152,7 @@ function NotificationItem({
   onSelect: (notification: SystemNotification) => void;
 }) {
   const t = useTranslations("systemNotifications");
+  const activityT = useTranslations("classroom.courseEvents");
   const format = useFormatter();
   const now = useNow({ updateInterval: 60_000 });
   const translationKey = getTranslationKey(notification);
@@ -179,6 +179,9 @@ function NotificationItem({
   const isUnread = notification.readAt === undefined;
   const tone = getNotificationTone(notification);
   const isCourseEvent = Boolean(notification.messageId);
+  const isActivity =
+    notification.kind === "course_task" ||
+    notification.kind === "course_task_reminder";
 
   return (
     <button
@@ -201,7 +204,9 @@ function NotificationItem({
           !isUnread && "opacity-70",
         )}
       >
-        {isCourseEvent ? (
+        {isActivity ? (
+          <CourseActivityIcon kind={notification.taskKind} />
+        ) : isCourseEvent ? (
           <CourseEventAvatar className="size-9" />
         ) : (
           <NotificationIcon kind={notification.kind} />
@@ -214,31 +219,52 @@ function NotificationItem({
             isUnread ? "font-semibold" : "font-normal",
           )}
         >
-          {notification.kind === "announcement" &&
-          notification.announcementTitle
-            ? notification.announcementTitle
-            : t(`items.${translationKey}.title`)}
+          {isActivity
+            ? activityT(
+                getCourseActivityEventKey(
+                  notification.taskKind,
+                  notification.kind === "course_task_reminder"
+                    ? "course_task_reminder"
+                    : "course_task",
+                ),
+              )
+            : notification.kind === "announcement" &&
+                notification.announcementTitle
+              ? notification.announcementTitle
+              : t(`items.${translationKey}.title`)}
           {isUnread && <span className="sr-only"> {t("unread")}</span>}
         </span>
-        <span className="mt-0.5 block text-sm leading-relaxed text-muted-foreground">
-          {notification.kind === "announcement" && notification.announcementBody
-            ? notification.announcementBody
-            : t(`items.${translationKey}.body`, bodyValues)}
-        </span>
-        {(notification.kind === "course_task" ||
-          notification.kind === "course_task_reminder") && (
-          <span className="mt-1 block text-sm text-muted-foreground">
-            {notification.taskDueAt === undefined
-              ? t("items.course_task.noDeadline")
-              : t("items.course_task.deadline", {
-                  date: format.dateTime(notification.taskDueAt, {
-                    dateStyle: "medium",
-                    timeStyle: "short",
-                    ...(notification.taskTimeZone
-                      ? { timeZone: notification.taskTimeZone }
-                      : {}),
-                  }),
-                })}
+        {isActivity ? (
+          <>
+            <span className="mt-0.5 block text-sm font-medium text-foreground [overflow-wrap:anywhere]">
+              {bodyValues.taskTitle}
+            </span>
+            <span className="block text-sm text-muted-foreground">
+              {bodyValues.className}
+            </span>
+            <span className="mt-1 block text-sm text-muted-foreground">
+              {notification.taskDueAt === undefined
+                ? activityT("noDeadline")
+                : activityT(
+                    notification.taskKind === "quiz" ? "closes" : "deadline",
+                    {
+                      date: format.dateTime(notification.taskDueAt, {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                        ...(notification.taskTimeZone
+                          ? { timeZone: notification.taskTimeZone }
+                          : {}),
+                      }),
+                    },
+                  )}
+            </span>
+          </>
+        ) : (
+          <span className="mt-0.5 block text-sm leading-relaxed text-muted-foreground">
+            {notification.kind === "announcement" &&
+            notification.announcementBody
+              ? notification.announcementBody
+              : t(`items.${translationKey}.body`, bodyValues)}
           </span>
         )}
         {notification.reason && (

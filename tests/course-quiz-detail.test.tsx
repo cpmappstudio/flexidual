@@ -80,13 +80,20 @@ test("student composition excludes teacher actions, publication labels, and subm
   ).toBeNull();
 });
 
-test("teacher instructions stay available when supplied", () => {
+test("manager instructions appear before dates and submissions without exposing the evaluation category", () => {
   render(detail(true, "Justifica cada respuesta."));
-  expect(screen.queryByText("Justifica cada respuesta.")).toBeNull();
-  fireEvent.click(
-    screen.getByRole("button", { name: es.courseTasks.instructions }),
-  );
-  expect(screen.getByText("Justifica cada respuesta.")).toBeTruthy();
+  const instructions = screen.getByText("Justifica cada respuesta.");
+  expect(
+    instructions.compareDocumentPosition(
+      screen.getByRole("heading", {
+        name: es.courseTasks.datesAndAvailability,
+      }),
+    ) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: es.courseTasks.instructions }),
+  ).toBeNull();
+  expect(screen.queryByText(`${es.grading.weights.category}:`)).toBeNull();
 });
 
 test("a scheduled quiz retains its opening and closing times in the course time zone", () => {

@@ -8,6 +8,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { CourseChatMessage } from "@/components/chat/course-chat-message";
 import { useClassroomChatNotification } from "@/hooks/use-classroom-chat-notification";
 import { useNotificationChime } from "@/hooks/use-notification-chime";
+import { getCourseActivityEventKey } from "@/lib/course-activities";
 import { useClassroomPresentation } from "./classroom-presentation";
 
 export function ClassroomChatNotification({
@@ -66,7 +67,7 @@ export function ClassroomChatNotification({
             className="pointer-events-auto block w-fit max-w-full cursor-pointer rounded-xl text-left text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-label={`${t("openChat")}. ${
               "event" in message && message.event
-                ? `${eventT("sender")}: ${eventT(message.event.kind === "course_task" ? "taskPublished" : "taskReminder")} ${message.event.title}`
+                ? `${eventT("sender")}: ${eventT(getCourseActivityEventKey(message.event.taskKind, message.event.kind))} ${message.event.title}`
                 : `${message.authorName}: ${message.body || message.attachments?.map((file) => file.name).join(", ")}`
             }`}
             onClick={() => {

@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
   policy: { scaleMax: 100, decimalPlaces: 2, defaultMaxPoints: 100 } as
     | { scaleMax: number; decimalPlaces: number; defaultMaxPoints: number }
     | undefined,
+  imageRequest: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
   queryCalls: [] as { name: string; args: unknown }[],
@@ -72,6 +73,9 @@ vi.mock("convex/react", async () => {
     },
   };
 });
+vi.mock("@/hooks/use-authenticated-file-request", () => ({
+  useAuthenticatedFileRequest: () => state.imageRequest,
+}));
 vi.mock("sonner", () => ({ toast: { success: vi.fn() } }));
 
 import { CourseQuizEditor } from "@/components/teaching/classes/course-quiz-editor";
@@ -98,6 +102,21 @@ beforeEach(() => {
   ];
   state.policy = { scaleMax: 100, decimalPlaces: 2, defaultMaxPoints: 100 };
   state.queryCalls = [];
+  state.imageRequest.mockReset().mockImplementation(async () =>
+    Response.json({
+      id: "uploaded-image",
+      serverNow: 1000,
+      expiresAt: 3_601_000,
+    }),
+  );
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    value: vi.fn(() => "blob:quiz-image"),
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    value: vi.fn(),
+  });
   state.create.mockReset().mockResolvedValue("created-quiz");
   state.update.mockReset().mockResolvedValue(null);
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
@@ -1814,10 +1833,234 @@ test("required quiz fields have the destructive asterisk while optional fields s
       form.querySelector(`label[for="${id}"] span.text-destructive`),
     ).toBeNull();
   }
-  const options = form.querySelector('[role="group"][aria-labelledby]')!;
+  const options = form.querySelector('[role="group"][id$="-options"]')!;
   expect(
     document
       .getElementById(options.getAttribute("aria-labelledby")!)
       ?.querySelector("span.text-destructive")?.textContent,
   ).toBe("*");
+});
+
+function imageFile(name = "question.png") {
+  return new File(["image"], name, { type: "image/png" });
+}
+
+test("the visible paste area accepts an image only for its question and returns after removal", async () => {
+  renderEditor();
+  addQuestion("text");
+  addQuestion("text");
+  const areas = screen.getAllByRole("group", {
+    name: es.courseQuizzes.images.paste,
+  });
+  expect(areas[0].querySelector("span.text-destructive")).toBeNull();
+  const firstQuestion = areas[0].closest("fieldset")!;
+  const secondQuestion = areas[1].closest("fieldset")!;
+  areas[1].focus();
+  expect(document.activeElement).toBe(areas[1]);
+  expect(areas[1].getAttribute("aria-describedby")).toBeTruthy();
+  const file = imageFile();
+  expect(
+    fireEvent.paste(areas[1], {
+      clipboardData: {
+        items: [{ kind: "file", type: file.type, getAsFile: () => file }],
+        getData: () => "",
+      },
+    }),
+  ).toBe(false);
+  await within(secondQuestion).findByRole("button", {
+    name: es.courseQuizzes.images.enlarge,
+  });
+  expect(
+    within(firstQuestion).queryByLabelText(/Descripción de la imagen/),
+  ).toBeNull();
+  expect(state.imageRequest).not.toHaveBeenCalled();
+  fireEvent.click(
+    within(secondQuestion).getByRole("button", {
+      name: es.courseQuizzes.images.remove,
+    }),
+  );
+  expect(
+    within(secondQuestion).getByRole("group", {
+      name: es.courseQuizzes.images.paste,
+    }),
+  ).toBeTruthy();
+});
+
+test("choosing a question image previews locally and publishes without a description field", async () => {
+  renderEditor();
+  fillChoice();
+  const file = imageFile();
+  fireEvent.change(screen.getByLabelText(es.courseQuizzes.images.add), {
+    target: { files: [file] },
+  });
+  expect(state.imageRequest).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText(/Descripción de la imagen/)).toBeNull();
+
+  submit();
+  await waitFor(() => expect(state.create).toHaveBeenCalledOnce());
+  expect(state.imageRequest).toHaveBeenCalledWith(
+    { classId },
+    expect.objectContaining({ method: "POST", body: file }),
+  );
+  expect(state.create.mock.calls[0][0].questions[0].image).toEqual({
+    id: "uploaded-image",
+  });
+  expect(state.create.mock.calls[0][0].gradingCategory).toBe("quiz");
+});
+
+test("paste targets its question, leaves text paste intact and confirms replacing an existing image", async () => {
+  renderEditor();
+  fillChoice();
+  const prompt = screen.getByLabelText(es.courseQuizzes.prompt, {
+    exact: false,
+  });
+  const first = imageFile();
+  const paste = (file: File) =>
+    fireEvent.paste(prompt, {
+      clipboardData: {
+        items: [{ kind: "file", type: file.type, getAsFile: () => file }],
+        getData: () => "",
+      },
+    });
+  expect(
+    fireEvent.paste(prompt, {
+      clipboardData: { items: [], getData: () => "texto" },
+    }),
+  ).toBe(true);
+  expect(paste(first)).toBe(false);
+  await screen.findByRole("button", { name: es.courseQuizzes.images.enlarge });
+
+  const next = imageFile("next.png");
+  paste(next);
+  const confirmation = screen.getByRole("alertdialog");
+  fireEvent.click(
+    within(confirmation).getByRole("button", {
+      name: es.courseQuizzes.images.cancel,
+    }),
+  );
+  expect(state.imageRequest).not.toHaveBeenCalled();
+  paste(next);
+  fireEvent.click(
+    within(screen.getByRole("alertdialog")).getByRole("button", {
+      name: es.courseQuizzes.images.replace,
+    }),
+  );
+  submit();
+  await waitFor(() => expect(state.create).toHaveBeenCalledOnce());
+  expect(state.imageRequest.mock.calls[0][1].body).toBe(next);
+});
+
+test("a failed image upload preserves the editor and never creates a quiz; retry and removal work", async () => {
+  const { onSaved } = renderEditor();
+  fillChoice();
+  fireEvent.change(screen.getByLabelText(es.courseQuizzes.images.add), {
+    target: { files: [imageFile()] },
+  });
+
+  state.imageRequest.mockRejectedValueOnce(new Error("INVALID_QUIZ_IMAGE"));
+  submit();
+  await screen.findByText(es.courseQuizzes.images.uploadError);
+  expect(state.create).not.toHaveBeenCalled();
+  expect(onSaved).not.toHaveBeenCalled();
+  expect(
+    screen.getByRole("button", { name: es.courseQuizzes.images.enlarge }),
+  ).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: es.courseQuizzes.images.remove }),
+  );
+  submit();
+  await waitFor(() => expect(state.create).toHaveBeenCalledOnce());
+  expect(state.create.mock.calls[0][0].questions[0].image).toBeUndefined();
+});
+
+test.each([undefined, "Fichas"])(
+  "editing retains existing images with or without legacy descriptions (%s)",
+  async (alt) => {
+    state.questions[0].image = {
+      id: "existing-image" as Id<"courseQuizImages">,
+      ...(alt !== undefined && { alt }),
+    };
+    renderEditor(scheduledTask());
+    fireEvent.change(
+      screen.getByLabelText(es.courseQuizzes.prompt, { exact: false }),
+      { target: { value: "Nueva pregunta" } },
+    );
+    submit();
+    await waitFor(() => expect(state.update).toHaveBeenCalledOnce());
+    expect(state.imageRequest).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(state.update.mock.calls[0][0].questions[0].image).toEqual({
+      id: "existing-image",
+      ...(alt !== undefined && { alt }),
+    });
+    expect(state.update.mock.calls[0][0]).not.toHaveProperty("gradingCategory");
+  },
+);
+
+test("partial image uploads survive a failed save and resume after editing and reordering questions", async () => {
+  renderEditor();
+  fillChoice();
+  const file = imageFile("first.png");
+  fireEvent.change(screen.getByLabelText(es.courseQuizzes.images.add), {
+    target: { files: [file] },
+  });
+
+  addQuestion("text");
+  const fields = screen.getByRole("dialog").querySelectorAll("fieldset");
+  const last = fields[fields.length - 1];
+  fireEvent.change(
+    within(last).getByLabelText(es.courseQuizzes.prompt, { exact: false }),
+    { target: { value: "Explain the second diagram" } },
+  );
+  fireEvent.change(within(last).getByLabelText(es.courseQuizzes.images.add), {
+    target: { files: [imageFile("second.png")] },
+  });
+
+  const uploaded: string[] = [];
+  state.imageRequest.mockImplementation(
+    async (_params: unknown, init?: RequestInit) => {
+      const name = (init!.body as File).name;
+      uploaded.push(name);
+      if (uploaded.length === 2) throw new Error("UPLOAD_FAILED");
+      return Response.json({ id: name, serverNow: 1000, expiresAt: 3_601_000 });
+    },
+  );
+  submit();
+  await screen.findByText(es.courseQuizzes.images.uploadError);
+  expect(state.create).not.toHaveBeenCalled();
+
+  fireEvent.change(
+    within(fields[0]).getByLabelText(es.courseQuizzes.prompt, { exact: false }),
+    { target: { value: "Updated first question" } },
+  );
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: es.courseQuizzes.moveUp.replace("{number}", "2"),
+    }),
+  );
+  submit();
+  await waitFor(() => expect(state.create).toHaveBeenCalledOnce());
+  expect(uploaded).toEqual(["first.png", "second.png", "second.png"]);
+  expect(
+    state.create.mock.calls[0][0].questions.map(
+      (question: { image: unknown }) => question.image,
+    ),
+  ).toEqual([{ id: "second.png" }, { id: "first.png" }]);
+});
+
+test("a server rejection invalidates temporary image references so the next save uploads fresh data", async () => {
+  renderEditor();
+  fillChoice();
+  fireEvent.change(screen.getByLabelText(es.courseQuizzes.images.add), {
+    target: { files: [imageFile()] },
+  });
+
+  state.create.mockRejectedValueOnce(new ConvexError("INVALID_QUIZ_IMAGE"));
+  submit();
+  await screen.findByText(es.courseQuizzes.images.uploadError);
+  submit();
+  await waitFor(() => expect(state.create).toHaveBeenCalledTimes(2));
+  expect(state.imageRequest).toHaveBeenCalledTimes(2);
 });

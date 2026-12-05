@@ -3065,3 +3065,139 @@ test("legacy reminder continuation preserves delivered notices without blocking 
     ),
   ).toBe(true);
 });
+
+test.each([undefined, "files", "quiz"] as const)(
+  "activity notices resolve stored type %s on read, independently of grading category",
+  async (kind) => {
+    const s = await setup();
+    const taskId = await s.teacher.mutation(api.courseTasks.create, {
+      classId: s.classId,
+      title: "Original title",
+      dueAt: NOW + DAY,
+    });
+    // Old notices carry only a task reference; enrichment must use the task.
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch("courseTasks", taskId, {
+        kind,
+        gradingCategory: kind === "quiz" ? "assignment" : "quiz",
+        title: "Current title",
+      });
+    });
+    const list = () =>
+      s.student.query(api.courseChatMessages.list, {
+        classId: s.classId,
+        paginationOpts: { cursor: null, numItems: 20 },
+      });
+    const feed = () =>
+      s.student.query(api.systemNotifications.list, {
+        paginationOpts: { cursor: null, numItems: 20 },
+      });
+    const message = (await list()).page[0];
+    expect(message.event).toMatchObject({
+      title: "Current title",
+      taskKind: kind ?? "files",
+      available: true,
+    });
+    await s.t.mutation(internal.courseChatNotifications.publish, {
+      messageId: message._id,
+      cursor: null,
+      legacyOffset: 0,
+    });
+    expect((await feed()).page[0]).toMatchObject({
+      taskId,
+      taskKind: kind ?? "files",
+      taskTitle: "Current title",
+      taskDueAt: NOW + DAY,
+      taskTimeZone: "UTC",
+    });
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch("courseChatMessages", message._id, {
+        event: {
+          kind: "course_task_reminder",
+          taskId,
+          title: "Old title",
+          reminderDueAt: NOW + DAY,
+          reminderGeneration: 0,
+        },
+      });
+      await ctx.db.patch("courseTasks", taskId, { reminderGeneration: 0 });
+      const notice = (await ctx.db.query("systemNotifications").collect())[0];
+      await ctx.db.patch("systemNotifications", notice._id, {
+        kind: "course_task_reminder",
+        taskReminderGeneration: 0,
+      });
+    });
+    expect((await list()).page[0].event).toMatchObject({
+      kind: "course_task_reminder",
+      taskKind: kind ?? "files",
+    });
+    expect((await feed()).page[0]).toMatchObject({
+      kind: "course_task_reminder",
+      taskKind: kind ?? "files",
+    });
+    const inaccessible = await s.tutor.query(api.courseChatMessages.get, {
+      messageId: message._id,
+    });
+    expect(inaccessible?.event?.available).toBe(false);
+    expect(inaccessible?.event?.taskKind).toBeUndefined();
+    await s.t.run((ctx) => ctx.db.delete("courseTasks", taskId));
+    expect((await list()).page[0].event).toMatchObject({ available: false });
+    expect((await list()).page[0].event?.taskKind).toBeUndefined();
+    expect((await feed()).page).toHaveLength(0);
+  },
+);
+
+test("chat reference picker returns normalized types for legacy files, assignments and real quizzes", async () => {
+  const s = await setup();
+  const legacyId = await s.teacher.mutation(api.courseTasks.create, {
+    classId: s.classId,
+    title: "Legacy assignment",
+  });
+  const filesId = await s.teacher.mutation(api.courseTasks.create, {
+    classId: s.classId,
+    title: "Files assignment",
+  });
+  const quizId = await s.teacher.mutation(api.courseQuizzes.create, {
+    classId: s.classId,
+    title: "Quiz",
+    dueAt: NOW + DAY,
+    durationMinutes: 10,
+    questions: [{ kind: "text", prompt: "Explain your answer", maxPoints: 1 }],
+  });
+  await s.t.run(async (ctx) => {
+    await ctx.db.patch("courseTasks", legacyId, {
+      kind: undefined,
+      gradingCategory: "quiz",
+    });
+    await ctx.db.patch("courseTasks", filesId, { kind: "files" });
+    await ctx.db.patch("courseTasks", quizId, {
+      gradingCategory: "assignment",
+    });
+  });
+  for (const client of [s.teacher, s.student]) {
+    const actual = new Map<Id<"courseTasks">, "files" | "quiz">();
+    let cursor: string | null = null;
+    let done = false;
+    for (let page = 0; page < 5 && !done; page++) {
+      const result: FunctionReturnType<
+        typeof api.courseChatMessages.listReferenceTasks
+      > = await client.query(api.courseChatMessages.listReferenceTasks, {
+        classId: s.classId,
+        now: NOW,
+        search: "",
+        paginationOpts: { cursor, numItems: 1 },
+      });
+      for (const item of result.page) actual.set(item.taskId, item.taskKind);
+      cursor = result.continueCursor;
+      done = result.isDone;
+    }
+    expect(done).toBe(true);
+    expect(actual).toEqual(
+      new Map([
+        [legacyId, "files"],
+        [filesId, "files"],
+        [quizId, "quiz"],
+      ]),
+    );
+  }
+});

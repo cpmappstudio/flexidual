@@ -6,6 +6,7 @@ import {
   type EventChatMessage,
 } from "./course-chat-message";
 import { CourseChatReferenceInput } from "./course-chat-reference-input";
+import { optimizeUploadImage } from "@/lib/optimize-upload-image";
 import {
   CHAT_PAGE_SIZE,
   ChatLoadEarlier,
@@ -18,11 +19,7 @@ import {
   PendingChatMessage,
   usePendingChatUpload,
 } from "./course-chat-pending";
-import {
-  ChatFilePreview,
-  useChatFileRequest,
-  optimizeChatImage,
-} from "./course-chat-attachments";
+import { ChatFilePreview, useChatFileRequest } from "./course-chat-attachments";
 import {
   CHAT_FILE_TYPES,
   MAX_CHAT_ATTACHMENTS,
@@ -506,7 +503,7 @@ function ChatComposer({
       for (let index = 0; index < uploaded.length; index++) {
         const entry = uploaded[index];
         if (!entry.id) {
-          const file = await optimizeChatImage(entry.file);
+          const file = await optimizeUploadImage(entry.file);
           if (controller.signal.aborted) return;
           const response = await requestFile(
             eventId

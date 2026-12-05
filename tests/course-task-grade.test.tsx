@@ -78,15 +78,11 @@ vi.mock("convex/react", async () => {
 });
 import { CourseTaskGrade } from "@/components/teaching/classes/course-task-grade";
 
-test("a student can receive a quiz waiting message without exposing the teacher's draft", () => {
+test("a student cannot see an unpublished grade or the teacher's draft", () => {
   render(
-    <CourseTaskGrade
-      taskId={"task-1" as Id<"courseTasks">}
-      timeZone="UTC"
-      unpublishedContent={<p>Awaiting grade publication</p>}
-    />,
+    <CourseTaskGrade taskId={"task-1" as Id<"courseTasks">} timeZone="UTC" />,
   );
-  expect(screen.getByText("Awaiting grade publication")).toBeTruthy();
+  expect(screen.queryByRole("region")).toBeNull();
   expect(screen.queryByRole("button", { name: "publish" })).toBeNull();
 });
 

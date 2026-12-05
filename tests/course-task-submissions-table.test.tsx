@@ -451,7 +451,7 @@ test("bulk publication uses all server drafts and blocks when a visible grade is
   });
 });
 
-test("shows every relevant empty assignment field explicitly", () => {
+test("shows relevant empty assignment fields without an empty instructions block", () => {
   render(
     <CourseTaskDetail
       classId={"class-id" as Id<"classes">}
@@ -462,7 +462,8 @@ test("shows every relevant empty assignment field explicitly", () => {
     />,
   );
 
-  expect(screen.getByText("noDescription")).toBeTruthy();
+  expect(screen.queryByText("noDescription")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "instructions" })).toBeNull();
   expect(screen.getByText("availableFrom")).toBeTruthy();
   expect(screen.getByText("800")).toBeTruthy();
   expect(screen.queryByText("publishedOn")).toBeNull();
@@ -1200,7 +1201,7 @@ test.each([true, false])(
   },
 );
 
-test("quiz bulk publication guards local drafts and pending reviews in portals", async () => {
+test("quiz bulk publication guards pending reviews in portals", async () => {
   detailState.task = {
     ...detailState.task,
     kind: "quiz",
@@ -1218,21 +1219,6 @@ test("quiz bulk publication guards local drafts and pending reviews in portals",
     />,
   );
   const button = screen.getByRole("button", { name: "publishAll" });
-  const key = "flexidual:quiz-review:teacher-test:task-id:student-1";
-  sessionStorage.setItem(
-    key,
-    JSON.stringify({
-      scores: { q1: "1" },
-      comment: "",
-      version: 0,
-      submissionRevision: 1,
-      grading: detailState.task.grading,
-      operationId: "local-review",
-    }),
-  );
-  fireEvent.click(button);
-  expect(publishAllMutation).not.toHaveBeenCalled();
-  sessionStorage.removeItem(key);
   const portal = document.createElement("form");
   portal.setAttribute("data-pending-quiz-review", "task-id");
   document.body.appendChild(portal);

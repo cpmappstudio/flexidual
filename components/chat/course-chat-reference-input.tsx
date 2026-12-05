@@ -3,7 +3,7 @@
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePaginatedQuery } from "convex/react";
-import { ClipboardList, LoaderCircle } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { InputGroupInput } from "@/components/ui/input-group";
@@ -13,6 +13,7 @@ import {
   ComboboxItem,
 } from "@/components/ui/combobox-multiple";
 import { Button } from "@/components/ui/button";
+import { CourseActivityIcon } from "@/components/course-activity-icon";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useCurrentMinute } from "@/hooks/use-current-minute";
@@ -40,6 +41,7 @@ export function CourseChatReferenceInput({
   placeholder: string;
 }) {
   const t = useTranslations("classroom");
+  const activityT = useTranslations("courseTasks");
   const input = useRef<HTMLInputElement>(null);
   const formatted = useRef<HTMLSpanElement>(null);
   const parts = chatDraftParts(value);
@@ -282,12 +284,12 @@ export function CourseChatReferenceInput({
           {!loading &&
             results.map((task) => (
               <ComboboxItem key={task.taskId} value={task}>
-                <ClipboardList
-                  className="size-4 shrink-0 text-primary"
-                  aria-hidden="true"
-                />
+                <CourseActivityIcon kind={task.taskKind} className="size-4" />
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                   {task.title}
+                </span>
+                <span className="sr-only">
+                  {`(${activityT(task.taskKind === "quiz" ? "quizType" : "assignmentType")})`}
                 </span>
               </ComboboxItem>
             ))}

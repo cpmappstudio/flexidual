@@ -24,6 +24,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { FilePreview } from "@/components/file-preview";
+import { optimizeUploadImage } from "@/lib/optimize-upload-image";
 import { useTaskFileRequest } from "@/hooks/use-task-file-request";
 import { TaskPdfEditor } from "./task-pdf-editor";
 import {
@@ -82,40 +83,6 @@ export function useTaskFileUploadErrorMessage() {
               : t("fileServerError");
     return t("fileUploadFailed", { name: error.fileName, reason });
   };
-}
-
-async function optimizeTaskImage(file: File) {
-  if (
-    !file.type.startsWith("image/") ||
-    typeof createImageBitmap === "undefined"
-  )
-    return file;
-  try {
-    const bitmap = await createImageBitmap(file);
-    try {
-      const scale = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height));
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      const context = canvas.getContext("2d");
-      if (!context) return file;
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, "image/webp", 0.85),
-      );
-      if (!blob || blob.type !== "image/webp" || blob.size >= file.size)
-        return file;
-      return new File(
-        [blob],
-        `${file.name.replace(/\.[^.]+$/, "").slice(0, 175)}.webp`,
-        { type: blob.type },
-      );
-    } finally {
-      bitmap.close();
-    }
-  } catch {
-    return file;
-  }
 }
 
 export async function uploadTaskFiles(
@@ -193,7 +160,7 @@ export function TaskFilePicker({
         setError(t("fileTooLargeNamed", { name: original.name }));
         return;
       }
-      const file = await optimizeTaskImage(original);
+      const file = await optimizeUploadImage(original);
       const type = taskFileContentType(file.name);
       if (
         !type ||

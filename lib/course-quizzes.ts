@@ -65,6 +65,16 @@ export function sameQuizOptionIds(a: string[], b: string[]) {
   );
 }
 
+export function isQuizAnswerPresent(
+  answer: Infer<typeof courseQuizAnswerValidator>["answer"] | undefined,
+) {
+  return answer?.kind === "text"
+    ? !!answer.text.trim()
+    : answer?.kind === "single_choice"
+      ? !!answer.optionId
+      : answer?.kind === "multiple_choice" && answer.optionIds.length > 0;
+}
+
 export function sameQuizAnswer(
   a: Infer<typeof courseQuizAnswerValidator>["answer"],
   b: Infer<typeof courseQuizAnswerValidator>["answer"],

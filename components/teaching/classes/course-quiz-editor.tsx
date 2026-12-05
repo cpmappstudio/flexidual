@@ -43,6 +43,11 @@ import {
   getQuizQuestionIssue,
 } from "@/lib/course-quizzes";
 import { localDateTimeToUtc, utcToLocalDateTime } from "@/lib/time-zone";
+import {
+  uploadQuizImages,
+  type QuizImageUpload,
+} from "@/lib/course-quiz-images";
+import { useAuthenticatedFileRequest } from "@/hooks/use-authenticated-file-request";
 import { cn } from "@/lib/utils";
 import { TaskContentFields, TaskDateFields } from "./course-task-fields";
 import {
@@ -84,6 +89,8 @@ export function CourseQuizEditor({
   const currentTask = liveTask ?? task;
   const create = useMutation(api.courseQuizzes.create);
   const update = useMutation(api.courseTasks.update);
+  const imageRequest = useAuthenticatedFileRequest("/course-quiz-images");
+  const imageUploads = useRef(new Map<string, QuizImageUpload>());
   const [baseline, setBaseline] = useState<Doc<"courseTasks">>();
   const [title, setTitle] = useState(task?.title ?? "");
   const [description, setDescription] = useState(task?.description ?? "");
@@ -127,6 +134,14 @@ export function CourseQuizEditor({
     const common = {
       ...(question._id !== undefined && { _id: question._id }),
       prompt: question.prompt.trim(),
+      ...(question.image?.id && {
+        image: {
+          id: question.image.id,
+          ...(question.image.alt !== undefined && {
+            alt: question.image.alt.trim(),
+          }),
+        },
+      }),
       maxPoints: Number(question.maxPoints),
     };
     if (question.kind === "text") return { ...common, kind: question.kind };
@@ -221,7 +236,9 @@ export function CourseQuizEditor({
     const code =
       error instanceof ConvexError && typeof error.data === "string"
         ? error.data
-        : "";
+        : error instanceof Error
+          ? error.message
+          : "";
     if (code === "QUIZ_DURATION_LOCKED") return t("durationLocked");
     if (code === "QUIZ_SHUFFLE_LOCKED") return t("shuffleLocked");
     if (code === "QUIZ_SETTINGS_CHANGED") return t("settingsChanged");
@@ -230,6 +247,8 @@ export function CourseQuizEditor({
     if (code === "TASK_ALREADY_RELEASED") return t("startLocked");
     if (code === "INVALID_TASK_DATES") return t("invalidDates");
     if (code === "TASK_RELEASE_FAILED") return t("releaseError");
+    if (code === "INVALID_QUIZ_IMAGE" || code === "UPLOAD_FAILED")
+      return t("images.uploadError");
     if (code === "INVALID_QUIZ_QUESTIONS") return t("invalidQuestions");
     if (code === "INVALID_QUIZ_DURATION") return t("invalidDuration");
     if (code === "COURSE_CLOSED") return t("courseUnavailable");
@@ -327,10 +346,30 @@ export function CourseQuizEditor({
     savingRef.current = true;
     setSaving(true);
     try {
+      const imageRefs =
+        (!task || questionsChanged) &&
+        questions.some((question) => question.image?.file)
+          ? await uploadQuizImages(
+              questions,
+              imageRequest,
+              classId,
+              imageUploads.current,
+              task?._id,
+            )
+          : [];
+      const savedQuestions = payload.map((question, index) => ({
+        ...question,
+        ...(imageRefs[index] && {
+          image: {
+            ...imageRefs[index],
+            id: imageRefs[index].id as Id<"courseQuizImages">,
+          },
+        }),
+      }));
       let id: Id<"courseTasks">;
       if (task && baseline) {
         const changes = {
-          ...(questionsChanged && { questions: payload }),
+          ...(questionsChanged && { questions: savedQuestions }),
           ...(title.trim() !== baseline.title && { title: title.trim() }),
           ...(description.trim() !== (baseline.description ?? "") && {
             description: description.trim() || null,
@@ -364,7 +403,7 @@ export function CourseQuizEditor({
           dueAt: deadline,
           durationMinutes,
           shuffleQuestions,
-          questions: payload,
+          questions: savedQuestions,
           gradingCategory: "quiz",
         });
       }
@@ -374,6 +413,14 @@ export function CourseQuizEditor({
       );
       onSaved(id);
     } catch (error) {
+      if (
+        (error instanceof ConvexError
+          ? error.data
+          : error instanceof Error
+            ? error.message
+            : "") === "INVALID_QUIZ_IMAGE"
+      )
+        imageUploads.current.clear();
       setFormError(saveError(error));
     } finally {
       savingRef.current = false;

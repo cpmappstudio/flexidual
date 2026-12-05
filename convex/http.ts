@@ -2,6 +2,7 @@ import { httpRouter } from "convex/server";
 import * as abekaHttp from "./abekaHttp";
 import * as chatFiles from "./courseChatAttachmentHttp";
 import * as eventChatFiles from "./eventChatAttachmentHttp";
+import * as quizImages from "./courseQuizImageHttp";
 import * as taskFiles from "./courseTaskFileHttp";
 import * as whiteboardFiles from "./whiteboardFileHttp";
 import { verifyWebhook, type WebhookEvent } from "@clerk/backend/webhooks";
@@ -98,6 +99,22 @@ http.route({
   path: "/course-task-files",
   method: "OPTIONS",
   handler: taskFiles.options,
+});
+
+http.route({
+  path: "/course-quiz-images",
+  method: "POST",
+  handler: quizImages.upload,
+});
+http.route({
+  path: "/course-quiz-images",
+  method: "GET",
+  handler: quizImages.read,
+});
+http.route({
+  path: "/course-quiz-images",
+  method: "OPTIONS",
+  handler: quizImages.options,
 });
 
 /**

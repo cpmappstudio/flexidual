@@ -360,3 +360,26 @@ test("completion clears pending session drafts even if a late save acknowledgeme
   await act(async () => pending.resolve([{ questionId, version: 1 }]));
   expect(window.sessionStorage.getItem("quiz-draft-test")).toBeNull();
 });
+
+test("an incomplete submission preserves local answers and editing unlocks autosave and delivery", async () => {
+  mutations.submit.mockRejectedValueOnce(
+    new ConvexError("QUIZ_ANSWERS_REQUIRED"),
+  );
+  const s = setup();
+  act(() => s.result.current.edit(questionId, answer("Local answer")));
+  await act(async () => {
+    await s.result.current.submit();
+  });
+  expect(s.result.current.error).toBe("incomplete");
+  expect(s.result.current.answerFor(questionId)).toEqual(
+    answer("Local answer"),
+  );
+  act(() => s.result.current.edit(questionId, answer("Completed answer")));
+  expect(s.result.current.error).toBeNull();
+  await tick();
+  expect(mutations.save).toHaveBeenCalledOnce();
+  await act(async () => {
+    await s.result.current.submit();
+  });
+  expect(mutations.submit).toHaveBeenCalledTimes(2);
+});

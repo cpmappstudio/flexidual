@@ -21,6 +21,8 @@ import {
   updateQuizSelection,
   type getQuizQuestionIssue,
 } from "@/lib/course-quizzes";
+import { useQuizImageSelection } from "@/hooks/use-quiz-image-selection";
+import { CourseQuizQuestionImageField } from "./course-quiz-question-image-field";
 import type { QuizQuestionDraft } from "./course-quiz-questions-editor";
 
 export function CourseQuizQuestionEditor({
@@ -47,6 +49,11 @@ export function CourseQuizQuestionEditor({
   validationAttempt: number;
 }) {
   const t = useTranslations("courseQuizzes");
+  const imageSelection = useQuizImageSelection(
+    question.image,
+    (image) => onChange({ image }),
+    disabled,
+  );
   const [disclosure, setDisclosure] = useState({
     expanded: true,
     validationAttempt,
@@ -68,6 +75,7 @@ export function CourseQuizQuestionEditor({
   return (
     <fieldset
       disabled={disabled}
+      onPaste={imageSelection.onPaste}
       className="min-w-0 rounded-xl border p-3 sm:p-4"
     >
       <legend className="sr-only">{t("questionNumber", { number })}</legend>
@@ -167,6 +175,13 @@ export function CourseQuizQuestionEditor({
             />
             {issue?.field === "prompt" && error}
           </div>
+          <CourseQuizQuestionImageField
+            image={question.image}
+            questionId={question.id}
+            disabled={disabled}
+            onChange={(image) => onChange({ image })}
+            selection={imageSelection}
+          />
           {question.kind !== "text" ? (
             <div className="space-y-3">
               <p

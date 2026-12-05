@@ -124,14 +124,14 @@ export const create = mutation({
       title,
       description,
       grading,
-      gradingCategory: args.gradingCategory,
+      gradingCategory: args.gradingCategory ?? "quiz",
       availableAt: args.availableAt,
       dueAt: args.dueAt,
       availabilitySortAt: args.availableAt,
       allowLateSubmissions: false,
       updatedAt: now,
     });
-    await writeQuizQuestions(ctx, taskId, args.questions);
+    await writeQuizQuestions(ctx, taskId, args.questions, user._id);
     const task = await ctx.db.get("courseTasks", taskId);
     requireQuiz(task);
     await scheduleQuizClose(ctx, task);
@@ -483,15 +483,18 @@ export const closeBatch = internalMutation({
 
 export const getReview = query({
   args: { taskId: v.id("courseTasks"), studentId: v.optional(v.id("users")) },
-  returns: v.object({
-    questions: v.array(courseQuizQuestionViewValidator),
-    answers: v.array(courseQuizAnswerViewValidator),
-    scores: v.array(courseQuizScoreValidator),
-    version: v.number(),
-    submissionRevision: v.number(),
-    grading: gradingConfigurationValidator,
-    comment: v.optional(v.string()),
-  }),
+  returns: v.union(
+    v.null(),
+    v.object({
+      questions: v.array(courseQuizQuestionViewValidator),
+      answers: v.array(courseQuizAnswerViewValidator),
+      scores: v.array(courseQuizScoreValidator),
+      version: v.number(),
+      submissionRevision: v.number(),
+      grading: gradingConfigurationValidator,
+      comment: v.optional(v.string()),
+    }),
+  ),
   handler: async (ctx, { taskId, studentId }) => {
     const { task, access, user } = await getAccess(ctx, taskId);
     const targetId = studentId ?? user._id;
@@ -507,12 +510,13 @@ export const getReview = query({
             )
             .unique();
     if (!recipient?.quizAttempt) throw new ConvexError("QUIZ_NOT_STARTED");
-    // A scheduled database marker unlocks every student's reactive view together.
+    // The scheduled marker enforces the global close, even for grades published early.
     if (access.kind === "student" && !areQuizResultsAvailable(task))
       throw new ConvexError("QUIZ_REVIEW_LOCKED");
+    const grade = await findTaskGrade(ctx, taskId, targetId);
+    if (access.kind === "student" && !grade?.published) return null;
     const questions = await listQuizQuestions(ctx, taskId);
     const answers = await listQuizAnswers(ctx, taskId, recipient._id);
-    const grade = await findTaskGrade(ctx, taskId, targetId);
     const result =
       access.kind === "manager"
         ? (grade?.draft ?? grade?.published)
