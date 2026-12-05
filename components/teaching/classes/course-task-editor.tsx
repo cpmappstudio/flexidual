@@ -46,8 +46,6 @@ import {
 } from "./course-task-attachments";
 import { useTaskFileRequest } from "@/hooks/use-task-file-request";
 import { isValidPoints } from "@/lib/grading";
-import type { GradingCategory } from "@/lib/grading-weights";
-import { GradingCategoryField } from "./grading-category-field";
 
 export function CourseTaskEditor({
   classId,
@@ -70,9 +68,6 @@ export function CourseTaskEditor({
     classId,
   });
   const [gradable, setGradable] = useState(task ? !!task.grading : true);
-  const [gradingCategory, setGradingCategory] = useState<GradingCategory | "">(
-    task ? (task.gradingCategory ?? "") : "assignment",
-  );
   const [maxPoints, setMaxPoints] = useState<string | undefined>(
     task?.grading ? String(task.grading.maxPoints) : undefined,
   );
@@ -252,8 +247,7 @@ export function CourseTaskEditor({
           dueAt: deadline,
           allowLateSubmissions: deadline === undefined ? true : allowLate,
           draft: true,
-          ...(grading ? { grading } : {}),
-          ...(grading && gradingCategory ? { gradingCategory } : {}),
+          ...(grading ? { grading, gradingCategory: "assignment" } : {}),
         });
         setAttemptId(id);
         currentAttemptId = id;
@@ -286,10 +280,9 @@ export function CourseTaskEditor({
           )
             ? { grading }
             : {}),
-          ...((gradable ? gradingCategory || undefined : undefined) !==
-          task.gradingCategory
+          ...(!task.grading && grading
             ? {
-                gradingCategory: gradable ? gradingCategory || null : null,
+                gradingCategory: "assignment",
                 expectedUpdatedAt: task.updatedAt,
               }
             : {}),
@@ -397,13 +390,6 @@ export function CourseTaskEditor({
                     <p className="text-xs text-muted-foreground">
                       {gradingT("configurationHint")}
                     </p>
-                    {task && (
-                      <GradingCategoryField
-                        value={gradingCategory}
-                        onChangeAction={setGradingCategory}
-                        disabled={saving}
-                      />
-                    )}
                   </>
                 )}
               </div>

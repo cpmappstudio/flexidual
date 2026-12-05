@@ -49,8 +49,6 @@ import {
 } from "@/lib/course-quiz-images";
 import { useAuthenticatedFileRequest } from "@/hooks/use-authenticated-file-request";
 import { cn } from "@/lib/utils";
-import type { GradingCategory } from "@/lib/grading-weights";
-import { GradingCategoryField } from "./grading-category-field";
 import { TaskContentFields, TaskDateFields } from "./course-task-fields";
 import {
   QuizAttemptSummary,
@@ -107,9 +105,6 @@ export function CourseQuizEditor({
   );
   const [shuffleQuestions, setShuffleQuestions] = useState(
     task?.quiz?.shuffleQuestions ?? false,
-  );
-  const [gradingCategory, setGradingCategory] = useState<GradingCategory | "">(
-    task ? (task.gradingCategory ?? "") : "quiz",
   );
   const [questions, setQuestions] = useState<QuizQuestionDraft[]>([]);
   const [baselineQuestions, setBaselineQuestions] = useState<
@@ -196,7 +191,6 @@ export function CourseQuizEditor({
     );
     setDuration(String(latest.quiz!.durationMinutes));
     setShuffleQuestions(latest.quiz?.shuffleQuestions ?? false);
-    setGradingCategory(latest.gradingCategory ?? "");
     setQuestions(drafts ?? []);
     setBaselineQuestions(drafts);
     setDirty(false);
@@ -375,9 +369,6 @@ export function CourseQuizEditor({
       let id: Id<"courseTasks">;
       if (task && baseline) {
         const changes = {
-          ...(gradingCategory !== (baseline.gradingCategory ?? "") && {
-            gradingCategory: gradingCategory || null,
-          }),
           ...(questionsChanged && { questions: savedQuestions }),
           ...(title.trim() !== baseline.title && { title: title.trim() }),
           ...(description.trim() !== (baseline.description ?? "") && {
@@ -413,7 +404,7 @@ export function CourseQuizEditor({
           durationMinutes,
           shuffleQuestions,
           questions: savedQuestions,
-          ...(gradingCategory ? { gradingCategory } : {}),
+          gradingCategory: "quiz",
         });
       }
       setDirty(false);
@@ -615,16 +606,6 @@ export function CourseQuizEditor({
                     <h3 className="text-sm font-semibold">
                       {t("generalInformation")}
                     </h3>
-                    {task && (
-                      <GradingCategoryField
-                        value={gradingCategory}
-                        onChangeAction={(category) => {
-                          setGradingCategory(category);
-                          setDirty(true);
-                        }}
-                        disabled={disabled}
-                      />
-                    )}
                     <TaskContentFields
                       quiz
                       titleError={

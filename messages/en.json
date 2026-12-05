@@ -244,7 +244,6 @@
       "reload": "Load current weights",
       "category": "Evaluation category",
       "unclassified": "Unclassified",
-      "categoryHint": "The category determines which report weight applies, independently of the activity format. Existing activities are not classified automatically.",
       "categoryLocked": "This activity already has evaluations. Its assigned category cannot be changed.",
       "categoryChanged": "The activity changed while you were editing its category. Reopen it to load the current version."
     },

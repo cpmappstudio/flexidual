@@ -235,49 +235,38 @@ function scheduledTask() {
   });
 }
 
-test.each(["create", "update"] as const)(
-  "%s defaults new quizzes and preserves category editing for existing quizzes",
-  async (operation) => {
-    const task =
-      operation === "update"
-        ? publishedTask({ gradingCategory: "quiz", updatedAt: 17 })
-        : undefined;
-    const view = renderEditor(task);
-    if (!task) fillChoice();
-    if (operation === "create") {
-      expect(
-        screen.queryByRole("combobox", { name: es.grading.weights.category }),
-      ).toBeNull();
-    } else {
-      fireEvent.keyDown(
-        screen.getByRole("combobox", { name: es.grading.weights.category }),
-        { key: "Enter" },
-      );
-      fireEvent.click(
-        await screen.findByRole("option", {
-          name: es.grading.weights.categories.assignment,
-        }),
-      );
-    }
-    submit();
-    const mutation = operation === "create" ? state.create : state.update;
-    await waitFor(() => expect(mutation).toHaveBeenCalledOnce());
-    const saved = mutation.mock.calls[0][0];
-    expect(saved).toMatchObject({
-      gradingCategory: operation === "create" ? "quiz" : "assignment",
-      ...(operation === "update" && { expectedUpdatedAt: 17 }),
-    });
-    view.unmount();
-    renderEditor(publishedTask({ gradingCategory: saved.gradingCategory }));
+test("new quizzes use their category without asking for it", async () => {
+  renderEditor();
+  expect(
+    screen.queryByRole("combobox", { name: es.grading.weights.category }),
+  ).toBeNull();
+  fillChoice();
+  submit();
+  await waitFor(() => expect(state.create).toHaveBeenCalledOnce());
+  expect(state.create).toHaveBeenCalledWith(
+    expect.objectContaining({ gradingCategory: "quiz" }),
+  );
+});
+
+test.each([undefined, "quiz", "assignment"] as const)(
+  "editing a quiz preserves its saved category: %s",
+  async (gradingCategory) => {
+    renderEditor(publishedTask({ gradingCategory, updatedAt: 17 }));
     expect(
-      screen.getByRole("combobox", {
+      screen.queryByRole("combobox", {
         name: es.grading.weights.category,
-      }).textContent,
-    ).toContain(
-      es.grading.weights.categories[
-        saved.gradingCategory as "quiz" | "assignment"
-      ],
-    );
+      }),
+    ).toBeNull();
+    fireEvent.change(screen.getByLabelText(/Título/), {
+      target: { value: "Quiz actualizado" },
+    });
+    submit();
+    await waitFor(() => expect(state.update).toHaveBeenCalledOnce());
+    expect(state.update.mock.calls[0][0]).toMatchObject({
+      title: "Quiz actualizado",
+      expectedUpdatedAt: 17,
+    });
+    expect(state.update.mock.calls[0][0]).not.toHaveProperty("gradingCategory");
   },
 );
 
@@ -1916,6 +1905,7 @@ test("choosing a question image previews locally and publishes without a descrip
   expect(state.create.mock.calls[0][0].questions[0].image).toEqual({
     id: "uploaded-image",
   });
+  expect(state.create.mock.calls[0][0].gradingCategory).toBe("quiz");
 });
 
 test("paste targets its question, leaves text paste intact and confirms replacing an existing image", async () => {
@@ -2005,6 +1995,7 @@ test.each([undefined, "Fichas"])(
       id: "existing-image",
       ...(alt !== undefined && { alt }),
     });
+    expect(state.update.mock.calls[0][0]).not.toHaveProperty("gradingCategory");
   },
 );
 

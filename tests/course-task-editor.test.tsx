@@ -133,51 +133,51 @@ function renderPublishedEditor(overrides: Partial<Doc<"courseTasks">> = {}) {
   );
 }
 
-test.each(["create", "update"] as const)(
-  "%s defaults new assignments and preserves category editing for existing tasks",
-  async (operation) => {
-    const grading = { maxPoints: 100, scaleMax: 100, decimalPlaces: 2 };
-    const view =
-      operation === "create"
-        ? renderEditor()
-        : renderPublishedEditor({
-            grading,
-            gradingCategory: "assignment",
-            updatedAt: 17,
-          });
-    if (operation === "create") {
-      expect(screen.queryByRole("combobox", { name: "category" })).toBeNull();
-    } else {
-      fireEvent.keyDown(screen.getByRole("combobox", { name: "category" }), {
-        key: "Enter",
-      });
-      fireEvent.click(
-        await screen.findByRole("option", { name: "categories.quiz" }),
-      );
-    }
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: operation === "create" ? "publish" : "save",
-      }),
-    );
-    const mutation =
-      operation === "create" ? mutations.create : mutations.update;
-    await waitFor(() => expect(mutation).toHaveBeenCalledOnce());
-    const saved = mutation.mock.calls[0][0];
-    expect(saved).toMatchObject({
-      gradingCategory: operation === "create" ? "assignment" : "quiz",
-      ...(operation === "update" && { expectedUpdatedAt: 17 }),
-    });
-    view.unmount();
+test("new assignments use their category without asking for it", async () => {
+  const { onSaved } = renderEditor();
+  expect(screen.queryByRole("combobox", { name: "category" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "publish" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith("task-id"));
+  expect(mutations.create).toHaveBeenCalledWith(
+    expect.objectContaining({ gradingCategory: "assignment" }),
+  );
+});
+
+test.each([undefined, "assignment", "quiz"] as const)(
+  "editing an assignment preserves its saved category: %s",
+  async (gradingCategory) => {
     renderPublishedEditor({
-      grading,
-      gradingCategory: saved.gradingCategory,
+      grading: { maxPoints: 100, scaleMax: 100, decimalPlaces: 2 },
+      gradingCategory,
     });
-    expect(
-      screen.getByRole("combobox", { name: "category" }).textContent,
-    ).toContain(`categories.${saved.gradingCategory}`);
+    expect(screen.queryByRole("combobox", { name: "category" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("title", { exact: false }), {
+      target: { value: "Updated essay" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "save" }));
+    await waitFor(() => expect(mutations.update).toHaveBeenCalledOnce());
+    expect(mutations.update.mock.calls[0][0]).toMatchObject({
+      title: "Updated essay",
+    });
+    expect(mutations.update.mock.calls[0][0]).not.toHaveProperty(
+      "gradingCategory",
+    );
   },
 );
+
+test("enabling grading on an assignment assigns its category automatically", async () => {
+  renderPublishedEditor();
+  fireEvent.click(screen.getByRole("checkbox", { name: "gradable" }));
+  fireEvent.click(screen.getByRole("button", { name: "save" }));
+  await waitFor(() => expect(mutations.update).toHaveBeenCalledOnce());
+  expect(mutations.update).toHaveBeenCalledWith(
+    expect.objectContaining({
+      grading: { maxPoints: 100 },
+      gradingCategory: "assignment",
+      expectedUpdatedAt: Date.UTC(2020, 0, 1),
+    }),
+  );
+});
 
 test("keeps the form and names a rejected file without publishing a task", async () => {
   vi.stubGlobal(
@@ -368,6 +368,9 @@ test("grading can be disabled for a new assignment and resets on reopening", asy
   fireEvent.click(screen.getByRole("button", { name: "publish" }));
   await waitFor(() => expect(onSaved).toHaveBeenCalledWith("task-id"));
   expect(mutations.create.mock.calls[0][0]).not.toHaveProperty("grading");
+  expect(mutations.create.mock.calls[0][0]).not.toHaveProperty(
+    "gradingCategory",
+  );
   unmount();
   renderEditor();
   expect(

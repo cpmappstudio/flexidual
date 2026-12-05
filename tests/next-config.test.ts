@@ -36,9 +36,24 @@ test("Next resolves PostHog and next-intl together, with and without build crede
           assert.notEqual(resolved.typescript?.ignoreBuildErrors, true);
           if (${bundler === "webpack"}) {
             assert.equal(typeof resolved.webpack, 'function');
-            const webpack = resolved.webpack({ context: process.cwd(), resolve: { alias: {} }, plugins: [] }, {});
-            assert.ok(webpack.resolve.alias['next-intl/config'].endsWith('/i18n/request.ts'));
-            assert.equal(webpack.plugins.length, ${environment === "production" && credentials ? 1 : 0});
+            for (const cache of [
+              false,
+              { type: 'memory' },
+              { type: 'filesystem', buildDependencies: { config: ['existing-config.js'] } },
+            ]) {
+              const webpack = resolved.webpack({ context: process.cwd(), resolve: { alias: {} }, plugins: [], cache }, {});
+              assert.ok(webpack.resolve.alias['next-intl/config'].endsWith('/i18n/request.ts'));
+              assert.equal(webpack.plugins.length, ${environment === "production" && credentials ? 1 : 0});
+              assert.equal(webpack.cache, cache);
+              if (cache && cache.type === 'filesystem') {
+                assert.deepEqual(cache.buildDependencies.pnpmLockfile, [
+                  require('node:path').resolve(process.cwd(), 'pnpm-lock.yaml'),
+                ]);
+                assert.deepEqual(cache.buildDependencies.config, ['existing-config.js']);
+              } else if (cache) {
+                assert.equal(cache.buildDependencies, undefined);
+              }
+            }
           } else {
             assert.equal(resolved.turbopack.resolveAlias['next-intl/config'], './i18n/request.ts');
             if (${environment === "production" && credentials}) {

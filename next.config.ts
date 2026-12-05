@@ -1,9 +1,20 @@
+import { resolve } from "node:path";
 import type { NextConfig } from "next";
 import { PHASE_DEVELOPMENT_SERVER } from "next/constants";
 import createNextIntlPlugin from "next-intl/plugin";
 import { withPostHogConfig } from "@posthog/nextjs-config";
 
 const nextConfig: NextConfig = {
+  webpack(config) {
+    if (config.cache?.type === "filesystem") {
+      // pnpm patches change dependency code without changing its package version.
+      config.cache.buildDependencies ??= {};
+      config.cache.buildDependencies.pnpmLockfile = [
+        resolve(config.context, "pnpm-lock.yaml"),
+      ];
+    }
+    return config;
+  },
   images: {
     remotePatterns: [
       {
