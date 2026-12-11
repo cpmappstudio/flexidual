@@ -73,6 +73,7 @@ vi.mock("@/components/teaching/classes/course-task-grade", () => ({
   CourseTaskGrade: () => <p>publishedGrade</p>,
 }));
 import { CourseQuizStudent } from "@/components/teaching/classes/course-quiz-student";
+import { ClassroomFloatingSuspensionContext } from "@/components/classroom/classroom-floating-suspension";
 
 const task = {
   _id: "quiz-id",
@@ -133,10 +134,15 @@ function activeData(): Data {
     questions,
   };
 }
-function setup(currentTask = task) {
+function setup(
+  currentTask = task,
+  suspendFloating: (() => () => void) | null = null,
+) {
   const component = (value = currentTask) => (
     <NextIntlClientProvider locale="es" messages={es} timeZone="UTC">
-      <CourseQuizStudent task={value} timeZone="UTC" />
+      <ClassroomFloatingSuspensionContext.Provider value={suspendFloating}>
+        <CourseQuizStudent task={value} timeZone="UTC" />
+      </ClassroomFloatingSuspensionContext.Provider>
     </NextIntlClientProvider>
   );
   return { ...render(component()), component };
@@ -290,6 +296,69 @@ test("teacher instructions are shown only before starting the quiz", async () =>
   expect(
     screen.queryByRole("button", { name: es.courseTasks.instructions }),
   ).toBeNull();
+});
+
+test("suspends the floating classroom from starting until submission without affecting answers", async () => {
+  const resume = vi.fn();
+  const suspend = vi.fn(() => resume);
+  setup(task, suspend);
+  expect(suspend).not.toHaveBeenCalled();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: es.courseQuizzes.startQuiz }),
+  );
+  expect(suspend).toHaveBeenCalledTimes(1);
+  await flush();
+  fireEvent.click(screen.getByRole("radio", { name: "Dos" }));
+  fireEvent.change(textAnswer(), { target: { value: "Dos unidades" } });
+  expect(suspend).toHaveBeenCalledTimes(1);
+  expect(resume).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getByRole("button", { name: es.courseQuizzes.submitQuiz }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: es.courseQuizzes.confirmSubmit }),
+  );
+  await flush();
+
+  expect(state.submit).toHaveBeenCalledTimes(1);
+  expect(screen.getByText(es.courseQuizzes.attemptSubmitted)).toBeTruthy();
+  expect(resume).toHaveBeenCalledTimes(1);
+});
+
+test("keeps a resumed quiz's floating classroom suspended while questions load and releases it on exit", async () => {
+  state.data = activeData();
+  state.questionsReady = false;
+  const resume = vi.fn();
+  const suspend = vi.fn(() => resume);
+  const view = setup(task, suspend);
+  expect(suspend).toHaveBeenCalledTimes(1);
+  await flush();
+  state.questionsReady = true;
+  view.rerender(view.component());
+  await flush();
+  expect(screen.getByRole("radio", { name: "Dos" })).toBeTruthy();
+  expect(suspend).toHaveBeenCalledTimes(1);
+  expect(resume).not.toHaveBeenCalled();
+
+  view.unmount();
+  expect(resume).toHaveBeenCalledTimes(1);
+});
+
+test("restores floating classroom availability if starting the quiz fails", async () => {
+  state.start.mockRejectedValueOnce(new Error("START_FAILED"));
+  const resume = vi.fn();
+  const suspend = vi.fn(() => resume);
+  setup(task, suspend);
+  fireEvent.click(
+    screen.getByRole("button", { name: es.courseQuizzes.startQuiz }),
+  );
+  expect(suspend).toHaveBeenCalledTimes(1);
+  await flush();
+  expect(resume).toHaveBeenCalledTimes(1);
+  expect(
+    screen.getByRole("button", { name: es.courseQuizzes.startQuiz }),
+  ).toBeTruthy();
 });
 
 test("header groups progress with saving and the navigator distinguishes the current, answered and unanswered questions", async () => {

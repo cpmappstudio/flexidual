@@ -27,6 +27,8 @@ import type { QuizQuestionDraft } from "./course-quiz-questions-editor";
 
 export function CourseQuizQuestionEditor({
   question,
+  imagesEnabled,
+  onEnableImages,
   number,
   count,
   decimalPlaces,
@@ -38,6 +40,8 @@ export function CourseQuizQuestionEditor({
   validationAttempt,
 }: {
   question: QuizQuestionDraft;
+  imagesEnabled: boolean;
+  onEnableImages: () => void;
   number: number;
   count: number;
   decimalPlaces: number;
@@ -75,7 +79,9 @@ export function CourseQuizQuestionEditor({
   return (
     <fieldset
       disabled={disabled}
-      onPaste={imageSelection.onPaste}
+      onPaste={(event) => {
+        if (imageSelection.onPaste(event)) onEnableImages();
+      }}
       className="min-w-0 rounded-xl border p-3 sm:p-4"
     >
       <legend className="sr-only">{t("questionNumber", { number })}</legend>
@@ -175,13 +181,15 @@ export function CourseQuizQuestionEditor({
             />
             {issue?.field === "prompt" && error}
           </div>
-          <CourseQuizQuestionImageField
-            image={question.image}
-            questionId={question.id}
-            disabled={disabled}
-            onChange={(image) => onChange({ image })}
-            selection={imageSelection}
-          />
+          {imagesEnabled && (
+            <CourseQuizQuestionImageField
+              image={question.image}
+              questionId={question.id}
+              disabled={disabled}
+              onChange={(image) => onChange({ image })}
+              selection={imageSelection}
+            />
+          )}
           {question.kind !== "text" ? (
             <div className="space-y-3">
               <p

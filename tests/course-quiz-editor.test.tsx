@@ -190,7 +190,10 @@ function fillChoice() {
     },
   );
   fireEvent.change(
-    screen.getByLabelText(es.courseQuizzes.prompt, { exact: false }),
+    screen.getByLabelText(es.courseQuizzes.prompt, {
+      selector: "textarea",
+      exact: false,
+    }),
     {
       target: { value: "¿Cuánto es 1 + 1?" },
     },
@@ -298,6 +301,7 @@ test("editing waits for one coherent server snapshot instead of mixing old task 
   );
   expect(document.activeElement).toBe(screen.getByLabelText(/Título/));
   const prompt = screen.getByLabelText(es.courseQuizzes.prompt, {
+    selector: "textarea",
     exact: false,
   });
   expect((prompt as HTMLTextAreaElement).value).toBe("Latest server question");
@@ -315,6 +319,7 @@ test("scheduled editing loads the canonical questions, saves corrected keys and 
   const task = scheduledTask();
   const s = renderEditor(task);
   const prompt = screen.getByLabelText(es.courseQuizzes.prompt, {
+    selector: "textarea",
     exact: false,
   });
   expect((prompt as HTMLTextAreaElement).value).toBe("Teacher-only question");
@@ -419,7 +424,10 @@ test("scheduled editing keeps questions editable and places duration and shuffle
     name: es.courseQuizzes.attemptSettings,
   });
   expect(
-    within(questions).getByLabelText(es.courseQuizzes.prompt, { exact: false }),
+    within(questions).getByLabelText(es.courseQuizzes.prompt, {
+      selector: "textarea",
+      exact: false,
+    }),
   ).toBeTruthy();
   expect(
     within(questions).queryByRole("checkbox", {
@@ -563,6 +571,7 @@ test("scheduled editing supports every existing type, adds questions and preserv
   fireEvent.click(screen.getByRole("button", { name: "Subir pregunta 2" }));
   addQuestion("text");
   const prompts = screen.getAllByLabelText(es.courseQuizzes.prompt, {
+    selector: "textarea",
     exact: false,
   });
   fireEvent.change(prompts[2], { target: { value: "Explain why" } });
@@ -586,7 +595,10 @@ test("scheduled editing can remove the last question but cannot save an empty qu
   renderEditor(scheduledTask());
   fireEvent.click(screen.getByRole("button", { name: "Eliminar pregunta 1" }));
   expect(
-    screen.queryByLabelText(es.courseQuizzes.prompt, { exact: false }),
+    screen.queryByLabelText(es.courseQuizzes.prompt, {
+      selector: "textarea",
+      exact: false,
+    }),
   ).toBeNull();
   submit();
   expect(screen.getByRole("alert").textContent).toBe(
@@ -595,7 +607,10 @@ test("scheduled editing can remove the last question but cannot save an empty qu
   expect(state.update).not.toHaveBeenCalled();
   addQuestion("text");
   fireEvent.change(
-    screen.getByLabelText(es.courseQuizzes.prompt, { exact: false }),
+    screen.getByLabelText(es.courseQuizzes.prompt, {
+      selector: "textarea",
+      exact: false,
+    }),
     { target: { value: "Replacement" } },
   );
   submit();
@@ -609,7 +624,10 @@ test("publication while editing retains local questions read-only and prevents p
   const task = scheduledTask();
   const s = renderEditor(task);
   fireEvent.change(
-    screen.getByLabelText(es.courseQuizzes.prompt, { exact: false }),
+    screen.getByLabelText(es.courseQuizzes.prompt, {
+      selector: "textarea",
+      exact: false,
+    }),
     { target: { value: "Local correction" } },
   );
   fireEvent.change(screen.getByLabelText(/Título/), {
@@ -618,6 +636,7 @@ test("publication while editing retains local questions read-only and prevents p
   state.task = { ...task, releasedAt: Date.UTC(2099, 0, 1, 14) };
   s.rerender(s.component());
   const prompt = screen.getByLabelText(es.courseQuizzes.prompt, {
+    selector: "textarea",
     exact: false,
   }) as HTMLTextAreaElement;
   expect(prompt.value).toBe("Local correction");
@@ -633,7 +652,10 @@ test("publication while editing retains local questions read-only and prevents p
   expect(s.onSaved).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: es.grading.loadCurrent }));
   expect(
-    screen.queryByLabelText(es.courseQuizzes.prompt, { exact: false }),
+    screen.queryByLabelText(es.courseQuizzes.prompt, {
+      selector: "textarea",
+      exact: false,
+    }),
   ).toBeNull();
   expect((screen.getByLabelText(/Título/) as HTMLInputElement).value).toBe(
     task.title,
@@ -645,7 +667,10 @@ test("a server publication rejection preserves question edits until the teacher 
   const s = renderEditor(task);
   state.update.mockRejectedValueOnce(new ConvexError("QUIZ_QUESTIONS_LOCKED"));
   fireEvent.change(
-    screen.getByLabelText(es.courseQuizzes.prompt, { exact: false }),
+    screen.getByLabelText(es.courseQuizzes.prompt, {
+      selector: "textarea",
+      exact: false,
+    }),
     { target: { value: "Still here" } },
   );
   submit();
@@ -655,6 +680,7 @@ test("a server publication rejection preserves question edits until the teacher 
   expect(
     (
       screen.getByLabelText(es.courseQuizzes.prompt, {
+        selector: "textarea",
         exact: false,
       }) as HTMLTextAreaElement
     ).value,
@@ -664,7 +690,10 @@ test("a server publication rejection preserves question edits until the teacher 
   s.rerender(s.component());
   fireEvent.click(screen.getByRole("button", { name: es.grading.loadCurrent }));
   expect(
-    screen.queryByLabelText(es.courseQuizzes.prompt, { exact: false }),
+    screen.queryByLabelText(es.courseQuizzes.prompt, {
+      selector: "textarea",
+      exact: false,
+    }),
   ).toBeNull();
 });
 
@@ -672,7 +701,10 @@ test("a competing scheduled edit preserves local input and explicitly reloads qu
   const task = scheduledTask();
   const s = renderEditor(task);
   fireEvent.change(
-    screen.getByLabelText(es.courseQuizzes.prompt, { exact: false }),
+    screen.getByLabelText(es.courseQuizzes.prompt, {
+      selector: "textarea",
+      exact: false,
+    }),
     { target: { value: "Local answer" } },
   );
   state.task = { ...task, updatedAt: 2 };
@@ -683,6 +715,7 @@ test("a competing scheduled edit preserves local input and explicitly reloads qu
   expect(
     (
       screen.getByLabelText(es.courseQuizzes.prompt, {
+        selector: "textarea",
         exact: false,
       }) as HTMLTextAreaElement
     ).value,
@@ -696,6 +729,7 @@ test("a competing scheduled edit preserves local input and explicitly reloads qu
   expect(
     (
       screen.getByLabelText(es.courseQuizzes.prompt, {
+        selector: "textarea",
         exact: false,
       }) as HTMLTextAreaElement
     ).value,
@@ -824,7 +858,10 @@ test("adds and reorders mixed questions without changing their selected answer o
   );
   addQuestion("text");
   fireEvent.change(
-    screen.getAllByLabelText(es.courseQuizzes.prompt, { exact: false })[1],
+    screen.getAllByLabelText(es.courseQuizzes.prompt, {
+      selector: "textarea",
+      exact: false,
+    })[1],
     {
       target: { value: "Explica tu respuesta" },
     },
@@ -855,7 +892,10 @@ test("multiple choice authoring requires a key and preserves selected IDs when o
   fillChoice();
   addQuestion("multipleChoice");
   fireEvent.change(
-    screen.getAllByLabelText(es.courseQuizzes.prompt, { exact: false })[1],
+    screen.getAllByLabelText(es.courseQuizzes.prompt, {
+      selector: "textarea",
+      exact: false,
+    })[1],
     {
       target: { value: "¿Cuáles son domésticos?" },
     },
@@ -1046,6 +1086,7 @@ test("a past date rejected by the server keeps the entered dates and questions",
   expect(
     (
       screen.getByLabelText(es.courseQuizzes.prompt, {
+        selector: "textarea",
         exact: false,
       }) as HTMLTextAreaElement
     ).value,
@@ -1094,6 +1135,7 @@ test("keeps entered questions after a server error and permits retry", async () 
   expect(
     (
       screen.getByLabelText(es.courseQuizzes.prompt, {
+        selector: "textarea",
         exact: false,
       }) as HTMLTextAreaElement
     ).value,
@@ -1538,7 +1580,10 @@ test("collapsed questions retain their key and weight through reordering and sub
   expect(screen.getByText("¿Cuánto es 1 + 1?")).toBeTruthy();
   addQuestion("text");
   fireEvent.change(
-    screen.getByLabelText(es.courseQuizzes.prompt, { exact: false }),
+    screen.getByLabelText(es.courseQuizzes.prompt, {
+      selector: "textarea",
+      exact: false,
+    }),
     {
       target: { value: "Explica" },
     },
@@ -1567,6 +1612,7 @@ test("publishing opens an incomplete collapsed question and its error link focus
   submit();
   expect(state.create).not.toHaveBeenCalled();
   const prompt = await screen.findAllByLabelText(es.courseQuizzes.prompt, {
+    selector: "textarea",
     exact: false,
   });
   expect(prompt).toHaveLength(2);
@@ -1583,11 +1629,17 @@ test("publishing opens an incomplete collapsed question and its error link focus
   );
   await waitFor(() =>
     expect(document.activeElement).toBe(
-      screen.getAllByLabelText(es.courseQuizzes.prompt, { exact: false })[1],
+      screen.getAllByLabelText(es.courseQuizzes.prompt, {
+        selector: "textarea",
+        exact: false,
+      })[1],
     ),
   );
   fireEvent.change(
-    screen.getAllByLabelText(es.courseQuizzes.prompt, { exact: false })[1],
+    screen.getAllByLabelText(es.courseQuizzes.prompt, {
+      selector: "textarea",
+      exact: false,
+    })[1],
     {
       target: { value: "Explica tu respuesta" },
     },
@@ -1601,7 +1653,10 @@ test("option errors identify the field without discarding a selected key", async
   fillChoice();
   await waitFor(() =>
     expect(document.activeElement).toBe(
-      screen.getByLabelText(es.courseQuizzes.prompt, { exact: false }),
+      screen.getByLabelText(es.courseQuizzes.prompt, {
+        selector: "textarea",
+        exact: false,
+      }),
     ),
   );
   const option = screen.getByLabelText("Opción 1 de pregunta 1");
@@ -1709,7 +1764,10 @@ test.each([
       },
     );
     fireEvent.change(
-      screen.getByLabelText(es.courseQuizzes.prompt, { exact: false }),
+      screen.getByLabelText(es.courseQuizzes.prompt, {
+        selector: "textarea",
+        exact: false,
+      }),
       {
         target: { value: "Mi pregunta" },
       },
@@ -1759,7 +1817,10 @@ test("removing the last question restores an empty draft and blocks publication 
   addQuestion("text");
   expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.change(
-    screen.getByLabelText(es.courseQuizzes.prompt, { exact: false }),
+    screen.getByLabelText(es.courseQuizzes.prompt, {
+      selector: "textarea",
+      exact: false,
+    }),
     {
       target: { value: "Explica tu respuesta" },
     },
@@ -1801,6 +1862,7 @@ test.each([
     expect(
       (
         screen.getByLabelText(es.courseQuizzes.prompt, {
+          selector: "textarea",
           exact: false,
         }) as HTMLTextAreaElement
       ).value,
@@ -1845,10 +1907,193 @@ function imageFile(name = "question.png") {
   return new File(["image"], name, { type: "image/png" });
 }
 
+test("one global image checkbox controls existing and new question fields without requiring images", async () => {
+  renderEditor();
+  const toggle = screen.getByRole("checkbox", {
+    name: es.courseQuizzes.images.include,
+  });
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  fillChoice();
+  addQuestion("text");
+  expect(screen.queryByLabelText(es.courseQuizzes.images.add)).toBeNull();
+  fireEvent.click(toggle);
+  expect(
+    screen.getAllByRole("group", { name: es.courseQuizzes.images.paste }),
+  ).toHaveLength(2);
+  addQuestion("text");
+  expect(
+    screen.getAllByRole("group", { name: es.courseQuizzes.images.paste }),
+  ).toHaveLength(3);
+  fireEvent.click(toggle);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(screen.queryByLabelText(es.courseQuizzes.images.add)).toBeNull();
+  fireEvent.click(toggle);
+  const prompts = screen.getAllByLabelText(es.courseQuizzes.prompt, {
+    selector: "textarea",
+    exact: false,
+  });
+  fireEvent.change(prompts[1], { target: { value: "Explain your answer" } });
+  fireEvent.change(prompts[2], { target: { value: "Explain another answer" } });
+  submit();
+  await waitFor(() => expect(state.create).toHaveBeenCalledOnce());
+  expect(
+    state.create.mock.calls[0][0].questions.every(
+      (question: { image?: unknown }) => !question.image,
+    ),
+  ).toBe(true);
+});
+
+test("removing all existing images requires confirmation and only changes persisted data on save", async () => {
+  state.questions[0].image = { id: "existing-image" as Id<"courseQuizImages"> };
+  state.questions.push({
+    ...state.questions[0],
+    _id: "second-question" as Id<"courseQuizQuestions">,
+    image: { id: "second-image" as Id<"courseQuizImages"> },
+  });
+  renderEditor(scheduledTask());
+  const toggle = screen.getByRole("checkbox", {
+    name: es.courseQuizzes.images.include,
+  });
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(toggle);
+  const confirmation = screen.getByRole("alertdialog");
+  expect(confirmation.textContent).toContain(
+    "Se quitarán las 2 imágenes cuando guardes los cambios.",
+  );
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  expect(state.update).not.toHaveBeenCalled();
+  fireEvent.click(
+    within(confirmation).getByRole("button", {
+      name: es.courseQuizzes.images.keepImages,
+    }),
+  );
+  await waitFor(() => expect(document.activeElement).toBe(toggle));
+  expect(screen.getAllByLabelText(es.courseQuizzes.images.add)).toHaveLength(2);
+  fireEvent.click(toggle);
+  fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(toggle);
+  fireEvent.click(
+    within(screen.getByRole("alertdialog")).getByRole("button", {
+      name: es.courseQuizzes.images.removeAll,
+    }),
+  );
+  await waitFor(() => expect(document.activeElement).toBe(toggle));
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  expect(screen.queryByLabelText(es.courseQuizzes.images.add)).toBeNull();
+  expect(state.update).not.toHaveBeenCalled();
+  submit();
+  await waitFor(() => expect(state.update).toHaveBeenCalledOnce());
+  expect(state.update.mock.calls[0][0].questions).toHaveLength(2);
+  expect(
+    state.update.mock.calls[0][0].questions.every(
+      (question: { image?: unknown }) => !question.image,
+    ),
+  ).toBe(true);
+});
+
+test("pasting an image enables the global fields, while ordinary text paste keeps them hidden", async () => {
+  renderEditor();
+  addQuestion("text");
+  const prompt = screen.getByLabelText(es.courseQuizzes.prompt, {
+    selector: "textarea",
+    exact: false,
+  });
+  const toggle = screen.getByRole("checkbox", {
+    name: es.courseQuizzes.images.include,
+  });
+  expect(
+    fireEvent.paste(prompt, {
+      clipboardData: { items: [], getData: () => "text" },
+    }),
+  ).toBe(true);
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  const file = imageFile();
+  fireEvent.paste(prompt, {
+    clipboardData: {
+      items: [{ kind: "file", type: file.type, getAsFile: () => file }],
+      getData: () => "",
+    },
+  });
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  await screen.findByRole("button", { name: es.courseQuizzes.images.enlarge });
+  fireEvent.click(
+    screen.getByRole("button", { name: es.courseQuizzes.images.remove }),
+  );
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  expect(
+    screen.getByRole("group", { name: es.courseQuizzes.images.paste }),
+  ).toBeTruthy();
+});
+
+test("an invalid pasted image reveals its error even when global fields were hidden", () => {
+  renderEditor();
+  addQuestion("text");
+  const file = new File(["gif"], "image.gif", { type: "image/gif" });
+  fireEvent.paste(
+    screen.getByLabelText(es.courseQuizzes.prompt, {
+      selector: "textarea",
+      exact: false,
+    }),
+    {
+      clipboardData: {
+        items: [{ kind: "file", type: file.type, getAsFile: () => file }],
+        getData: () => "",
+      },
+    },
+  );
+  expect(screen.getByText(es.courseQuizzes.images.rejected)).toBeTruthy();
+  expect(
+    screen
+      .getByRole("checkbox", { name: es.courseQuizzes.images.include })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+});
+
+test("loading an existing quiz enables images after its server snapshot arrives", () => {
+  state.questions[0].image = { id: "existing-image" as Id<"courseQuizImages"> };
+  state.snapshotLoading = true;
+  const view = renderEditor(scheduledTask());
+  expect(
+    screen.queryByRole("checkbox", { name: es.courseQuizzes.images.include }),
+  ).toBeNull();
+  state.snapshotLoading = false;
+  view.rerender(view.component());
+  expect(
+    screen
+      .getByRole("checkbox", { name: es.courseQuizzes.images.include })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(screen.getByLabelText(es.courseQuizzes.images.add)).toBeTruthy();
+});
+
+test("image removal is blocked if questions become locked while confirmation is open", async () => {
+  state.questions[0].image = { id: "existing-image" as Id<"courseQuizImages"> };
+  const task = scheduledTask();
+  const view = renderEditor(task);
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: es.courseQuizzes.images.include }),
+  );
+  expect(screen.getByRole("alertdialog")).toBeTruthy();
+  state.task = { ...task, releasedAt: Date.now() };
+  view.rerender(view.component());
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  const toggle = screen.getByRole("checkbox", {
+    name: es.courseQuizzes.images.include,
+  });
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  expect((toggle as HTMLButtonElement).disabled).toBe(true);
+  expect(state.update).not.toHaveBeenCalled();
+});
+
 test("the visible paste area accepts an image only for its question and returns after removal", async () => {
   renderEditor();
   addQuestion("text");
   addQuestion("text");
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: es.courseQuizzes.images.include }),
+  );
   const areas = screen.getAllByRole("group", {
     name: es.courseQuizzes.images.paste,
   });
@@ -1890,6 +2135,9 @@ test("choosing a question image previews locally and publishes without a descrip
   renderEditor();
   fillChoice();
   const file = imageFile();
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: es.courseQuizzes.images.include }),
+  );
   fireEvent.change(screen.getByLabelText(es.courseQuizzes.images.add), {
     target: { files: [file] },
   });
@@ -1912,6 +2160,7 @@ test("paste targets its question, leaves text paste intact and confirms replacin
   renderEditor();
   fillChoice();
   const prompt = screen.getByLabelText(es.courseQuizzes.prompt, {
+    selector: "textarea",
     exact: false,
   });
   const first = imageFile();
@@ -1953,6 +2202,9 @@ test("paste targets its question, leaves text paste intact and confirms replacin
 test("a failed image upload preserves the editor and never creates a quiz; retry and removal work", async () => {
   const { onSaved } = renderEditor();
   fillChoice();
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: es.courseQuizzes.images.include }),
+  );
   fireEvent.change(screen.getByLabelText(es.courseQuizzes.images.add), {
     target: { files: [imageFile()] },
   });
@@ -1982,7 +2234,10 @@ test.each([undefined, "Fichas"])(
     };
     renderEditor(scheduledTask());
     fireEvent.change(
-      screen.getByLabelText(es.courseQuizzes.prompt, { exact: false }),
+      screen.getByLabelText(es.courseQuizzes.prompt, {
+        selector: "textarea",
+        exact: false,
+      }),
       { target: { value: "Nueva pregunta" } },
     );
     submit();
@@ -2003,6 +2258,9 @@ test("partial image uploads survive a failed save and resume after editing and r
   renderEditor();
   fillChoice();
   const file = imageFile("first.png");
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: es.courseQuizzes.images.include }),
+  );
   fireEvent.change(screen.getByLabelText(es.courseQuizzes.images.add), {
     target: { files: [file] },
   });
@@ -2011,7 +2269,10 @@ test("partial image uploads survive a failed save and resume after editing and r
   const fields = screen.getByRole("dialog").querySelectorAll("fieldset");
   const last = fields[fields.length - 1];
   fireEvent.change(
-    within(last).getByLabelText(es.courseQuizzes.prompt, { exact: false }),
+    within(last).getByLabelText(es.courseQuizzes.prompt, {
+      selector: "textarea",
+      exact: false,
+    }),
     { target: { value: "Explain the second diagram" } },
   );
   fireEvent.change(within(last).getByLabelText(es.courseQuizzes.images.add), {
@@ -2032,7 +2293,10 @@ test("partial image uploads survive a failed save and resume after editing and r
   expect(state.create).not.toHaveBeenCalled();
 
   fireEvent.change(
-    within(fields[0]).getByLabelText(es.courseQuizzes.prompt, { exact: false }),
+    within(fields[0]).getByLabelText(es.courseQuizzes.prompt, {
+      selector: "textarea",
+      exact: false,
+    }),
     { target: { value: "Updated first question" } },
   );
   fireEvent.click(
@@ -2053,6 +2317,9 @@ test("partial image uploads survive a failed save and resume after editing and r
 test("a server rejection invalidates temporary image references so the next save uploads fresh data", async () => {
   renderEditor();
   fillChoice();
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: es.courseQuizzes.images.include }),
+  );
   fireEvent.change(screen.getByLabelText(es.courseQuizzes.images.add), {
     target: { files: [imageFile()] },
   });
