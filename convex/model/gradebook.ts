@@ -1,6 +1,18 @@
 import { v } from "convex/values";
-import { gradingPolicyValidator } from "./grading";
-import { gradingCategoryValidator } from "./gradingWeights";
+import {
+  gradingPolicyValidator,
+  gradingConfigurationValidator,
+} from "./grading";
+
+const activityFields = {
+  title: v.string(),
+  category: v.optional(v.string()),
+  categoryName: v.optional(v.string()),
+  startAt: v.number(),
+  dueAt: v.optional(v.number()),
+  maxPoints: v.number(),
+  decimalPlaces: v.number(),
+};
 
 export const gradebookTotalValidator = v.object({
   percentage: v.union(v.number(), v.null()),
@@ -23,17 +35,23 @@ export const gradebookResponseValidator = v.object({
   ungroupedAvailable: v.boolean(),
   timeZone: v.string(),
   policy: gradingPolicyValidator,
+  manualPreview: v.optional(v.literal(true)),
   activities: v.array(
-    v.object({
-      id: v.id("courseTasks"),
-      title: v.string(),
-      quiz: v.boolean(),
-      category: v.optional(gradingCategoryValidator),
-      startAt: v.number(),
-      dueAt: v.optional(v.number()),
-      maxPoints: v.number(),
-      decimalPlaces: v.number(),
-    }),
+    v.union(
+      v.object({
+        ...activityFields,
+        id: v.id("courseTasks"),
+        quiz: v.boolean(),
+      }),
+      v.object({
+        ...activityFields,
+        id: v.id("courseGradebookColumns"),
+        quiz: v.literal(false),
+        manual: v.literal(true),
+        version: v.number(),
+        grading: gradingConfigurationValidator,
+      }),
+    ),
   ),
   rows: v.array(
     v.object({
@@ -47,6 +65,7 @@ export const gradebookResponseValidator = v.object({
           hasDraft: v.boolean(),
           needsReview: v.boolean(),
           availableAt: v.optional(v.number()),
+          version: v.optional(v.number()),
         }),
       ),
       total: gradebookTotalValidator,

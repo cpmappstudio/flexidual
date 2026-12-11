@@ -11,6 +11,7 @@
  */
 
 import { defineSchema, defineTable } from "convex/server";
+import { gradebookColumnFields } from "./model/gradebookColumns";
 import { liveRoomActivationFields } from "./model/liveActivation";
 import {
   abekaConnectionFields,
@@ -568,6 +569,34 @@ export default defineSchema({
   })
     .index("by_taskId_and_kind_and_state", ["taskId", "kind", "state"])
     .index("by_recipientId_and_state", ["recipientId", "state"]),
+
+  courseGradebookColumns: defineTable(gradebookColumnFields)
+    .index("by_classId_and_groupId", ["classId", "academicPeriodGroup.groupId"])
+    .index("by_classId_and_category", ["classId", "category"])
+    .index("by_schoolId_and_category_and_classId", [
+      "schoolId",
+      "category",
+      "classId",
+    ])
+    .index("by_periodId_and_groupId", [
+      "academicPeriodGroup.periodId",
+      "academicPeriodGroup.groupId",
+    ])
+    .index("by_classId_and_operationId", ["classId", "operationId"]),
+
+  courseGradebookGrades: defineTable({
+    columnId: v.id("courseGradebookColumns"),
+    classId: v.id("classes"),
+    studentId: v.id("users"),
+    points: v.optional(v.number()),
+    comment: v.optional(v.string()),
+    version: v.number(),
+    operationId: v.string(),
+    updatedBy: v.id("users"),
+    updatedAt: v.number(),
+  })
+    .index("by_columnId_and_studentId", ["columnId", "studentId"])
+    .index("by_classId", ["classId"]),
 
   courseTaskGrades: defineTable({
     taskId: v.id("courseTasks"),

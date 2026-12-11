@@ -80,7 +80,8 @@ de habilitar agrupadores.
 
 El índice `by_academic_period_group` permite comprobar referencias por periodo y
 agrupador sin recorrer cursos o entregas. No se pueden eliminar ni deshabilitar
-agrupadores referenciados, incluidos los intentos temporales hasta su limpieza.
+agrupadores referenciados, incluidos los intentos temporales hasta su limpieza
+y las columnas manuales del Gradebook.
 Los identificadores iguales de instituciones o periodos diferentes no se
 confunden. Cambiar nombres, fechas o porcentajes no mueve actividades guardadas.
 

@@ -6,6 +6,7 @@ import {
   isPlatformGradingCategory,
   isValidGradingWeights,
   sameGradingWeights,
+  getGradingCategories,
   type GradingCategory,
   type GradingWeights,
 } from "../../lib/grading-weights";
@@ -104,4 +105,61 @@ export async function resolveTaskGradingCategory(
   )
     throw new ConvexError("TASK_GRADING_CATEGORY_LOCKED");
   return category;
+}
+
+export async function assertCourseCategoriesRetained(
+  ctx: MutationCtx,
+  course: Doc<"classes">,
+  requested: GradingWeights | null | undefined,
+) {
+  if (requested === undefined) return;
+  const current = await getCourseGradingWeights(ctx, course);
+  const next = new Set(
+    getGradingCategories(requested ?? current.institutionalWeights).map(
+      (row) => row.category,
+    ),
+  );
+  for (const row of current.weights ?? []) {
+    if (next.has(row.category)) continue;
+    if (
+      await ctx.db
+        .query("courseGradebookColumns")
+        .withIndex("by_classId_and_category", (q) =>
+          q.eq("classId", course._id).eq("category", row.category),
+        )
+        .first()
+    )
+      throw new ConvexError("GRADING_CATEGORY_IN_USE");
+  }
+}
+
+export async function assertInstitutionCategoriesRetained(
+  ctx: MutationCtx,
+  school: Doc<"schools">,
+  requested: GradingWeights,
+) {
+  const next = new Set(
+    getGradingCategories(requested).map((row) => row.category),
+  );
+  for (const row of school.gradingWeights ?? []) {
+    if (next.has(row.category)) continue;
+    let after: Doc<"classes">["_id"] | undefined;
+    for (;;) {
+      // Skip all columns of each overriding course with one indexed read.
+      const reference = await ctx.db
+        .query("courseGradebookColumns")
+        .withIndex("by_schoolId_and_category_and_classId", (q) => {
+          const category = q
+            .eq("schoolId", school._id)
+            .eq("category", row.category);
+          return after ? category.gt("classId", after) : category;
+        })
+        .first();
+      if (!reference) break;
+      const course = await ctx.db.get("classes", reference.classId);
+      if (course && course.gradingWeights === undefined)
+        throw new ConvexError("GRADING_CATEGORY_IN_USE");
+      after = reference.classId;
+    }
+  }
 }

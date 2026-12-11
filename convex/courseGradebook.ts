@@ -10,6 +10,8 @@ import {
 } from "./model/grading";
 import { getCourseGradingWeights } from "./model/gradingWeights";
 import { getClassTimeZone } from "./model/timeZone";
+import { getGradebookEntries } from "./model/gradebookColumns";
+import { getGradingCategories } from "../lib/grading-weights";
 import { gradebookResponseValidator } from "./model/gradebook";
 import {
   calculateGradebookTotal,
@@ -50,26 +52,12 @@ export const get = query({
       configuration?.timeZone ?? (await getClassTimeZone(ctx, course)) ?? "UTC";
     const groups =
       configuration?.groups.map(({ id, name }) => ({ id, name })) ?? [];
-    const activitiesFor = async (groupId: string | undefined, limit: number) =>
-      (
-        await Promise.all(
-          [undefined, false].map((isDraft) =>
-            ctx.db
-              .query("courseTasks")
-              .withIndex("by_classId_and_group_and_grading", (q) =>
-                q
-                  .eq("classId", course._id)
-                  .eq("academicPeriodGroup.groupId", groupId)
-                  .eq("isDraft", isDraft)
-                  .gt("grading.maxPoints", 0),
-              )
-              .take(limit),
-          ),
-        )
-      ).flat();
-    const ungroupedAvailable =
-      configuration !== undefined &&
-      (await activitiesFor(undefined, 1)).length > 0;
+    const ungrouped = configuration
+      ? await getGradebookEntries(ctx, course._id, undefined, 1)
+      : undefined;
+    const ungroupedAvailable = Boolean(
+      ungrouped && (ungrouped.tasks.length || ungrouped.columns.length),
+    );
     const defaultGroupId = configuration
       ? (academicPeriodGroupForDate(
           configuration,
@@ -84,9 +72,10 @@ export const get = query({
         : groups.some((group) => group.id === args.groupId)
           ? args.groupId!
           : defaultGroupId;
-    const tasks = await activitiesFor(
+    const { tasks, columns } = await getGradebookEntries(
+      ctx,
+      course._id,
       groupId ?? undefined,
-      MAX_GRADEBOOK_ACTIVITIES + 1,
     );
     const base = {
       groups,
@@ -95,8 +84,9 @@ export const get = query({
       ungroupedAvailable,
       timeZone,
       policy,
+      ...(columns.length ? { manualPreview: true as const } : {}),
     };
-    if (tasks.length > MAX_GRADEBOOK_ACTIVITIES)
+    if (tasks.length + columns.length > MAX_GRADEBOOK_ACTIVITIES)
       return {
         ...base,
         activities: [],
@@ -106,27 +96,45 @@ export const get = query({
         hasNext: false,
         tooManyActivities: true,
       };
-    tasks.sort(
-      (a, b) =>
-        (a.availableAt ?? a.releasedAt ?? a._creationTime) -
-          (b.availableAt ?? b.releasedAt ?? b._creationTime) ||
-        a._id.localeCompare(b._id),
+    const categories = new Map(
+      getGradingCategories(weighting.weights).map((row) => [
+        row.category,
+        row.name,
+      ]),
     );
-    const activities = tasks.map((task) => ({
-      id: task._id,
-      title: task.title,
-      quiz: task.kind === "quiz",
-      category: task.gradingCategory,
-      startAt: task.availableAt ?? task.releasedAt ?? task._creationTime,
-      dueAt: task.dueAt,
-      maxPoints: task.grading!.maxPoints,
-      decimalPlaces: task.grading!.decimalPlaces,
-    }));
+    const activities: Response["activities"] = [
+      ...tasks.map((task) => ({
+        id: task._id,
+        title: task.title,
+        quiz: task.kind === "quiz",
+        category: task.gradingCategory,
+        startAt: task.availableAt ?? task.releasedAt ?? task._creationTime,
+        dueAt: task.dueAt,
+        maxPoints: task.grading!.maxPoints,
+        decimalPlaces: task.grading!.decimalPlaces,
+      })),
+      ...columns.map((column) => ({
+        id: column._id,
+        title: column.title,
+        quiz: false as const,
+        manual: true as const,
+        category: column.category,
+        categoryName: categories.get(column.category),
+        startAt: column.createdAt,
+        maxPoints: column.grading.maxPoints,
+        decimalPlaces: column.grading.decimalPlaces,
+        grading: column.grading,
+        version: column.version,
+      })),
+    ];
+    activities.sort(
+      (a, b) => a.startAt - b.startAt || a.id.localeCompare(b.id),
+    );
     const pageSize = Math.max(
       1,
       Math.min(
         GRADEBOOK_PAGE_SIZE,
-        Math.floor(GRADEBOOK_CELL_BUDGET / Math.max(tasks.length, 1)),
+        Math.floor(GRADEBOOK_CELL_BUDGET / Math.max(activities.length, 1)),
       ),
     );
     const roster = [...new Set(args.studentIds)];
@@ -139,57 +147,87 @@ export const get = query({
     const rows = await Promise.all(
       page.map(async (studentId) => {
         if (!(await isStudentEnrolled(ctx, course, studentId))) return null;
-        const cells = await Promise.all(
-          tasks.map(async (task) => {
-            const [recipient, record] = await Promise.all([
-              ctx.db
-                .query("courseTaskRecipients")
-                .withIndex("by_taskId_and_studentId", (q) =>
-                  q.eq("taskId", task._id).eq("studentId", studentId),
+        const [cells, manualCells] = await Promise.all([
+          Promise.all(
+            tasks.map(async (task) => {
+              const [recipient, record] = await Promise.all([
+                ctx.db
+                  .query("courseTaskRecipients")
+                  .withIndex("by_taskId_and_studentId", (q) =>
+                    q.eq("taskId", task._id).eq("studentId", studentId),
+                  )
+                  .unique(),
+                ctx.db
+                  .query("courseTaskGrades")
+                  .withIndex("by_taskId_and_studentId", (q) =>
+                    q.eq("taskId", task._id).eq("studentId", studentId),
+                  )
+                  .unique(),
+              ]);
+              const grade = recipient ? record : null;
+              const view = projectGradeEditorState(
+                task,
+                grade,
+                recipient?.submissionRevision ?? 0,
+                true,
+              );
+              return {
+                id: task._id,
+                score: {
+                  points: view.published?.points ?? null,
+                  comment: view.published?.comment,
+                  assigned: recipient !== null,
+                  hasDraft: view.draft !== null,
+                  needsReview: view.needsReview,
+                  availableAt: view.availableAt,
+                },
+                contribution: {
+                  category: task.gradingCategory,
+                  points: grade?.published?.points ?? null,
+                  maxPoints: grade?.published?.institutionalScale
+                    ? task.grading!.scaleMax
+                    : task.grading!.maxPoints,
+                  assigned: recipient !== null,
+                },
+              };
+            }),
+          ),
+          Promise.all(
+            columns.map(async (column) => {
+              const grade = await ctx.db
+                .query("courseGradebookGrades")
+                .withIndex("by_columnId_and_studentId", (q) =>
+                  q.eq("columnId", column._id).eq("studentId", studentId),
                 )
-                .unique(),
-              ctx.db
-                .query("courseTaskGrades")
-                .withIndex("by_taskId_and_studentId", (q) =>
-                  q.eq("taskId", task._id).eq("studentId", studentId),
-                )
-                .unique(),
-            ]);
-            const grade = recipient ? record : null;
-            const view = projectGradeEditorState(
-              task,
-              grade,
-              recipient?.submissionRevision ?? 0,
-              true,
-            );
-            return {
-              id: task._id,
-              score: {
-                points: view.published?.points ?? null,
-                comment: view.published?.comment,
-                assigned: recipient !== null,
-                hasDraft: view.draft !== null,
-                needsReview: view.needsReview,
-                availableAt: view.availableAt,
-              },
-              contribution: {
-                category: task.gradingCategory,
-                points: grade?.published?.points ?? null,
-                maxPoints: grade?.published?.institutionalScale
-                  ? task.grading!.scaleMax
-                  : task.grading!.maxPoints,
-                assigned: recipient !== null,
-              },
-            };
-          }),
-        );
+                .unique();
+              return {
+                id: column._id,
+                score: {
+                  points: grade?.points ?? null,
+                  comment: grade?.comment,
+                  assigned: true,
+                  hasDraft: grade !== null,
+                  needsReview: false,
+                  version: grade?.version ?? 0,
+                },
+                contribution: {
+                  category: column.category,
+                  points: grade?.points ?? null,
+                  maxPoints: column.grading.maxPoints,
+                  assigned: true,
+                },
+              };
+            }),
+          ),
+        ]);
+        const allCells = [...cells, ...manualCells];
         return {
           studentId,
           scores: Object.fromEntries(
-            cells.map((cell) => [cell.id, cell.score]),
+            allCells.map((cell) => [cell.id, cell.score]),
           ),
           total: calculateGradebookTotal(
-            cells.map((cell) => cell.contribution),
+            allCells.map((cell) => cell.contribution),
             weighting.weights,
             policy,
           ),

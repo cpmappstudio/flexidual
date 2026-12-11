@@ -62,16 +62,18 @@ export function EntityDialog({
       {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
       <DialogContent
         className={`${maxWidth} flex flex-col max-h-[90vh] gap-0 p-0`}
+        {...(description ? {} : { "aria-describedby": undefined })}
       >
         <DialogHeader className="p-4 border-b">
           <DialogTitle className="text-center">{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
 
-        <form onSubmit={onSubmit} className="flex flex-col flex-1 overflow-auto">
-          <ScrollArea className="flex-1 p-6">
-            {children}
-          </ScrollArea>
+        <form
+          onSubmit={onSubmit}
+          className="flex flex-col flex-1 overflow-auto"
+        >
+          <ScrollArea className="flex-1 p-6">{children}</ScrollArea>
 
           <div className="p-4 border-t bg-muted/10">
             {/* Mobile: stacked — Cancel+Save grid, then Delete below */}
@@ -113,10 +115,7 @@ export function EntityDialog({
                 >
                   {t("common.cancel")}
                 </Button>
-                <Button
-                  type="submit"
-                  disabled={isSubmitting || submitDisabled}
-                >
+                <Button type="submit" disabled={isSubmitting || submitDisabled}>
                   {isSubmitting && (
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                   )}

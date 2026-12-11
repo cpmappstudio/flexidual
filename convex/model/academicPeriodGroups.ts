@@ -113,9 +113,20 @@ export async function hasPeriodGroupReferences(
   periodId: Id<"academicPeriods">,
   groupId?: string,
 ) {
-  return !!(await ctx.db
+  const task = await ctx.db
     .query("courseTasks")
     .withIndex("by_academic_period_group", (q) =>
+      groupId === undefined
+        ? q.eq("academicPeriodGroup.periodId", periodId)
+        : q
+            .eq("academicPeriodGroup.periodId", periodId)
+            .eq("academicPeriodGroup.groupId", groupId),
+    )
+    .first();
+  if (task) return true;
+  return !!(await ctx.db
+    .query("courseGradebookColumns")
+    .withIndex("by_periodId_and_groupId", (q) =>
       groupId === undefined
         ? q.eq("academicPeriodGroup.periodId", periodId)
         : q

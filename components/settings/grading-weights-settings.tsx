@@ -15,6 +15,7 @@ import {
   type GradingWeightInputs,
 } from "@/lib/grading-weights";
 import { GradingWeightsFields } from "./grading-weights-fields";
+import { parseConvexError } from "@/lib/error-utils";
 
 export function GradingWeightsSettings({
   schoolId,
@@ -24,6 +25,7 @@ export function GradingWeightsSettings({
   readOnly: boolean;
 }) {
   const t = useTranslations("grading.weights");
+  const rootT = useTranslations();
   const state = useQuery(api.academicSettings.getGradingWeights, { schoolId });
   const update = useMutation(api.academicSettings.updateGradingWeights);
   const [draft, setDraft] = useState<{
@@ -55,8 +57,12 @@ export function GradingWeightsSettings({
           });
           setPendingVersion(version);
           toast.success(t("saved"));
-        } catch {
-          toast.error(t("saveError"));
+        } catch (error) {
+          toast.error(
+            parseConvexError(error)?.code === "GRADING_CATEGORY_IN_USE"
+              ? rootT("gradebook.manual.categoryInUse")
+              : t("saveError"),
+          );
         } finally {
           setSaving(false);
         }

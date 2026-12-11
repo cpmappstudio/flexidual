@@ -39,6 +39,7 @@ import {
   gradingWeightsUpdate,
   gradingWeightsValidator,
   validateGradingWeights,
+  assertCourseCategoriesRetained,
 } from "./model/gradingWeights";
 import { assertAbekaClassLinkNotMigrating } from "./model/abekaAccess";
 import { getInstitutionGrades, validateGradeCodes } from "./model/grades";
@@ -2463,6 +2464,7 @@ export const update = mutation({
       args.expectedGradingWeightsVersion,
       args.replaceCategories,
     );
+    await assertCourseCategoriesRetained(ctx, classData, args.gradingWeights);
 
     if (
       args.curriculumId !== undefined &&
@@ -2866,10 +2868,14 @@ export const remove = mutation({
     );
 
     if (
-      await ctx.db
+      (await ctx.db
         .query("courseTaskGrades")
         .withIndex("by_classId", (q) => q.eq("classId", args.id))
-        .first()
+        .first()) ||
+      (await ctx.db
+        .query("courseGradebookGrades")
+        .withIndex("by_classId", (q) => q.eq("classId", args.id))
+        .first())
     )
       throw new ConvexError("COURSE_HAS_GRADES");
 
@@ -2948,6 +2954,11 @@ export const remove = mutation({
     await ctx.scheduler.runAfter(0, internal.courseTasks.removeByClass, {
       classId: args.id,
     });
+    await ctx.scheduler.runAfter(
+      0,
+      internal.courseGradebookColumns.removeByClass,
+      { classId: args.id },
+    );
     await ctx.scheduler.runAfter(
       0,
       internal.courseChatNotifications.removeByClass,

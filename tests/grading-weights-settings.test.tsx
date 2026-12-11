@@ -9,6 +9,8 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ConvexError } from "convex/values";
+import { toast } from "sonner";
 import type { Id } from "@/convex/_generated/dataModel";
 import {
   GRADING_CATEGORIES,
@@ -364,4 +366,27 @@ test("a course can remove template custom items without changing the institution
   expect(
     screen.getByRole("button", { name: "removeCategory" }).matches(":disabled"),
   ).toBe(true);
+});
+
+test("a category used by manual notes explains why removal was rejected and keeps the edited percentages", async () => {
+  state.weights = [
+    { category: "quiz", weightBps: 2000 },
+    { category: "assignment", weightBps: 7000 },
+    {
+      category: "custom:participation",
+      name: "Participation",
+      weightBps: 1000,
+    },
+  ];
+  state.update.mockRejectedValueOnce(
+    new ConvexError("GRADING_CATEGORY_IN_USE"),
+  );
+  render(<GradingWeightsSettings {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: "removeCategory" }));
+  fireEvent.change(assignmentInput(), { target: { value: "80" } });
+  fireEvent.submit(assignmentInput().closest("form")!);
+  await waitFor(() =>
+    expect(toast.error).toHaveBeenCalledWith("gradebook.manual.categoryInUse"),
+  );
+  expect(assignmentInput().value).toBe("80");
 });

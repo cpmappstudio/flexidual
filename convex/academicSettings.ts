@@ -22,6 +22,7 @@ import {
   getCourseGradingWeights,
   gradingWeightsUpdate,
   gradingWeightsValidator,
+  assertInstitutionCategoriesRetained,
 } from "./model/gradingWeights";
 import {
   DEFAULT_SCHEDULE_END_MINUTES,
@@ -258,6 +259,7 @@ export const updateGradingWeights = mutation({
       expectedVersion,
       replaceCategories,
     );
+    await assertInstitutionCategoriesRetained(ctx, school, weights);
     if (Object.keys(changes).length)
       await ctx.db.patch("schools", schoolId, changes);
     return changes.gradingWeightsVersion ?? school.gradingWeightsVersion ?? 0;

@@ -31,6 +31,20 @@ export function parseConvexError(error: unknown): ConvexErrorData | null {
     // If data is a string, check for known error codes
     if (typeof data === "string") {
       const knownCodes = [
+        "GRADEBOOK_COLUMN_NOT_FOUND",
+        "GRADEBOOK_COLUMN_LOCKED",
+        "GRADEBOOK_COLUMN_LIMIT",
+        "GRADEBOOK_CATEGORY_CHANGED",
+        "GRADEBOOK_CHANGED",
+        "INVALID_GRADEBOOK_TITLE",
+        "INVALID_GRADEBOOK_REQUEST",
+        "GRADING_CATEGORY_IN_USE",
+        "INVALID_TASK_GRADE",
+        "TASK_GRADING_CHANGED",
+        "ACADEMIC_PERIOD_GROUPS_CHANGED",
+        "TASK_PERIOD_GROUP_REQUIRED",
+        "INVALID_TASK_PERIOD_GROUP",
+        "COURSE_CLOSED",
         "CLASS_NOT_FOUND",
         "TASK_HAS_GRADES",
         "COURSE_HAS_GRADES",
@@ -106,6 +120,29 @@ export function getErrorMessage(
   locale?: string,
 ): string {
   switch (error.code) {
+    case "GRADING_CATEGORY_IN_USE":
+      return t("gradebook.manual.categoryInUse");
+    case "GRADEBOOK_COLUMN_LOCKED":
+      return t("gradebook.manual.locked");
+    case "GRADEBOOK_COLUMN_LIMIT":
+      return t("gradebook.tooManyActivities", { max: "100" });
+    case "GRADEBOOK_CATEGORY_CHANGED":
+    case "TASK_GRADING_CHANGED":
+    case "ACADEMIC_PERIOD_GROUPS_CHANGED":
+    case "TASK_PERIOD_GROUP_REQUIRED":
+    case "INVALID_TASK_PERIOD_GROUP":
+      return t("gradebook.manual.configurationChanged");
+    case "GRADEBOOK_CHANGED":
+      return t("gradebook.manual.changed");
+    case "GRADEBOOK_COLUMN_NOT_FOUND":
+      return t("gradebook.manual.notFound");
+    case "INVALID_TASK_GRADE":
+      return t("gradebook.manual.invalidGrade");
+    case "INVALID_GRADEBOOK_TITLE":
+      return t("gradebook.manual.invalidName");
+    case "INVALID_GRADEBOOK_REQUEST":
+    case "COURSE_CLOSED":
+      return t("gradebook.manual.saveError");
     case "GRADING_WEIGHTS_CHANGED":
     case "INVALID_GRADING_WEIGHTS_VERSION":
       return t("grading.weights.stale");

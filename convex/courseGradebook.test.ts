@@ -1,7 +1,7 @@
 import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import type { Doc, Id } from "./_generated/dataModel";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { modules } from "./test.setup";
 import { ensureCourseTaskRecipient } from "./model/courseTaskRecipients";
@@ -472,3 +472,522 @@ test.each([NaN, Infinity, 8.64e15 + 1])(
     ).rejects.toThrow("INVALID_GRADEBOOK_PAGE");
   },
 );
+
+function manualDefinition(f: Fixture, patch: Record<string, unknown> = {}) {
+  return {
+    classId: f.classId,
+    title: "Participation",
+    category: "assignment",
+    maxPoints: 20,
+    academicPeriodGroup: { periodId: f.periodId, groupId: "first", version: 0 },
+    expectedGrading: grading,
+    operationId: "manual-create",
+    ...patch,
+  };
+}
+
+async function grantAdmin(f: Fixture) {
+  await f.t.run(({ db }) =>
+    db.insert("roleAssignments", {
+      userId: f.teacherId,
+      role: "admin",
+      orgType: "school",
+      orgId: f.schoolId,
+      schoolId: f.schoolId,
+      assignedAt: now,
+    }),
+  );
+}
+
+test("manual columns join the selected group, reuse normalization and keep zero distinct from pending", async () => {
+  const f = await setup();
+  const columnId = await f.teacher.mutation(
+    api.courseGradebookColumns.create,
+    manualDefinition(f),
+  );
+  expect(
+    await f.teacher.mutation(
+      api.courseGradebookColumns.create,
+      manualDefinition(f),
+    ),
+  ).toBe(columnId);
+  await f.teacher.mutation(api.courseGradebookColumns.saveGrade, {
+    columnId,
+    studentId: f.students[0],
+    points: 0,
+    comment: "Private comment",
+    expectedVersion: 0,
+    expectedColumnVersion: 0,
+    operationId: "manual-zero",
+  });
+  await setGrade(f, f.assignmentId, { published: 20 });
+  await setGrade(f, f.quizId, { published: 5 });
+  const report = await f.teacher.query(api.courseGradebook.get, f.args);
+  expect(report.activities.find((a) => a.id === columnId)).toMatchObject({
+    manual: true,
+    maxPoints: 20,
+    grading,
+  });
+  expect(report.manualPreview).toBe(true);
+  expect(report.rows[0].scores[columnId]).toMatchObject({
+    points: 0,
+    version: 1,
+    comment: "Private comment",
+  });
+  expect(report.rows[1].scores[columnId]).toMatchObject({
+    points: null,
+    version: 0,
+    assigned: true,
+  });
+  expect(report.rows[0].total).toEqual({
+    percentage: 50,
+    grade: 2.5,
+    provisional: false,
+  });
+  const anotherGroup = await f.teacher.query(api.courseGradebook.get, {
+    ...f.args,
+    groupId: "second",
+  });
+  expect(anotherGroup.activities.some((a) => a.id === columnId)).toBe(false);
+  await f.teacher.mutation(api.courseGradebookColumns.saveGrade, {
+    columnId,
+    studentId: f.students[0],
+    points: null,
+    comment: "",
+    expectedVersion: 1,
+    expectedColumnVersion: 0,
+    operationId: "clear-zero",
+  });
+  expect(
+    (await f.teacher.query(api.courseGradebook.get, f.args)).rows[0].scores[
+      columnId
+    ],
+  ).toMatchObject({ points: null, version: 2 });
+});
+
+test("manual columns do not create tasks, recipients, notifications or student access", async () => {
+  const f = await setup();
+  const columnId = await f.teacher.mutation(api.courseGradebookColumns.create, {
+    ...manualDefinition(f),
+    category: "quiz",
+  });
+  await f.teacher.mutation(api.courseGradebookColumns.saveGrade, {
+    columnId,
+    studentId: f.students[0],
+    points: 8,
+    comment: "No quiz attempt needed",
+    expectedVersion: 0,
+    expectedColumnVersion: 0,
+    operationId: "manual-quiz-category",
+  });
+  const matrix = await f.teacher.query(api.courseGradebook.get, f.args);
+  expect(
+    matrix.activities.find((entry) => entry.id === columnId),
+  ).toMatchObject({ manual: true, quiz: false, category: "quiz" });
+  for (const client of [
+    f.t.withIdentity({ subject: "ana" }),
+    f.t.withIdentity({ subject: "outsider" }),
+  ]) {
+    await expect(
+      client.query(api.courseGradebookColumns.get, { columnId }),
+    ).rejects.toThrow("PERMISSION_DENIED");
+    await expect(
+      client.mutation(api.courseGradebookColumns.create, {
+        ...manualDefinition(f),
+        operationId: "unauthorized",
+      }),
+    ).rejects.toThrow("PERMISSION_DENIED");
+    await expect(
+      client.mutation(api.courseGradebookColumns.saveGrade, {
+        columnId,
+        studentId: f.students[0],
+        points: 10,
+        comment: "",
+        expectedVersion: 0,
+        expectedColumnVersion: 0,
+        operationId: "unauthorized",
+      }),
+    ).rejects.toThrow("PERMISSION_DENIED");
+    await expect(
+      client.mutation(api.courseGradebookColumns.remove, {
+        columnId,
+        expectedVersion: 0,
+      }),
+    ).rejects.toThrow("PERMISSION_DENIED");
+  }
+  const counts = await f.t.run(async ({ db }) => ({
+    tasks: (await db.query("courseTasks").take(10)).length,
+    notifications: await db.query("systemNotifications").first(),
+  }));
+  expect(counts).toEqual({ tasks: 4, notifications: null });
+});
+
+test("manual cells reject stale writes, bad points, unassigned students and operation reuse", async () => {
+  const f = await setup();
+  const columnId = await f.teacher.mutation(
+    api.courseGradebookColumns.create,
+    manualDefinition(f),
+  );
+  const args = {
+    columnId,
+    studentId: f.students[0],
+    points: 12,
+    comment: "Original",
+    expectedVersion: 0,
+    expectedColumnVersion: 0,
+    operationId: "save-1",
+  };
+  expect(
+    await f.teacher.mutation(api.courseGradebookColumns.saveGrade, args),
+  ).toBe(1);
+  expect(
+    await f.teacher.mutation(api.courseGradebookColumns.saveGrade, args),
+  ).toBe(1);
+  await expect(
+    f.teacher.mutation(api.courseGradebookColumns.saveGrade, {
+      ...args,
+      points: 13,
+    }),
+  ).rejects.toThrow("INVALID_GRADEBOOK_REQUEST");
+  await expect(
+    f.teacher.mutation(api.courseGradebookColumns.saveGrade, {
+      ...args,
+      operationId: "stale",
+    }),
+  ).rejects.toThrow("GRADEBOOK_CHANGED");
+  for (const points of [-1, 21, 1.234, NaN, Infinity])
+    await expect(
+      f.teacher.mutation(api.courseGradebookColumns.saveGrade, {
+        ...args,
+        expectedVersion: 1,
+        points,
+        operationId: "invalid",
+      }),
+    ).rejects.toThrow("INVALID_TASK_GRADE");
+  await expect(
+    f.teacher.mutation(api.courseGradebookColumns.saveGrade, {
+      ...args,
+      studentId: f.outsiderId,
+    }),
+  ).rejects.toThrow("INVALID_STUDENT");
+  await expect(
+    f.teacher.mutation(api.courseGradebookColumns.saveGrade, {
+      ...args,
+      comment: "x".repeat(2001),
+      expectedVersion: 1,
+      operationId: "long",
+    }),
+  ).rejects.toThrow("INVALID_TASK_GRADE");
+  expect(
+    (await f.teacher.query(api.courseGradebook.get, f.args)).rows[0].scores[
+      columnId
+    ].points,
+  ).toBe(12);
+});
+
+test("manual columns support custom categories and protect effective configuration references", async () => {
+  const f = await setup();
+  await grantAdmin(f);
+  const weights = [
+    { category: "assignment", weightBps: 4000 },
+    { category: "quiz", weightBps: 4000 },
+    {
+      category: "custom:participation",
+      name: "Participation",
+      weightBps: 2000,
+    },
+  ];
+  await f.teacher.mutation(api.academicSettings.updateGradingWeights, {
+    schoolId: f.schoolId,
+    weights,
+    expectedVersion: 0,
+    replaceCategories: true,
+  });
+  const columnId = await f.teacher.mutation(api.courseGradebookColumns.create, {
+    ...manualDefinition(f),
+    category: "custom:participation",
+  });
+  const report = await f.teacher.query(api.courseGradebook.get, f.args);
+  expect(report.activities.find((a) => a.id === columnId)).toMatchObject({
+    categoryName: "Participation",
+  });
+  await expect(
+    f.teacher.mutation(api.academicSettings.updateGradingWeights, {
+      schoolId: f.schoolId,
+      weights: [
+        { category: "assignment", weightBps: 4000 },
+        { category: "quiz", weightBps: 6000 },
+      ],
+      expectedVersion: 1,
+      replaceCategories: true,
+    }),
+  ).rejects.toThrow("GRADING_CATEGORY_IN_USE");
+  await f.t.run(({ db }) =>
+    db.patch("classes", f.classId, {
+      gradingWeights: weights,
+      gradingWeightsVersion: 1,
+    }),
+  );
+  await f.teacher.mutation(api.academicSettings.updateGradingWeights, {
+    schoolId: f.schoolId,
+    weights: [
+      { category: "assignment", weightBps: 4000 },
+      { category: "quiz", weightBps: 6000 },
+    ],
+    expectedVersion: 1,
+    replaceCategories: true,
+  });
+  await expect(
+    f.teacher.mutation(api.classes.update, {
+      classId: f.classId,
+      gradingWeights: null,
+      expectedGradingWeightsVersion: 1,
+    }),
+  ).rejects.toThrow("GRADING_CATEGORY_IN_USE");
+  await expect(
+    f.teacher.mutation(api.classes.update, {
+      classId: f.classId,
+      gradingWeights: [
+        { category: "assignment", weightBps: 4000 },
+        { category: "quiz", weightBps: 6000 },
+      ],
+      expectedGradingWeightsVersion: 1,
+      replaceCategories: true,
+    }),
+  ).rejects.toThrow("GRADING_CATEGORY_IN_USE");
+});
+
+test("manual column edits lock academic meaning after the first record and preserve course grades", async () => {
+  const f = await setup();
+  await grantAdmin(f);
+  const columnId = await f.teacher.mutation(
+    api.courseGradebookColumns.create,
+    manualDefinition(f),
+  );
+  const values = {
+    title: "Participation",
+    category: "assignment",
+    maxPoints: 20,
+    academicPeriodGroup: { periodId: f.periodId, groupId: "first", version: 0 },
+    expectedGrading: grading,
+  };
+  await f.teacher.mutation(api.courseGradebookColumns.update, {
+    ...values,
+    columnId,
+    expectedVersion: 0,
+    title: "Renamed",
+  });
+  await expect(
+    f.teacher.mutation(api.courseGradebookColumns.saveGrade, {
+      columnId,
+      studentId: f.students[0],
+      points: 10,
+      comment: "",
+      expectedVersion: 0,
+      expectedColumnVersion: 0,
+      operationId: "old-column",
+    }),
+  ).rejects.toThrow("GRADEBOOK_CHANGED");
+  await f.teacher.mutation(api.courseGradebookColumns.saveGrade, {
+    columnId,
+    studentId: f.students[0],
+    points: 10,
+    comment: "",
+    expectedVersion: 0,
+    expectedColumnVersion: 1,
+    operationId: "valid",
+  });
+  await expect(
+    f.teacher.mutation(api.courseGradebookColumns.update, {
+      ...values,
+      columnId,
+      expectedVersion: 1,
+      maxPoints: 10,
+      expectedGrading: { ...grading, maxPoints: 10 },
+    }),
+  ).rejects.toThrow("GRADEBOOK_COLUMN_LOCKED");
+  await expect(
+    f.teacher.mutation(api.courseGradebookColumns.remove, {
+      columnId,
+      expectedVersion: 1,
+    }),
+  ).rejects.toThrow("GRADEBOOK_COLUMN_LOCKED");
+  await expect(
+    f.teacher.mutation(api.classes.remove, { id: f.classId }),
+  ).rejects.toThrow("COURSE_HAS_GRADES");
+  await f.teacher.mutation(api.courseGradebookColumns.update, {
+    ...values,
+    columnId,
+    expectedVersion: 1,
+    title: "Name remains editable",
+  });
+  expect(
+    (await f.teacher.query(api.courseGradebookColumns.get, { columnId }))!
+      .locked,
+  ).toBe(true);
+});
+
+test("a period group referenced only by a manual column cannot be removed", async () => {
+  const f = await setup();
+  await grantAdmin(f);
+  await f.t.run(({ db }) => db.delete("courseTasks", f.secondId));
+  await f.teacher.mutation(api.courseGradebookColumns.create, {
+    ...manualDefinition(f),
+    academicPeriodGroup: {
+      periodId: f.periodId,
+      groupId: "second",
+      version: 0,
+    },
+  });
+  await expect(
+    f.teacher.mutation(api.academicSettings.updatePeriod, {
+      id: f.periodId,
+      name: "2027",
+      startDate: "2027-01-01",
+      endDate: "2027-01-10",
+      groups: [groups[0], { ...groups[1], id: "replacement" }],
+      expectedGroupsVersion: 0,
+    }),
+  ).rejects.toThrow("ACADEMIC_PERIOD_GROUP_IN_USE");
+});
+
+test("manual creation checks names, categories, group versions, scale and the combined column limit", async () => {
+  const f = await setup();
+  await expect(
+    f.teacher.mutation(api.courseGradebookColumns.create, {
+      ...manualDefinition(f),
+      title: " ",
+    }),
+  ).rejects.toThrow("INVALID_GRADEBOOK_TITLE");
+  await expect(
+    f.teacher.mutation(api.courseGradebookColumns.create, {
+      ...manualDefinition(f),
+      category: "custom:missing",
+    }),
+  ).rejects.toThrow("GRADEBOOK_CATEGORY_CHANGED");
+  await expect(
+    f.teacher.mutation(api.courseGradebookColumns.create, {
+      ...manualDefinition(f),
+      academicPeriodGroup: {
+        periodId: f.periodId,
+        groupId: "first",
+        version: 10,
+      },
+    }),
+  ).rejects.toThrow("ACADEMIC_PERIOD_GROUPS_CHANGED");
+  await expect(
+    f.teacher.mutation(api.courseGradebookColumns.create, {
+      ...manualDefinition(f),
+      expectedGrading: { ...grading, scaleMax: 100 },
+    }),
+  ).rejects.toThrow("TASK_GRADING_CHANGED");
+  await f.t.run(async ({ db }) => {
+    for (let i = 0; i < MAX_GRADEBOOK_ACTIVITIES - 2; i++)
+      await db.insert("courseGradebookColumns", {
+        classId: f.classId,
+        schoolId: f.schoolId,
+        title: `Manual ${i}`,
+        category: "assignment",
+        grading,
+        academicPeriodGroup: { periodId: f.periodId, groupId: "first" },
+        version: 0,
+        operationId: `limit-${i}`,
+        createdBy: f.teacherId,
+        createdAt: now,
+      });
+  });
+  await expect(
+    f.teacher.mutation(api.courseGradebookColumns.create, manualDefinition(f)),
+  ).rejects.toThrow("GRADEBOOK_COLUMN_LIMIT");
+  const report = await f.teacher.query(api.courseGradebook.get, f.args);
+  expect(report.tooManyActivities).toBe(false);
+  expect(report.activities.length * report.rows.length).toBeLessThanOrEqual(
+    GRADEBOOK_CELL_BUDGET,
+  );
+});
+
+test("periods without groups support manual notes and empty columns can be removed", async () => {
+  const f = await setup(false);
+  const columnId = await f.teacher.mutation(api.courseGradebookColumns.create, {
+    ...manualDefinition(f),
+    academicPeriodGroup: undefined,
+  });
+  expect(
+    (await f.teacher.query(api.courseGradebook.get, f.args)).activities.some(
+      (a) => a.id === columnId,
+    ),
+  ).toBe(true);
+  await f.teacher.mutation(api.courseGradebookColumns.remove, {
+    columnId,
+    expectedVersion: 0,
+  });
+  expect(
+    await f.teacher.query(api.courseGradebookColumns.get, { columnId }),
+  ).toBeNull();
+});
+
+test("course cleanup removes empty manual columns only after the course is deleted", async () => {
+  const f = await setup(false);
+  const columnId = await f.teacher.mutation(api.courseGradebookColumns.create, {
+    ...manualDefinition(f),
+    academicPeriodGroup: undefined,
+  });
+  await f.t.mutation(internal.courseGradebookColumns.removeByClass, {
+    classId: f.classId,
+  });
+  expect(
+    await f.t.run(({ db }) => db.get("courseGradebookColumns", columnId)),
+  ).not.toBeNull();
+  await f.t.run(({ db }) => db.delete("classes", f.classId));
+  await f.t.mutation(internal.courseGradebookColumns.removeByClass, {
+    classId: f.classId,
+  });
+  expect(
+    await f.t.run(({ db }) => db.get("courseGradebookColumns", columnId)),
+  ).toBeNull();
+});
+
+test("enabling groups preserves existing whole-period manual grades in the ungrouped view", async () => {
+  const f = await setup(false);
+  await grantAdmin(f);
+  await f.t.run(async ({ db }) => {
+    for (const id of [f.assignmentId, f.quizId, f.secondId, f.legacyId])
+      await db.delete("courseTasks", id);
+  });
+  const columnId = await f.teacher.mutation(api.courseGradebookColumns.create, {
+    ...manualDefinition(f),
+    academicPeriodGroup: undefined,
+  });
+  await f.teacher.mutation(api.courseGradebookColumns.saveGrade, {
+    columnId,
+    studentId: f.students[0],
+    points: 8,
+    comment: "",
+    expectedVersion: 0,
+    expectedColumnVersion: 0,
+    operationId: "before-grouping",
+  });
+  await f.teacher.mutation(api.academicSettings.updatePeriod, {
+    id: f.periodId,
+    name: "2027",
+    startDate: "2027-01-01",
+    endDate: "2027-01-10",
+    groups,
+    expectedGroupsVersion: 0,
+  });
+  const report = await f.teacher.query(api.courseGradebook.get, {
+    ...f.args,
+    groupId: null,
+  });
+  expect(report.ungroupedAvailable).toBe(true);
+  expect(report.activities.map((a) => a.id)).toEqual([columnId]);
+  expect(report.rows[0].scores[columnId].points).toBe(8);
+  expect(
+    (
+      await f.teacher.query(api.courseGradebook.get, {
+        ...f.args,
+        groupId: "first",
+      })
+    ).activities,
+  ).toEqual([]);
+});

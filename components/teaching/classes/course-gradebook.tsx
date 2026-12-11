@@ -9,7 +9,7 @@ import type {
 import type { FunctionReturnType } from "convex/server";
 import { useQuery } from "convex/react";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
-import { MessageSquare, Plus } from "lucide-react";
+import { MessageSquare, Plus, Pencil } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { DataTable } from "@/components/table/data-table";
@@ -35,6 +35,13 @@ import {
 } from "./course-tab-header";
 import { CourseTaskTeacherReview } from "./course-task-detail";
 import { MAX_GRADEBOOK_ACTIVITIES } from "@/lib/gradebook";
+import { isPlatformGradingCategory } from "@/lib/grading-weights";
+import { CourseGradebookColumnDialog } from "./course-gradebook-column-dialog";
+import {
+  CourseGradebookGradeDialog,
+  type ManualGradebookColumn,
+  type GradebookScore,
+} from "./course-gradebook-grade-dialog";
 
 type Student = FunctionReturnType<typeof api.classes.getStudents>[number];
 type Report = FunctionReturnType<typeof api.courseGradebook.get>;
@@ -44,6 +51,7 @@ type ColumnMeta = {
   className?: string;
   activity?: Activity;
   policy?: Report["policy"];
+  manualPreview?: boolean;
   onReview?: (studentId: Id<"users">) => void;
 };
 
@@ -62,7 +70,8 @@ function TotalCell({ row, column }: CellContext<Row, unknown>) {
   const { total } = row.original;
   const percentage = column.id === "total-percentage";
   const value = percentage ? total.percentage : total.grade;
-  const policy = (column.columnDef.meta as ColumnMeta).policy!;
+  const meta = column.columnDef.meta as ColumnMeta;
+  const policy = meta.policy!;
   if (value === null)
     return (
       <span title={t(`gradebook.totalUnavailable.${total.reason ?? "empty"}`)}>
@@ -74,7 +83,15 @@ function TotalCell({ row, column }: CellContext<Row, unknown>) {
   return (
     <span
       className="font-semibold tabular-nums"
-      title={total.provisional ? t("gradebook.provisionalHint") : undefined}
+      title={
+        total.provisional
+          ? t(
+              meta.manualPreview
+                ? "gradebook.manual.provisionalHint"
+                : "gradebook.provisionalHint",
+            )
+          : undefined
+      }
     >
       {percentage
         ? format.number(value / 100, {
@@ -109,7 +126,13 @@ function ScoreCell({ row, column }: CellContext<Row, unknown>) {
       onClick={() => meta.onReview?.(row.original.studentId)}
     >
       {score.points === null ? (
-        <EmptyValue label={t("gradebook.pendingValue")} />
+        <EmptyValue
+          label={t(
+            "manual" in activity
+              ? "gradebook.manual.pending"
+              : "gradebook.pendingValue",
+          )}
+        />
       ) : (
         format.number(score.points, {
           maximumFractionDigits: activity.decimalPlaces,
@@ -123,7 +146,16 @@ function CommentCell({ row, column }: CellContext<Row, unknown>) {
   const t = useTranslations();
   const activity = (column.columnDef.meta as ColumnMeta).activity!;
   const comment = row.original.scores[activity.id]?.comment;
-  if (!comment) return <EmptyValue label={t("gradebook.noComment")} />;
+  if (!comment)
+    return (
+      <EmptyValue
+        label={t(
+          "manual" in activity
+            ? "gradebook.manual.noComment"
+            : "gradebook.noComment",
+        )}
+      />
+    );
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -158,6 +190,14 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
     taskId: Id<"courseTasks">;
     studentId: Id<"users">;
     quiz: boolean;
+  }>();
+  const [columnDialog, setColumnDialog] = useState<{
+    columnId?: Id<"courseGradebookColumns">;
+  }>();
+  const [manualReview, setManualReview] = useState<{
+    column: ManualGradebookColumn;
+    studentId: Id<"users">;
+    score: GradebookScore;
   }>();
   const [sorting, setSorting] = useState<SortingState>([
     { id: "student", desc: false },
@@ -219,7 +259,11 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
             header: t("gradebook.percentage"),
             cell: TotalCell,
             enableSorting: false,
-            meta: { className: centered, policy: data.policy },
+            meta: {
+              className: centered,
+              policy: data.policy,
+              manualPreview: data.manualPreview,
+            },
           },
           {
             id: "total-grade",
@@ -228,7 +272,11 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
             }),
             cell: TotalCell,
             enableSorting: false,
-            meta: { className: centered, policy: data.policy },
+            meta: {
+              className: centered,
+              policy: data.policy,
+              manualPreview: data.manualPreview,
+            },
           },
         ],
       },
@@ -238,6 +286,19 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
           header: () => (
             <div className="space-y-1 py-2">
               <div>{activity.title}</div>
+              {"manual" in activity && (
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  aria-label={t("gradebook.manual.editColumn", {
+                    name: activity.title,
+                  })}
+                  onClick={() => setColumnDialog({ columnId: activity.id })}
+                >
+                  <Pencil className="size-4" aria-hidden="true" />
+                </Button>
+              )}
               <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-normal text-muted/80">
                 {activity.dueAt !== undefined && (
                   <time dateTime={new Date(activity.dueAt).toISOString()}>
@@ -250,9 +311,11 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
                   </time>
                 )}
                 <Badge variant="secondary">
-                  {activity.category
+                  {activity.category &&
+                  isPlatformGradingCategory(activity.category)
                     ? t(`grading.weights.categories.${activity.category}`)
-                    : t("grading.weights.unclassified")}
+                    : (activity.categoryName ??
+                      t("grading.weights.unclassified"))}
                 </Badge>
               </div>
             </div>
@@ -277,12 +340,20 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
               meta: {
                 className: `${centered} p-0`,
                 activity,
-                onReview: (studentId: Id<"users">) =>
-                  setReview({
-                    taskId: activity.id,
-                    studentId,
-                    quiz: activity.quiz,
-                  }),
+                onReview: (studentId: Id<"users">) => {
+                  if ("manual" in activity) {
+                    const score = data.rows.find(
+                      (row) => row.studentId === studentId,
+                    )?.scores[activity.id];
+                    if (score)
+                      setManualReview({ column: activity, studentId, score });
+                  } else
+                    setReview({
+                      taskId: activity.id,
+                      studentId,
+                      quiz: activity.quiz,
+                    });
+                },
               },
             },
             {
@@ -356,8 +427,13 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
           <Button
             type="button"
             size="icon"
-            disabled
+            disabled={
+              !data ||
+              data.tooManyActivities ||
+              data.activities.length >= MAX_GRADEBOOK_ACTIVITIES
+            }
             aria-label={t("gradebook.add")}
+            onClick={() => setColumnDialog({})}
           >
             <Plus aria-hidden="true" />
           </Button>
@@ -413,6 +489,40 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
           canGrade
           timeZone={data.timeZone}
           onClose={() => setReview(undefined)}
+        />
+      )}
+      {columnDialog && data && (
+        <CourseGradebookColumnDialog
+          classId={classId}
+          groupId={data.groupId}
+          columnId={columnDialog.columnId}
+          onClose={() => setColumnDialog(undefined)}
+          onSaved={(selected) => {
+            setGroupId(selected);
+            setPageIndex(0);
+            setColumnDialog(undefined);
+          }}
+        />
+      )}
+      {manualReview && (
+        <CourseGradebookGradeDialog
+          key={`${manualReview.column.id}:${manualReview.studentId}`}
+          column={
+            data?.activities.find(
+              (activity): activity is ManualGradebookColumn =>
+                "manual" in activity && activity.id === manualReview.column.id,
+            ) ?? manualReview.column
+          }
+          score={
+            data?.rows.find((row) => row.studentId === manualReview.studentId)
+              ?.scores[manualReview.column.id] ?? manualReview.score
+          }
+          studentId={manualReview.studentId}
+          studentName={
+            students?.find((student) => student._id === manualReview.studentId)
+              ?.fullName ?? ""
+          }
+          onClose={() => setManualReview(undefined)}
         />
       )}
     </section>

@@ -33,6 +33,26 @@ const state = vi.hoisted(() => ({
   reports: {} as Record<string, Report | undefined>,
   queries: vi.fn(),
   reviews: vi.fn(),
+  columns: vi.fn(),
+  manualReviews: vi.fn(),
+}));
+vi.mock("@/components/teaching/classes/course-gradebook-column-dialog", () => ({
+  CourseGradebookColumnDialog: (props: {
+    classId: Id<"classes">;
+    groupId: string | null;
+  }) => {
+    state.columns(props);
+    return <div role="dialog" aria-label="Manual column" />;
+  },
+}));
+vi.mock("@/components/teaching/classes/course-gradebook-grade-dialog", () => ({
+  CourseGradebookGradeDialog: (props: {
+    studentId: Id<"users">;
+    column: { id: Id<"courseGradebookColumns"> };
+  }) => {
+    state.manualReviews(props);
+    return <div role="dialog" aria-label="Manual grade" />;
+  },
 }));
 vi.mock("@/components/teaching/classes/course-task-detail", () => ({
   CourseTaskTeacherReview: (props: ReviewProps) => {
@@ -203,6 +223,8 @@ beforeEach(() => {
   };
   state.queries.mockClear();
   state.reviews.mockClear();
+  state.columns.mockClear();
+  state.manualReviews.mockClear();
 });
 afterEach(cleanup);
 
@@ -281,7 +303,7 @@ test("the selector and add button use standard sizes and body cells have no stat
   );
   const add = screen.getByRole("button", { name: "Add" });
   expect(add.getAttribute("data-size")).toBe("icon");
-  expect(add.hasAttribute("disabled")).toBe(true);
+  expect(add.hasAttribute("disabled")).toBe(false);
   expect(add.classList.contains("size-11")).toBe(false);
   expect(
     screen.getByRole("table").querySelector("tbody [data-slot=badge]"),
@@ -456,4 +478,53 @@ test("the existing server pagination requests only the visible student matrix", 
   expect(new Set(state.queries.mock.calls.map(([name]) => name))).toEqual(
     new Set(["classes:getStudents", "courseGradebook:get"]),
   );
+});
+
+test("plus opens the column form with the group currently displayed", () => {
+  render(gradebook());
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+  fireEvent.click(screen.getByRole("option", { name: "Second term" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  expect(screen.getByRole("dialog", { name: "Manual column" })).toBeTruthy();
+  expect(state.columns.mock.lastCall?.[0]).toMatchObject({
+    classId,
+    groupId: "second",
+  });
+});
+
+test("a custom manual column renders its name and opens the grade editor instead of a task review", () => {
+  const id = "manual-note" as Id<"courseGradebookColumns">;
+  state.reports.first!.manualPreview = true;
+  state.reports.first!.activities.push({
+    id,
+    manual: true,
+    quiz: false,
+    title: "Participation",
+    category: "custom:participation",
+    categoryName: "Participation category",
+    startAt: 1,
+    maxPoints: 20,
+    decimalPlaces: 2,
+    grading: { maxPoints: 20, scaleMax: 100, decimalPlaces: 2 },
+    version: 0,
+  });
+  for (const row of state.reports.first!.rows)
+    row.scores[id] = {
+      points: null,
+      version: 0,
+      assigned: true,
+      hasDraft: false,
+      needsReview: false,
+    };
+  render(gradebook());
+  expect(screen.getByText("Participation category")).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: /Review Participation.*Ana/ }),
+  );
+  expect(screen.getByRole("dialog", { name: "Manual grade" })).toBeTruthy();
+  expect(state.manualReviews.mock.lastCall?.[0]).toMatchObject({
+    studentId: anaId,
+    column: { id, maxPoints: 20 },
+  });
+  expect(state.reviews).not.toHaveBeenCalled();
 });
