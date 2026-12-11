@@ -13,6 +13,7 @@ import {
 } from "@/components/classroom/classroom-session-provider";
 import { useClassroomPresentation } from "@/components/classroom/classroom-presentation";
 import { ClassroomWindowControls } from "@/components/classroom/classroom-window-controls";
+import { useClassroomFloatingSuspension } from "@/components/classroom/classroom-floating-suspension";
 
 const state = vi.hoisted(() => ({
   pathname: "/es/school/classroom/room-1",
@@ -52,7 +53,18 @@ vi.mock("@/components/classroom/flexi-classroom-client", () => ({
   },
 }));
 
-function View({ classroom = true }: { classroom?: boolean }) {
+function Quiz() {
+  useClassroomFloatingSuspension(true);
+  return <input aria-label="Quiz answer" />;
+}
+
+function View({
+  classroom = true,
+  quiz = false,
+}: {
+  classroom?: boolean;
+  quiz?: boolean;
+}) {
   return (
     <ClassroomSessionProvider>
       {classroom && (
@@ -61,6 +73,7 @@ function View({ classroom = true }: { classroom?: boolean }) {
           classroomPath="/es/school/classroom/room-1"
         />
       )}
+      {quiz && <Quiz />}
     </ClassroomSessionProvider>
   );
 }
@@ -145,6 +158,98 @@ describe("classroom miniview", () => {
     expect(append).not.toHaveBeenCalled();
     expect(host.parentElement).toBe(outlet);
   });
+
+  it.each([false, true])(
+    "hides the classroom during a quiz and restores it without remounting (already minimized: %s)",
+    (minimized) => {
+      const view = render(<View />);
+      const board = screen.getByLabelText("Whiteboard state");
+      fireEvent.change(board, { target: { value: "Keep drawing" } });
+      if (minimized)
+        fireEvent.click(screen.getByRole("button", { name: "floatingWindow" }));
+
+      state.pathname = "/es/school/classes/class-1";
+      view.rerender(<View classroom={false} quiz />);
+      const mini = document.querySelector<HTMLElement>(
+        "[data-classroom-mini]",
+      )!;
+      expect(mini.hidden).toBe(true);
+      expect(mini.contains(board)).toBe(true);
+      expect(
+        screen.queryByRole("button", { name: "returnToClassroom" }),
+      ).toBeNull();
+      expect(screen.getByRole("textbox", { name: "Quiz answer" })).toBeTruthy();
+      expect(state.push).not.toHaveBeenCalled();
+      expect(state.mounts).toHaveBeenCalledTimes(1);
+      expect(state.unmounts).not.toHaveBeenCalled();
+
+      view.rerender(<View classroom={false} />);
+      expect(mini.hidden).toBe(false);
+      expect(
+        screen.getByRole("button", { name: "returnToClassroom" }),
+      ).toBeTruthy();
+      expect(screen.getByLabelText("Whiteboard state")).toBe(board);
+      expect((board as HTMLInputElement).value).toBe("Keep drawing");
+      expect(state.mounts).toHaveBeenCalledTimes(1);
+      expect(state.unmounts).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["document", "popup"])(
+    "closes an open %s window during a quiz and restores the same room in the miniview",
+    async (kind) => {
+      const frame = document.createElement("iframe");
+      document.body.append(frame);
+      const external = frame.contentWindow!;
+      external.close = vi.fn(() =>
+        external.dispatchEvent(new Event("pagehide")),
+      );
+      const open = vi.spyOn(window, "open").mockReturnValue(external);
+      if (kind === "document") {
+        vi.stubGlobal("documentPictureInPicture", {
+          requestWindow: vi.fn(async () => external),
+        });
+      } else {
+        delete (
+          HTMLVideoElement.prototype as HTMLVideoElement & {
+            webkitSetPresentationMode?: unknown;
+          }
+        ).webkitSetPresentationMode;
+      }
+      const view = render(<View />);
+      const board = screen.getByLabelText("Whiteboard state");
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", {
+            name:
+              kind === "document" ? "floatingWindow" : "openClassroomWindow",
+          }),
+        );
+      });
+      expect(external.document.body.contains(board)).toBe(true);
+
+      state.pathname = "/es/school/classes/class-1";
+      view.rerender(<View classroom={false} quiz />);
+      const mini = document.querySelector<HTMLElement>(
+        "[data-classroom-mini]",
+      )!;
+      expect(external.close).toHaveBeenCalledTimes(1);
+      expect(mini.hidden).toBe(true);
+      expect(mini.contains(board)).toBe(true);
+      expect(state.push).not.toHaveBeenCalled();
+
+      view.rerender(<View classroom={false} />);
+      expect(mini.hidden).toBe(false);
+      expect(screen.getByLabelText("Whiteboard state")).toBe(board);
+      expect(
+        screen.getByRole("button", { name: "returnToClassroom" }),
+      ).toBeTruthy();
+      expect(open).toHaveBeenCalledTimes(kind === "popup" ? 1 : 0);
+      expect(state.mounts).toHaveBeenCalledTimes(1);
+      expect(state.unmounts).not.toHaveBeenCalled();
+      frame.remove();
+    },
+  );
 
   it("restores Chrome's closed Document PiP into a miniview with only the restore action", async () => {
     const frame = document.createElement("iframe");
