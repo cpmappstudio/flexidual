@@ -9,11 +9,21 @@ import { getFunctionName } from "convex/server";
 import type { ComponentProps, ComponentType } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import ClassDetailPage from "@/app/[locale]/[orgSlug]/classes/[classId]/page";
+import type { FunctionReturnType } from "convex/server";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import { DEFAULT_GRADING_POLICY } from "@/lib/grading";
 
 const state = vi.hoisted(() => ({
   now: 0,
   classId: "course",
+  courseName: "Biology",
   authorized: true,
+  userId: "teacher" as string | undefined,
+  students: [] as string[],
+  gradeAssignments: [] as { gradeCode: string; teacherId: string }[],
+  canManageCampus: false,
+  gradebookQueries: vi.fn(),
   upload: vi.fn(),
   duration: vi.fn(),
   success: vi.fn(),
@@ -28,7 +38,7 @@ vi.mock("next/dynamic", async () => {
 });
 vi.mock("next-intl", () => ({
   useLocale: () => "en",
-  useFormatter: () => ({}),
+  useFormatter: () => ({ number: (value: number) => String(value) }),
   useTranslations: (namespace?: string) => (key: string) =>
     namespace ? `${namespace}.${key}` : key,
 }));
@@ -44,7 +54,9 @@ vi.mock("@/hooks/use-current-minute", () => ({
   useCurrentMinute: () => state.now,
 }));
 vi.mock("@/hooks/use-staff-access", () => ({
-  useStaffAccess: () => ({ access: { canManageCampus: false } }),
+  useStaffAccess: () => ({
+    access: { canManageCampus: state.canManageCampus },
+  }),
 }));
 vi.mock("convex/react", () => ({
   useConvex: () => state.client,
@@ -58,11 +70,59 @@ vi.mock("convex/react", () => ({
         return {
           _id: state.classId,
           teacherId: "teacher",
-          name: "Biology",
-          students: [],
+          name: state.courseName,
+          curriculumTitle: "Threshold Audit Curriculum",
+          gradeName: "1st Grade",
+          students: state.students,
+          gradeAssignments: state.gradeAssignments,
         };
       case "users:getCurrentUser":
-        return { _id: "teacher" };
+        return state.userId ? { _id: state.userId } : undefined;
+      case "classes:getStudents":
+        state.gradebookQueries("classes:getStudents", args);
+        return state.students.map((_id) => ({ _id, fullName: _id }));
+      case "courseGradebook:get":
+        state.gradebookQueries("courseGradebook:get", args);
+        return {
+          groups: [],
+          groupId: null,
+          periodName: "2026",
+          ungroupedAvailable: false,
+          timeZone: "America/Tegucigalpa",
+          policy: DEFAULT_GRADING_POLICY,
+          activities: [
+            {
+              id: "assignment" as Id<"courseTasks">,
+              title: "Assignment",
+              quiz: false,
+              category: "assignment",
+              startAt: 0,
+              maxPoints: 100,
+              decimalPlaces: 2,
+            },
+          ],
+          rows: state.students.map((studentId) => ({
+            studentId: studentId as Id<"users">,
+            scores: {
+              assignment: {
+                points: null,
+                assigned: true,
+                hasDraft: false,
+                needsReview: false,
+              },
+            },
+            total: {
+              percentage: null,
+              grade: null,
+              provisional: true,
+              reason: "empty",
+            },
+          })),
+          pageIndex: 0,
+          pageSize: 25,
+          hasNext: false,
+          tooManyActivities: false,
+        } satisfies FunctionReturnType<typeof api.courseGradebook.get>;
       case "lessons:getClassCurriculumProgress":
         return {
           lessons: [],
@@ -135,7 +195,13 @@ vi.mock("@/components/student/rocket-transition", () => ({
 beforeEach(() => {
   state.now = 0;
   state.classId = "course";
+  state.courseName = "Biology";
   state.authorized = true;
+  state.userId = "teacher";
+  state.students = [];
+  state.gradeAssignments = [];
+  state.canManageCampus = false;
+  state.gradebookQueries.mockClear();
   state.upload.mockReset();
   state.duration.mockReset().mockResolvedValue(60_000);
   state.success.mockReset();
@@ -180,6 +246,165 @@ test("the upcoming calendar link uses the current campus and course filter", () 
       .getByRole("link", { name: "navigation.calendar" })
       .getAttribute("href"),
   ).toBe("/campus/calendar?classId=other-course");
+});
+
+test.each([
+  "GRADING THRESHOLD CHROME mwcjyvy7",
+  "Averylongcoursenamewithoutspaces".repeat(4),
+])(
+  "the mobile course header gives %s a full-width row below its actions",
+  (name) => {
+    state.courseName = name;
+    state.canManageCampus = true;
+    render(<ClassDetailPage />);
+    const title = screen.getByRole("heading", { level: 1, name });
+    const header = title.closest("header");
+    const text = title.parentElement!;
+    const edit = screen.getByRole("link", { name: "class.edit" });
+    const actions = edit.parentElement!;
+    expect(header).not.toBeNull();
+    expect(text.parentElement).toBe(header);
+    expect(actions.parentElement).toBe(header);
+    expect(text.classList.contains("col-span-2")).toBe(true);
+    expect(text.classList.contains("row-start-2")).toBe(true);
+    expect(actions.classList.contains("col-start-2")).toBe(true);
+    expect(actions.classList.contains("row-start-1")).toBe(true);
+    expect(actions.classList.contains("sm:col-start-3")).toBe(true);
+    expect(title.classList.contains("text-2xl")).toBe(true);
+    expect(title.classList.contains("sm:text-3xl")).toBe(true);
+    expect(title.classList.contains("[overflow-wrap:anywhere]")).toBe(true);
+    expect(edit.getAttribute("href")).toBe("/campus/classes/new?edit=course");
+    expect(
+      screen.getByRole("link", { name: "classroom.courseChat" }).parentElement,
+    ).toBe(actions);
+  },
+);
+
+test.each([
+  { userId: "teacher", view: "teacher" },
+  { userId: "student", view: "student" },
+  { userId: "tutor", view: null },
+  { userId: "other-teacher", view: null },
+  { userId: undefined, view: null },
+])("the course gradebook chooses the view for $userId", ({ userId, view }) => {
+  state.userId = userId;
+  state.students = ["student"];
+  render(<ClassDetailPage />);
+  const tab = screen.queryByRole("tab", { name: "gradebook.tab" });
+  expect(state.gradebookQueries).not.toHaveBeenCalled();
+  if (!view) {
+    expect(tab).toBeNull();
+    return;
+  }
+  expect(tab).toBeTruthy();
+  fireEvent.mouseDown(tab!, { button: 0, ctrlKey: false });
+  expect(
+    screen.getByRole("heading", { name: `gradebook.${view}.title` }),
+  ).toBeTruthy();
+  expect(
+    screen.queryByRole("heading", {
+      name: `gradebook.${view === "teacher" ? "student" : "teacher"}.title`,
+    }),
+  ).toBeNull();
+  if (view === "student") {
+    expect(state.gradebookQueries).not.toHaveBeenCalled();
+    expect(screen.queryByRole("table")).toBeNull();
+  } else {
+    expect(state.gradebookQueries).toHaveBeenCalledWith("classes:getStudents", {
+      classId: state.classId,
+    });
+    expect(state.gradebookQueries).toHaveBeenCalledWith(
+      "courseGradebook:get",
+      expect.objectContaining({
+        classId: state.classId,
+        studentIds: ["student"],
+        pageIndex: 0,
+      }),
+    );
+  }
+});
+
+test("multigrade teachers and authorized administrators keep the teacher gradebook view", () => {
+  state.userId = "grade-teacher";
+  state.gradeAssignments = [{ gradeCode: "02", teacherId: "grade-teacher" }];
+  const view = render(<ClassDetailPage />);
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "gradebook.tab" }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  expect(
+    screen.getByRole("heading", { name: "gradebook.teacher.title" }),
+  ).toBeTruthy();
+  state.userId = "admin";
+  state.gradeAssignments = [];
+  state.canManageCampus = true;
+  view.rerender(<ClassDetailPage />);
+  expect(
+    screen.getByRole("heading", { name: "gradebook.teacher.title" }),
+  ).toBeTruthy();
+});
+
+test("the gradebook uses the plain course-tab layout without a card or redundant description", () => {
+  state.students = ["student"];
+  render(<ClassDetailPage />);
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "gradebook.tab" }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  const heading = screen.getByRole("heading", {
+    name: "gradebook.teacher.title",
+  });
+  const section = heading.closest("section")!;
+  expect(heading.className).toBe("text-lg font-semibold");
+  expect(heading.parentElement?.classList.contains("sm:min-h-11")).toBe(true);
+  expect(heading.parentElement?.classList.contains("sm:items-center")).toBe(
+    true,
+  );
+  expect(section.classList.contains("space-y-5")).toBe(true);
+  expect(section.classList.contains("h-full")).toBe(false);
+  expect(section.classList.contains("flex")).toBe(false);
+  for (const cardClass of ["rounded-xl", "border", "bg-card", "p-5"]) {
+    expect(section.classList.contains(cardClass)).toBe(false);
+  }
+  expect(section.querySelector("p")).toBeNull();
+  expect(section.querySelector("table")).toBeTruthy();
+});
+
+test("switching from a teacher to a student removes the teacher table and its queries", () => {
+  state.students = ["student"];
+  const view = render(<ClassDetailPage />);
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "gradebook.tab" }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  expect(screen.getByRole("table")).toBeTruthy();
+  state.gradebookQueries.mockClear();
+  state.userId = "student";
+  view.rerender(<ClassDetailPage />);
+  expect(
+    screen.getByRole("heading", { name: "gradebook.student.title" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(state.gradebookQueries).not.toHaveBeenCalled();
+});
+
+test("removing enrollment hides an open student's gradebook", () => {
+  state.userId = "student";
+  state.students = ["student"];
+  const view = render(<ClassDetailPage />);
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "gradebook.tab" }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  expect(
+    screen.getByRole("heading", { name: "gradebook.student.title" }),
+  ).toBeTruthy();
+  state.students = [];
+  view.rerender(<ClassDetailPage />);
+  expect(screen.queryByRole("tab", { name: "gradebook.tab" })).toBeNull();
+  expect(
+    screen.queryByRole("heading", { name: "gradebook.student.title" }),
+  ).toBeNull();
 });
 
 async function startUpload() {

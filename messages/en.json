@@ -1,4 +1,38 @@
 {
+  "gradebook": {
+    "tab": "Gradebook",
+    "pendingValue": "No published grade",
+    "group": "Academic period group",
+    "add": "Add",
+    "wholePeriod": "Whole academic period",
+    "ungrouped": "Unassigned to a group",
+    "groupTotal": "{group} total",
+    "percentage": "Score",
+    "scaleGrade": "Grade (/{max})",
+    "comment": "Comment",
+    "noComment": "No published comment",
+    "commentFor": "Comment for {student} · {activity}",
+    "reviewFor": "Review {activity} for {student}",
+    "dueDate": "Due {date}",
+    "notAssigned": "Not assigned to this student",
+    "needsReview": "Needs review",
+    "provisional": "Provisional",
+    "provisionalHint": "Uses published grades only. Missing grades are not zero; categories with no published grades are excluded and the available weights are redistributed.",
+    "noActivities": "There are no gradable activities in this group.",
+    "tooManyActivities": "This view supports up to {max} gradable activities per group. No partial total is shown.",
+    "totalUnavailable": {
+      "empty": "No contributing published grades",
+      "weights": "Evaluation category weights are not configured",
+      "uncategorized": "A published grade has no configured evaluation category",
+      "invalid": "The grading data cannot be aggregated safely"
+    },
+    "teacher": {
+      "title": "Course grades"
+    },
+    "student": {
+      "title": "My grades"
+    }
+  },
   "courseQuizzes": {
     "reviewPendingQuestions": "Answer remaining ({count})",
     "answerAllQuestions": "Answer every question before submitting your quiz.",
@@ -253,18 +287,34 @@
     }
   },
   "grading": {
+    "periodGroup": {
+      "label": "Academic period group",
+      "placeholder": "Select a group",
+      "option": "{name} ({start} – {end})",
+      "required": "Select a group for this activity. Its date may fall outside the academic period.",
+      "invalid": "This group does not belong to the course's academic period. Review the selection.",
+      "changed": "The activity or its groups changed. Select the group again; if needed, close and reopen the editor.",
+      "locked": "This operation cannot change an existing activity's group."
+    },
     "weights": {
-      "title": "Grading weights",
-      "description": "Default percentages for all courses without their own weights. Changes do not alter individual grades or their scales.",
-      "courseDescription": "Use the current institutional percentages or save a complete distribution for this course. This configuration will be used for reports; it does not calculate a final grade.",
+      "title": "Evaluation categories",
+      "description": "Default categories and percentages for courses without their own configuration. Add categories for evaluations recorded outside FlexiDual. Individual grades and their scales do not change.",
+      "courseDescription": "Use the current institutional categories or customize the complete configuration for this course. You can add or remove custom categories. This does not calculate a final grade.",
       "categories": {
         "quiz": "Quizzes",
         "assignment": "Assignments"
       },
+      "categoryName": "Category {number} name",
+      "namePlaceholder": "Category name",
+      "addCategory": "Add evaluation category",
+      "removeCategory": "Remove {name}",
+      "platformCategory": "FlexiDual category",
+      "platformCategoryTooltip": "FlexiDual category: its name is fixed and it cannot be removed. You can change its percentage.",
       "percentage": "Percentage (%)",
       "total": "Total: {total}%.",
-      "validation": "Enter percentages from 0 to 100 with up to two decimal places. The total must be exactly 100%.",
-      "override": "Customize weights for this course",
+      "validation": "Name each category and enter percentages from 0 to 100 with up to two decimal places. The total must be exactly 100%.",
+      "categoryLimit": "Up to {max} categories.",
+      "override": "Customize evaluation categories for this course",
       "notConfigured": "The institution has not configured grading weights yet.",
       "save": "Save grading weights",
       "saved": "Grading weights saved.",
@@ -1085,7 +1135,7 @@
       "deletePeriodTitle": "Delete academic period?",
       "deletePeriodDescription": "This will permanently delete {name}.",
       "periodDeleted": "Academic period deleted.",
-      "periodDeleteInUse": "This period cannot be deleted because it is assigned to a course.",
+      "periodDeleteInUse": "This period cannot be deleted because it is assigned to a course or has linked activities.",
       "periodDeleteError": "Could not delete the academic period.",
       "scheduleWindow": "Daily schedule window",
       "startTime": "Start time",
@@ -1094,7 +1144,31 @@
       "windowSaved": "Schedule window updated.",
       "windowError": "Could not update the schedule window.",
       "timeZoneRequired": "Configure the institution time zone first",
-      "unavailable": "Academic settings are unavailable"
+      "unavailable": "Academic settings are unavailable",
+      "groups": {
+        "column": "Groups",
+        "question": "Does this academic period have groups?",
+        "none": "No",
+        "noneDescription": "The entire academic period is one group worth 100%.",
+        "enabled": "Yes",
+        "enabledDescription": "Divide the period into named, weighted date ranges.",
+        "datesRequired": "Select a valid period date range before adding groups.",
+        "count": "Number of groups",
+        "redistributionHint": "Changing the count redistributes dates and percentages equally. Reducing it removes the last groups. Changing the period dates redistributes dates only.",
+        "boundaries": "Move the boundaries between groups",
+        "boundaryLabel": "Last day of {name}",
+        "defaultName": "Group {number}",
+        "name": "Name",
+        "nameLabel": "Name of group {number}",
+        "dateRange": "Date range",
+        "percentage": "Percentage",
+        "percentageLabel": "Percentage of {name}",
+        "total": "Total: {total}%",
+        "validation": "Every day belongs to one group. Percentages must total 100%, with up to two decimal places.",
+        "invalid": "Check the group names, dates and percentages.",
+        "inUse": "A group with linked activities cannot be removed or disabled.",
+        "changed": "The groups changed while you were editing. Close and reopen this period to load the current configuration."
+      }
     },
     "grades": {
       "title": "Grades",

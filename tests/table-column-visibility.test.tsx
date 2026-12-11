@@ -61,6 +61,152 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+test("does not reserve toolbar space when the table has no controls", () => {
+  const { container } = render(
+    table(undefined, {
+      columnVisibilityKey: undefined,
+      filterColumn: undefined,
+      paginate: false,
+    }),
+  );
+  expect(
+    container.firstElementChild?.firstElementChild?.contains(
+      screen.getByRole("table"),
+    ),
+  ).toBe(true);
+});
+
+test.each(["search", "create"])(
+  "keeps the toolbar when only the %s control is provided",
+  (control) => {
+    const { container } = render(
+      table(undefined, {
+        columnVisibilityKey: undefined,
+        filterColumn: control === "search" ? "search" : undefined,
+        createAction:
+          control === "create" ? <button>Add New Student</button> : undefined,
+        paginate: false,
+      }),
+    );
+    const element =
+      control === "search"
+        ? screen.getByPlaceholderText("Search")
+        : screen.getByRole("button", { name: "Add New Student" });
+    expect(
+      container.firstElementChild?.firstElementChild?.contains(element),
+    ).toBe(true);
+  },
+);
+
+test("grouped headers use native spans without changing the shared table styles", () => {
+  render(
+    <DataTable
+      data={data}
+      columns={[
+        { accessorKey: "name", header: "Name" },
+        {
+          id: "details",
+          header: "Details",
+          columns: [
+            { accessorKey: "email", header: "Email" },
+            { accessorKey: "grade", header: "Grade" },
+          ],
+        },
+      ]}
+      paginate={false}
+    />,
+  );
+  const name = screen.getByRole("columnheader", { name: "Name" });
+  expect(name.getAttribute("rowspan")).toBe("2");
+  expect(
+    screen
+      .getByRole("columnheader", { name: "Details" })
+      .getAttribute("colspan"),
+  ).toBe("2");
+  const rows = screen.getAllByRole("row");
+  expect(within(rows[0]).getAllByRole("columnheader")).toHaveLength(2);
+  expect(within(rows[1]).getAllByRole("columnheader")).toHaveLength(2);
+  expect(within(rows[2]).getAllByRole("cell")).toHaveLength(3);
+  expect(screen.getByRole("table").classList.contains("bg-card")).toBe(true);
+});
+
+test("three-level column groups render each leaf once and span only their remaining rows", () => {
+  render(
+    <DataTable
+      data={data}
+      columns={[
+        { accessorKey: "name", header: "Name" },
+        {
+          id: "details",
+          header: "Details",
+          columns: [
+            { accessorKey: "grade", header: "Grade" },
+            {
+              id: "contact",
+              header: "Contact",
+              columns: [{ accessorKey: "email", header: "Email" }],
+            },
+          ],
+        },
+      ]}
+      paginate={false}
+    />,
+  );
+  expect(
+    screen.getByRole("columnheader", { name: "Name" }).getAttribute("rowspan"),
+  ).toBe("3");
+  expect(
+    screen.getByRole("columnheader", { name: "Grade" }).getAttribute("rowspan"),
+  ).toBe("2");
+  expect(screen.getAllByRole("columnheader")).toHaveLength(5);
+});
+
+test("group spans follow visible leaves and disappear when all their children are hidden", async () => {
+  render(
+    <DataTable
+      data={data}
+      columns={[
+        columns[0],
+        columns[1],
+        { id: "details", header: "Details", columns: columns.slice(2) },
+      ]}
+      columnVisibilityKey={keyA}
+      paginate={false}
+    />,
+  );
+  await toggle("Email");
+  expect(
+    screen
+      .getByRole("columnheader", { name: "Details" })
+      .getAttribute("colspan"),
+  ).toBe("1");
+  expect(screen.queryByRole("columnheader", { name: "Email" })).toBeNull();
+  expect(screen.getAllByRole("cell")).toHaveLength(2);
+  await toggle("Grade");
+  expect(screen.queryByRole("columnheader", { name: "Details" })).toBeNull();
+  expect(screen.getAllByRole("columnheader")).toHaveLength(1);
+  expect(
+    screen.getByRole("columnheader", { name: "Name" }).getAttribute("rowspan"),
+  ).toBe("1");
+});
+
+test("empty grouped tables span leaf columns rather than group headers", () => {
+  render(
+    <DataTable
+      data={[] as Person[]}
+      columns={[
+        columns[1],
+        { id: "details", header: "Details", columns: columns.slice(2) },
+      ]}
+      emptyMessage="No results"
+      paginate={false}
+    />,
+  );
+  expect(
+    screen.getByRole("cell", { name: "No results" }).getAttribute("colspan"),
+  ).toBe("3");
+});
+
 test("the native selector keeps existing defaults, hides headers and cells, and never offers internal columns", async () => {
   const saved = vi.spyOn(Storage.prototype, "setItem");
   const rowClick = vi.fn();

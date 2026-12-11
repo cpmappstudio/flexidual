@@ -51,6 +51,7 @@ export function GradingWeightsSettings({
             schoolId,
             weights,
             expectedVersion: draft?.version ?? state.version,
+            replaceCategories: true,
           });
           setPendingVersion(version);
           toast.success(t("saved"));

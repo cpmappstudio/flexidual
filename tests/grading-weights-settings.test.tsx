@@ -12,6 +12,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
 import {
   GRADING_CATEGORIES,
+  MAX_GRADING_CATEGORIES,
   type GradingWeightInputs,
   type GradingWeights,
 } from "@/lib/grading-weights";
@@ -49,7 +50,10 @@ beforeEach(() => {
   state.version = 0;
   state.update.mockReset().mockResolvedValue(1);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 test("institutional weights require explicit valid percentages and wait for reactive confirmation", async () => {
   const view = render(<GradingWeightsSettings {...props} />);
@@ -65,6 +69,7 @@ test("institutional weights require explicit valid percentages and wait for reac
       schoolId: props.schoolId,
       weights,
       expectedVersion: 0,
+      replaceCategories: true,
     }),
   );
   await waitFor(() =>
@@ -90,7 +95,7 @@ test("read-only institution settings cannot save weighting changes", () => {
   state.weights = weights;
   render(<GradingWeightsSettings {...props} readOnly />);
   expect(quizInput().closest("fieldset")?.disabled).toBe(true);
-  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.queryByRole("button", { name: "save" })).toBeNull();
   fireEvent.submit(quizInput().closest("form")!);
   expect(state.update).not.toHaveBeenCalled();
 });
@@ -162,7 +167,12 @@ test.each(["institution", "course"])(
     ).toBeTruthy();
     for (const category of GRADING_CATEGORIES) {
       const name = `categories.${category} (%)`;
-      expect(table.getByRole("rowheader", { name })).toBeTruthy();
+      const row = table.getByRole("rowheader", {
+        name: `categories.${category}`,
+      });
+      expect(within(row).getByRole<HTMLInputElement>("textbox").value).toBe(
+        `categories.${category}`,
+      );
       const input = table.getByRole<HTMLInputElement>("spinbutton", { name });
       expect(input.min).toBe("0");
       expect(input.max).toBe("100");
@@ -196,4 +206,162 @@ test("a course can configure its weights before the institution sets defaults", 
   fireEvent.click(screen.getByRole("checkbox", { name: "override" }));
   expect(quizInput().value).toBe("");
   expect(quizInput().closest("fieldset")?.disabled).toBe(false);
+});
+
+test("the institution can add, name, save and remove custom categories while platform rows stay protected", async () => {
+  state.weights = weights;
+  render(<GradingWeightsSettings {...props} />);
+  expect(screen.queryByRole("button", { name: "removeCategory" })).toBeNull();
+  expect(screen.getAllByRole("img", { name: "platformCategory" })).toHaveLength(
+    2,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "addCategory" }));
+  const name = screen.getAllByRole<HTMLInputElement>("textbox").at(-1)!;
+  expect(document.activeElement).toBe(name);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "save" }).disabled,
+  ).toBe(true);
+  fireEvent.change(name, { target: { value: "Participation" } });
+  const custom = screen
+    .getByRole("rowheader", { name: "Participation" })
+    .closest("tr")!;
+  fireEvent.change(within(custom).getByRole("spinbutton"), {
+    target: { value: "10" },
+  });
+  fireEvent.change(assignmentInput(), { target: { value: "70" } });
+  fireEvent.submit(quizInput().closest("form")!);
+  await waitFor(() => expect(state.update).toHaveBeenCalledOnce());
+  const saved = state.update.mock.calls[0][0].weights as GradingWeights;
+  expect(saved).toEqual([
+    weights[0],
+    { category: "assignment", weightBps: 7_000 },
+    {
+      category: expect.stringMatching(/^custom:/),
+      name: "Participation",
+      weightBps: 1_000,
+    },
+  ]);
+});
+
+test("platform names are read-only while their percentages remain editable", () => {
+  state.weights = weights;
+  render(<GradingWeightsSettings {...props} />);
+  const name = screen.getByDisplayValue<HTMLInputElement>("categories.quiz");
+  expect(name.readOnly).toBe(true);
+  expect(quizInput().readOnly).toBe(false);
+  fireEvent.change(name, {
+    target: { value: "Class tests" },
+  });
+  expect(name.value).toBe("categories.quiz");
+  expect(screen.queryByRole("button", { name: "removeCategory" })).toBeNull();
+  fireEvent.submit(quizInput().closest("form")!);
+  expect(state.update).not.toHaveBeenCalled();
+});
+
+test("custom names remain editable without changing their identity", async () => {
+  state.weights = [
+    weights[0],
+    { category: "assignment", weightBps: 7_000 },
+    { category: "custom:oral", name: "Oral work", weightBps: 1_000 },
+  ];
+  render(<GradingWeightsSettings {...props} />);
+  const name = screen.getByDisplayValue<HTMLInputElement>("Oral work");
+  expect(name.readOnly).toBe(false);
+  fireEvent.change(name, { target: { value: "Participation" } });
+  fireEvent.submit(quizInput().closest("form")!);
+  await waitFor(() =>
+    expect(state.update).toHaveBeenCalledWith({
+      schoolId: props.schoolId,
+      weights: [
+        weights[0],
+        { category: "assignment", weightBps: 7_000 },
+        { category: "custom:oral", name: "Participation", weightBps: 1_000 },
+      ],
+      expectedVersion: 0,
+      replaceCategories: true,
+    }),
+  );
+});
+
+test("stored platform aliases do not replace the fixed labels or dirty the form", () => {
+  state.weights = [{ ...weights[0], name: "Old alias" }, weights[1]];
+  render(<GradingWeightsSettings {...props} />);
+  expect(screen.queryByDisplayValue("Old alias")).toBeNull();
+  expect(screen.getByDisplayValue("categories.quiz")).toBeTruthy();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "save" }).disabled,
+  ).toBe(true);
+});
+
+test("the platform seal explains its source on keyboard focus", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  state.weights = weights;
+  render(<GradingWeightsSettings {...props} />);
+  fireEvent.focus(screen.getAllByRole("img", { name: "platformCategory" })[0]);
+  expect((await screen.findByRole("tooltip")).textContent).toBe(
+    "platformCategoryTooltip",
+  );
+});
+
+test("the row limit stays bounded and deleting a zero-weight item remains a real change", () => {
+  state.weights = [
+    ...weights,
+    ...Array.from(
+      { length: MAX_GRADING_CATEGORIES - weights.length },
+      (_, index) => ({
+        category: `custom:item-${index}`,
+        name: `Item ${index}`,
+        weightBps: 0,
+      }),
+    ),
+  ];
+  render(<GradingWeightsSettings {...props} />);
+  const add = screen.getByRole<HTMLButtonElement>("button", {
+    name: "addCategory",
+  });
+  expect(add.disabled).toBe(true);
+  fireEvent.click(screen.getAllByRole("button", { name: "removeCategory" })[0]);
+  expect(add.disabled).toBe(false);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "save" }).disabled,
+  ).toBe(false);
+});
+
+test("a course can remove template custom items without changing the institution and restore live inheritance", () => {
+  const defaults = [
+    { category: "quiz", weightBps: 2_000 },
+    { category: "assignment", weightBps: 7_000 },
+    { category: "custom:oral", name: "Oral work", weightBps: 1_000 },
+  ];
+  const view = render(<CourseFields defaults={defaults} />);
+  expect(
+    screen.getByRole("button", { name: "addCategory" }).matches(":disabled"),
+  ).toBe(true);
+  fireEvent.click(screen.getByRole("checkbox", { name: "override" }));
+  fireEvent.click(screen.getByRole("button", { name: "removeCategory" }));
+  expect(screen.queryByDisplayValue("Oral work")).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByDisplayValue("categories.assignment"),
+  );
+  expect(defaults).toHaveLength(3);
+  view.rerender(
+    <CourseFields
+      defaults={defaults.map((row) =>
+        row.category === "custom:oral" ? { ...row, name: "Speaking" } : row,
+      )}
+    />,
+  );
+  expect(screen.queryByDisplayValue("Speaking")).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", { name: "override" }));
+  expect(screen.getByDisplayValue("Speaking")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "removeCategory" }).matches(":disabled"),
+  ).toBe(true);
 });

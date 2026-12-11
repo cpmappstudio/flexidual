@@ -209,7 +209,10 @@ vi.mock("@/hooks/use-task-file-request", () => ({
   useTaskFileRequest: () => vi.fn(),
 }));
 
-import { CourseTaskDetail } from "@/components/teaching/classes/course-task-detail";
+import {
+  CourseTaskDetail,
+  CourseTaskTeacherReview,
+} from "@/components/teaching/classes/course-task-detail";
 
 vi.mock("@/components/teaching/classes/course-quiz-definition", () => ({
   CourseQuizDefinition: () => <p>quizDefinition</p>,
@@ -387,6 +390,35 @@ test("graded activities allow reviewing an assigned student before a file is sub
   ).toBeTruthy();
   expect(screen.queryByLabelText("task-feedback")).toBeNull();
 });
+
+test.each([false, true])(
+  "the shared review entry point reuses the existing drawer for its activity kind (quiz: %s)",
+  (quiz) => {
+    detailState.task.grading = {
+      maxPoints: 20,
+      scaleMax: 100,
+      decimalPlaces: 2,
+    };
+    render(
+      <CourseTaskTeacherReview
+        taskId={"task-id" as Id<"courseTasks">}
+        studentId={"student-0" as Id<"users">}
+        timeZone="UTC"
+        canGrade
+        quiz={quiz}
+        onClose={vi.fn()}
+      />,
+    );
+    if (quiz) {
+      expect(screen.getByText("quizReview")).toBeTruthy();
+      expect(screen.queryByRole("spinbutton")).toBeNull();
+    } else {
+      expect(screen.getByRole("dialog", { name: "Student 0" })).toBeTruthy();
+      expect(screen.getByRole("spinbutton", { name: "points" })).toBeTruthy();
+      expect(screen.getByText("Trabajo_de_Grado.pdf")).toBeTruthy();
+    }
+  },
+);
 
 test("bulk publication uses all server drafts and blocks when a visible grade is invalid", async () => {
   detailState.task.grading = { maxPoints: 20, scaleMax: 100, decimalPlaces: 2 };

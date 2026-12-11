@@ -9,15 +9,19 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import type { GradingWeights } from "@/lib/grading-weights";
 
 const state = vi.hoisted(() => ({
   course: null as FunctionReturnType<typeof api.classes.get>,
+  editing: true,
+  institutionalWeights: [] as GradingWeights,
   update: vi.fn(),
   push: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({
   useParams: () => ({ orgSlug: "campus" }),
-  useSearchParams: () => new URLSearchParams("edit=course-id"),
+  useSearchParams: () =>
+    new URLSearchParams(state.editing ? "edit=course-id" : ""),
 }));
 vi.mock("@/i18n/navigation", () => ({
   useRouter: () => ({ push: state.push, replace: vi.fn() }),
@@ -83,18 +87,12 @@ vi.mock("convex/react", async () => {
           return [];
         case "academicSettings:getGradingWeights":
           return {
-            weights: [
-              { category: "quiz", weightBps: 2_000 },
-              { category: "assignment", weightBps: 8_000 },
-            ],
+            weights: state.institutionalWeights,
             version: 1,
           };
         case "academicSettings:getGradingWeightsForCourse":
           return {
-            institutionalWeights: [
-              { category: "quiz", weightBps: 2_000 },
-              { category: "assignment", weightBps: 8_000 },
-            ],
+            institutionalWeights: state.institutionalWeights,
           };
         case "academicSettings:get":
           return {
@@ -130,6 +128,11 @@ beforeEach(() => {
   );
   state.update.mockReset().mockResolvedValue(null);
   state.push.mockReset();
+  state.editing = true;
+  state.institutionalWeights = [
+    { category: "quiz", weightBps: 2_000 },
+    { category: "assignment", weightBps: 8_000 },
+  ];
   state.course = {
     _id: "course-id" as Id<"classes">,
     _creationTime: 1,
@@ -186,6 +189,7 @@ test("the actual course editor saves a complete override with its starting versi
       expect.objectContaining({
         classId: "course-id",
         expectedGradingWeightsVersion: 0,
+        replaceCategories: true,
         gradingWeights: [
           { category: "quiz", weightBps: 3_000 },
           { category: "assignment", weightBps: 7_000 },
@@ -242,3 +246,28 @@ test("a remote course configuration cannot silently overwrite a local weight edi
   expect(quizInput().value).toBe("60");
   expect(save().disabled).toBe(false);
 });
+
+test.each([false, true])(
+  "course defaults retain custom categories when editing=%s",
+  (editing) => {
+    state.editing = editing;
+    state.institutionalWeights = [
+      { category: "quiz", weightBps: 2_000 },
+      { category: "assignment", weightBps: 7_000 },
+      { category: "custom:oral", name: "Oral work", weightBps: 1_000 },
+    ];
+    render(<CoursePage />);
+    expect(screen.getByDisplayValue("Oral work")).toBeTruthy();
+    expect(
+      screen
+        .getByRole("button", { name: "removeCategory" })
+        .matches(":disabled"),
+    ).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: "override" }));
+    fireEvent.click(screen.getByRole("button", { name: "removeCategory" }));
+    expect(screen.queryByDisplayValue("Oral work")).toBeNull();
+    expect(quizInput().value).toBe("20");
+    expect(assignmentInput().value).toBe("70");
+    expect(state.institutionalWeights).toHaveLength(3);
+  },
+);

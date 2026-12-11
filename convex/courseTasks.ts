@@ -57,6 +57,11 @@ import {
   gradingCategoryValidator,
   resolveTaskGradingCategory,
 } from "./model/gradingWeights";
+import {
+  resolveTaskAcademicPeriodGroup,
+  taskAcademicPeriodGroupFields,
+  taskAcademicPeriodGroupSelectionValidator,
+} from "./model/academicPeriodGroups";
 
 const taskValidator = v.object({
   _id: v.id("courseTasks"),
@@ -70,6 +75,7 @@ const taskValidator = v.object({
   description: v.optional(v.string()),
   grading: v.optional(gradingConfigurationValidator),
   gradingCategory: v.optional(gradingCategoryValidator),
+  ...taskAcademicPeriodGroupFields,
   availableAt: v.optional(v.number()),
   availabilitySortAt: v.optional(v.number()),
   releasedAt: v.optional(v.number()),
@@ -302,6 +308,7 @@ export const create = mutation({
     draft: v.optional(v.boolean()),
     grading: v.optional(v.union(v.null(), v.object({ maxPoints: v.number() }))),
     gradingCategory: v.optional(gradingCategoryValidator),
+    academicPeriodGroup: v.optional(taskAcademicPeriodGroupSelectionValidator),
   },
   returns: v.id("courseTasks"),
   handler: async (ctx, args) => {
@@ -332,6 +339,12 @@ export const create = mutation({
       requireFutureDue: true,
     });
 
+    const academicPeriodGroup = await resolveTaskAcademicPeriodGroup(
+      ctx,
+      course,
+      grading !== undefined,
+      args.academicPeriodGroup,
+    );
     const taskId = await ctx.db.insert("courseTasks", {
       classId: course._id,
       createdBy: user._id,
@@ -340,6 +353,7 @@ export const create = mutation({
       description,
       grading,
       gradingCategory,
+      academicPeriodGroup,
       availableAt: args.availableAt,
       availabilitySortAt:
         !args.draft && args.availableAt !== undefined && args.availableAt > now
@@ -385,6 +399,7 @@ export const update = mutation({
     expectedUpdatedAt: v.optional(v.number()),
     grading: v.optional(v.union(v.null(), v.object({ maxPoints: v.number() }))),
     gradingCategory: v.optional(v.union(gradingCategoryValidator, v.null())),
+    academicPeriodGroup: v.optional(taskAcademicPeriodGroupSelectionValidator),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -394,6 +409,11 @@ export const update = mutation({
     const course = await requireTaskManager(ctx, task.classId, user._id);
     const now = Date.now();
     const courseEndAt = await requireOpenCourse(ctx, course, now);
+    if (
+      args.academicPeriodGroup !== undefined &&
+      args.expectedUpdatedAt !== task.updatedAt
+    )
+      throw new ConvexError("TASK_PERIOD_GROUP_CHANGED");
     if (
       args.gradingCategory !== undefined &&
       args.expectedUpdatedAt !== task.updatedAt
@@ -485,6 +505,13 @@ export const update = mutation({
       grading !== undefined,
       task,
     );
+    const academicPeriodGroup = await resolveTaskAcademicPeriodGroup(
+      ctx,
+      course,
+      grading !== undefined,
+      args.academicPeriodGroup,
+      task,
+    );
     const updatedAt = Math.max(now, task.updatedAt + 1);
     const updatedTask = {
       ...task,
@@ -504,6 +531,7 @@ export const update = mutation({
         : task.quiz,
       grading,
       gradingCategory,
+      academicPeriodGroup,
       title,
       description,
       availableAt,
@@ -526,6 +554,7 @@ export const update = mutation({
       quiz: updatedTask.quiz,
       grading,
       gradingCategory,
+      academicPeriodGroup,
       title,
       description,
       availableAt,
@@ -613,6 +642,12 @@ export const publish = mutation({
     const now = Date.now();
     const courseEndAt = await requireOpenCourse(ctx, course, now);
     if (!task.isDraft) throw new ConvexError("TASK_ALREADY_PUBLISHED");
+    await resolveTaskAcademicPeriodGroup(
+      ctx,
+      course,
+      task.grading !== undefined,
+      task.academicPeriodGroup,
+    );
     validateTaskDates({
       availableAt: task.availableAt,
       dueAt: task.dueAt,

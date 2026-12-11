@@ -2434,6 +2434,7 @@ export const update = mutation({
     approvedScheduleShareIds: v.optional(v.array(v.id("classes"))),
     gradingWeights: v.optional(v.union(gradingWeightsValidator, v.null())),
     expectedGradingWeightsVersion: v.optional(v.number()),
+    replaceCategories: v.optional(v.boolean()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -2460,6 +2461,7 @@ export const update = mutation({
       classData,
       args.gradingWeights,
       args.expectedGradingWeightsVersion,
+      args.replaceCategories,
     );
 
     if (
