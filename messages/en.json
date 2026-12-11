@@ -204,6 +204,12 @@
       "scheduled": "Publication scheduled"
     },
     "images": {
+      "include": "Include images in question prompts",
+      "includeHint": "Upload or paste images to accompany your questions.",
+      "removeAllTitle": "Remove images from question prompts?",
+      "removeAllDescription": "{count, plural, one {The image will be removed when you save your changes.} other {All # images will be removed when you save your changes.}}",
+      "keepImages": "Keep images",
+      "removeAll": "Remove images",
       "add": "Add image",
       "replace": "Replace image",
       "remove": "Remove image",

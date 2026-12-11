@@ -204,6 +204,12 @@
       "scheduled": "Publicação programada"
     },
     "images": {
+      "include": "Incluir imagens nos enunciados",
+      "includeHint": "Envie ou cole imagens para acompanhar suas perguntas.",
+      "removeAllTitle": "Remover as imagens dos enunciados?",
+      "removeAllDescription": "{count, plural, one {A imagem será removida quando você salvar as alterações.} other {As # imagens serão removidas quando você salvar as alterações.}}",
+      "keepImages": "Manter imagens",
+      "removeAll": "Remover imagens",
       "add": "Adicionar imagem",
       "replace": "Substituir imagem",
       "remove": "Remover imagem",

@@ -107,6 +107,7 @@ export function CourseQuizEditor({
     task?.quiz?.shuffleQuestions ?? false,
   );
   const [questions, setQuestions] = useState<QuizQuestionDraft[]>([]);
+  const [imagesEnabled, setImagesEnabled] = useState(false);
   const [baselineQuestions, setBaselineQuestions] = useState<
     QuizQuestionDraft[] | null
   >(null);
@@ -192,6 +193,7 @@ export function CourseQuizEditor({
     setDuration(String(latest.quiz!.durationMinutes));
     setShuffleQuestions(latest.quiz?.shuffleQuestions ?? false);
     setQuestions(drafts ?? []);
+    setImagesEnabled(drafts?.some((question) => !!question.image) ?? false);
     setBaselineQuestions(drafts);
     setDirty(false);
     setFormError(undefined);
@@ -627,6 +629,8 @@ export function CourseQuizEditor({
                   {editingQuestions ? (
                     <CourseQuizQuestionsEditor
                       questions={questions}
+                      imagesEnabled={imagesEnabled}
+                      onImagesEnabledChange={setImagesEnabled}
                       decimalPlaces={decimalPlaces}
                       disabled={disabled || questionsLocked}
                       issues={issues}

@@ -30,6 +30,7 @@ export function useQuizImageSelection(
     // Preserve ordinary text paste, including mixed clipboard content.
     if (!event.clipboardData.getData("text/plain")) event.preventDefault();
     select(file, true);
+    return true;
   }
   return {
     select,

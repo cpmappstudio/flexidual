@@ -1,10 +1,22 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { ChevronDown, Plus } from "lucide-react";
 import { useTranslations } from "next-intl";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -82,6 +94,8 @@ export function createQuizQuestionDraft(
 
 export function CourseQuizQuestionsEditor({
   questions,
+  imagesEnabled,
+  onImagesEnabledChange,
   onChange,
   decimalPlaces,
   disabled,
@@ -90,6 +104,8 @@ export function CourseQuizQuestionsEditor({
   children,
 }: {
   questions: QuizQuestionDraft[];
+  imagesEnabled: boolean;
+  onImagesEnabledChange: (enabled: boolean) => void;
   onChange: (questions: QuizQuestionDraft[]) => void;
   decimalPlaces: number;
   disabled: boolean;
@@ -98,6 +114,9 @@ export function CourseQuizQuestionsEditor({
   children: React.ReactNode;
 }) {
   const t = useTranslations("courseQuizzes");
+  const [confirmingImageRemoval, setConfirmingImageRemoval] = useState(false);
+  const imageToggle = useRef<HTMLButtonElement>(null);
+  const imageCount = questions.filter((question) => question.image).length;
   const focusNewQuestion = useRef<string | undefined>(undefined);
   function update(id: string, change: Partial<QuizQuestionDraft>) {
     onChange(
@@ -131,10 +150,35 @@ export function CourseQuizQuestionsEditor({
           <p className="text-xs text-muted-foreground">{t("weightsHint")}</p>
         )}
       </div>
+      <div className="space-y-1">
+        <Label htmlFor="quiz-include-images" className="min-h-11 gap-2">
+          <Checkbox
+            ref={imageToggle}
+            id="quiz-include-images"
+            checked={imagesEnabled}
+            disabled={disabled}
+            aria-describedby="quiz-include-images-hint"
+            onCheckedChange={(checked) => {
+              if (disabled) return;
+              if (!checked && imageCount > 0) setConfirmingImageRemoval(true);
+              else onImagesEnabledChange(checked === true);
+            }}
+          />
+          {t("images.include")}
+        </Label>
+        <p
+          id="quiz-include-images-hint"
+          className="text-xs text-muted-foreground"
+        >
+          {t("images.includeHint")}
+        </p>
+      </div>
       {questions.map((question, index) => (
         <CourseQuizQuestionEditor
           key={question.id}
           question={question}
+          imagesEnabled={imagesEnabled}
+          onEnableImages={() => onImagesEnabledChange(true)}
           number={index + 1}
           count={questions.length}
           decimalPlaces={decimalPlaces}
@@ -208,6 +252,43 @@ export function CourseQuizQuestionsEditor({
         )}
       </div>
       {questions.length > 0 && children}
+      <AlertDialog
+        open={confirmingImageRemoval && !disabled}
+        onOpenChange={setConfirmingImageRemoval}
+      >
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            imageToggle.current?.focus();
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("images.removeAllTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("images.removeAllDescription", { count: imageCount })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="flex-wrap">
+            <AlertDialogCancel>{t("images.keepImages")}</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-white hover:bg-destructive/90"
+              disabled={disabled}
+              onClick={() => {
+                if (disabled) return;
+                onImagesEnabledChange(false);
+                onChange(
+                  questions.map((question) => ({
+                    ...question,
+                    image: undefined,
+                  })),
+                );
+              }}
+            >
+              {t("images.removeAll")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }
