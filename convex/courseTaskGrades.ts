@@ -27,6 +27,7 @@ import {
   QUIZ_RECIPIENT_BATCH_SIZE,
 } from "./model/courseQuizzes";
 import { sameGradingConfiguration } from "../lib/grading";
+import { quizTaskForRecipient } from "../lib/course-quizzes";
 
 async function getTaskAccess(ctx: QueryCtx, taskId: Id<"courseTasks">) {
   const user = await getCurrentUserOrThrow(ctx);
@@ -80,7 +81,7 @@ export const get = query({
       studentId,
     );
     return projectGradeEditorState(
-      task,
+      quizTaskForRecipient(task, recipient),
       grade,
       recipient.submissionRevision,
       access.kind === "manager",

@@ -15,6 +15,7 @@ interface ConvexErrorData {
   grades?: string;
   canShare?: boolean;
   conflicts?: TeacherScheduleConflictDetails[];
+  invalidStudentIds?: string[];
 }
 
 export function parseConvexError(error: unknown): ConvexErrorData | null {
@@ -61,6 +62,7 @@ export function parseConvexError(error: unknown): ConvexErrorData | null {
         "INVALID_PARTIAL_SELECTION",
         "NO_CLASSES_TO_CANCEL",
         "INVALID_DATE_RANGE",
+        "INVALID_QUIZ_ACCESS_DATES",
         "TIME_ZONE_REQUIRED",
         "CHAT_MUTED",
         "CHAT_ARCHIVED",

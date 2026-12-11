@@ -33,6 +33,21 @@ export const courseQuizImageReferenceValidator = v.object({
   alt: v.optional(v.string()),
 });
 
+export const courseQuizAccessValidator = v.object({
+  operationId: v.string(),
+  availableAt: v.number(),
+  dueAt: v.number(),
+  grantedAt: v.number(),
+  grantedBy: v.id("users"),
+  state: v.union(
+    v.literal("scheduled"),
+    v.literal("open"),
+    v.literal("closed"),
+  ),
+  openedAt: v.optional(v.number()),
+  closedAt: v.optional(v.number()),
+});
+
 const questionFields = {
   taskId: v.id("courseTasks"),
   order: v.number(),

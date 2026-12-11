@@ -11,6 +11,7 @@ import {
 import { isStudentEnrolled } from "./enrollments";
 import { getClassTimeZone } from "./timeZone";
 import { canManageClass } from "../permissions";
+import { quizTaskForRecipient } from "../../lib/course-quizzes";
 
 export async function requireTaskManager(
   ctx: QueryCtx | MutationCtx,
@@ -68,6 +69,7 @@ export async function canSubmitCourseTask(
   course: Doc<"classes">,
   task: Doc<"courseTasks">,
   now: number,
+  recipient?: Pick<Doc<"courseTaskRecipients">, "quizAccess">,
 ) {
   if (task.classId !== course._id || !course.isActive) return false;
   if (
@@ -78,10 +80,19 @@ export async function canSubmitCourseTask(
     return false;
   const endAt = await getCourseEndAt(ctx, course);
   if (endAt === undefined || now > endAt) return false;
-  if (task.kind === "quiz")
+  if (task.kind === "quiz") {
+    const access = recipient?.quizAccess;
+    const effective = quizTaskForRecipient(task, recipient);
     return (
-      task.quiz !== undefined && task.dueAt !== undefined && now < task.dueAt
+      effective.quiz !== undefined &&
+      effective.dueAt !== undefined &&
+      now < effective.dueAt &&
+      (!access ||
+        (access.state === "open" &&
+          access.openedAt !== undefined &&
+          now >= access.availableAt))
     );
+  }
   return (
     task.dueAt === undefined || now <= task.dueAt || task.allowLateSubmissions
   );

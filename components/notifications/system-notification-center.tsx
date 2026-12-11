@@ -62,7 +62,8 @@ function getNotificationTone(notification: SystemNotification) {
   if (notification.kind === "recording_available") return "success";
   if (
     notification.kind === "course_task" ||
-    notification.kind === "course_task_reminder"
+    notification.kind === "course_task_reminder" ||
+    notification.kind === "course_quiz_access"
   )
     return "primary";
   if (notification.kind === "announcement") return "primary";
@@ -181,7 +182,8 @@ function NotificationItem({
   const isCourseEvent = Boolean(notification.messageId);
   const isActivity =
     notification.kind === "course_task" ||
-    notification.kind === "course_task_reminder";
+    notification.kind === "course_task_reminder" ||
+    notification.kind === "course_quiz_access";
 
   return (
     <button
@@ -219,19 +221,21 @@ function NotificationItem({
             isUnread ? "font-semibold" : "font-normal",
           )}
         >
-          {isActivity
-            ? activityT(
-                getCourseActivityEventKey(
-                  notification.taskKind,
-                  notification.kind === "course_task_reminder"
-                    ? "course_task_reminder"
-                    : "course_task",
-                ),
-              )
-            : notification.kind === "announcement" &&
-                notification.announcementTitle
-              ? notification.announcementTitle
-              : t(`items.${translationKey}.title`)}
+          {notification.kind === "course_quiz_access"
+            ? t("items.course_quiz_access.title")
+            : isActivity
+              ? activityT(
+                  getCourseActivityEventKey(
+                    notification.taskKind,
+                    notification.kind === "course_task_reminder"
+                      ? "course_task_reminder"
+                      : "course_task",
+                  ),
+                )
+              : notification.kind === "announcement" &&
+                  notification.announcementTitle
+                ? notification.announcementTitle
+                : t(`items.${translationKey}.title`)}
           {isUnread && <span className="sr-only"> {t("unread")}</span>}
         </span>
         {isActivity ? (

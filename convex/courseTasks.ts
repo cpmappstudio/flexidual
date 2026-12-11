@@ -1,5 +1,8 @@
 import { isCourseTeacher } from "./model/courseAssignments";
-import { MAX_QUIZ_QUESTIONS } from "../lib/course-quizzes";
+import {
+  MAX_QUIZ_QUESTIONS,
+  quizTaskForRecipient,
+} from "../lib/course-quizzes";
 import {
   paginationOptsValidator,
   paginationResultValidator,
@@ -751,6 +754,10 @@ export const get = query({
     if (!task) return null;
     const access = await getCourseTaskAccess(ctx, task, user._id);
     if (access.kind === "none") throw new ConvexError("PERMISSION_DENIED");
+    const viewTask = quizTaskForRecipient(
+      task,
+      access.kind === "student" ? access.recipient : undefined,
+    );
     if (
       task.kind === "quiz" &&
       task.quiz &&
@@ -761,11 +768,11 @@ export const get = query({
         .withIndex("by_taskId_and_order", (q) => q.eq("taskId", taskId))
         .take(MAX_QUIZ_QUESTIONS);
       return {
-        ...task,
-        quiz: { ...task.quiz, questionCount: questions.length },
+        ...viewTask,
+        quiz: { ...viewTask.quiz!, questionCount: questions.length },
       };
     }
-    return task;
+    return viewTask;
   },
 });
 
@@ -788,6 +795,7 @@ export const getStatus = query({
       access.course,
       task,
       now,
+      access.kind === "student" ? access.recipient : undefined,
     );
     let canSubmit = access.kind === "student" && submissionsOpen;
     if (task.kind === "quiz" && access.kind === "student") {
@@ -865,12 +873,36 @@ export const listMyPending = query({
       )
       .order("desc")
       .take(PENDING_RECIPIENTS_PER_CLASS_LIMIT);
-    const recipients = [
-      ...recipientGroups.flat(),
-      ...legacyRecipients.filter(
-        (recipient) => recipient.submittedAt === undefined,
+    const exceptions = await Promise.all(
+      [...allowedClassIds].map((classId) =>
+        ctx.db
+          .query("courseTaskRecipients")
+          .withIndex(
+            "by_studentId_and_classId_and_quizAccess_state_and_submittedAt",
+            (q) =>
+              q
+                .eq("studentId", targetStudentId)
+                .eq("classId", classId)
+                .eq("quizAccess.state", "open")
+                .eq("submittedAt", undefined),
+          )
+          .take(PENDING_RECIPIENTS_PER_CLASS_LIMIT),
       ),
+    );
+    const recipients = [
+      ...new Map(
+        [
+          ...recipientGroups.flat(),
+          ...exceptions.flat(),
+          ...legacyRecipients.filter(
+            (recipient) => recipient.submittedAt === undefined,
+          ),
+        ].map((recipient) => [recipient.taskId, recipient]),
+      ).values(),
     ];
+    const recipientByTask = new Map(
+      recipients.map((recipient) => [recipient.taskId, recipient]),
+    );
     const tasks = await Promise.all(
       recipients.map((recipient) =>
         ctx.db.get("courseTasks", recipient.taskId),
@@ -906,10 +938,11 @@ export const listMyPending = query({
     );
     const pending = await Promise.all(
       relevantTasks.map(async (task) => {
+        const recipient = recipientByTask.get(task._id)!;
         const entry = accessibleCourses.get(task.classId);
         if (
           !entry ||
-          !(await canSubmitCourseTask(ctx, entry.course, task, now))
+          !(await canSubmitCourseTask(ctx, entry.course, task, now, recipient))
         )
           return null;
         return {
@@ -918,7 +951,7 @@ export const listMyPending = query({
           className: entry.course.name,
           title: task.title,
           description: task.description,
-          dueAt: task.dueAt,
+          dueAt: quizTaskForRecipient(task, recipient).dueAt,
           timeZone: entry.timeZone,
         };
       }),
@@ -963,13 +996,13 @@ async function toStudentTaskSummary(
   return {
     taskId: task._id,
     title: task.title,
-    dueAt: task.dueAt,
+    dueAt: quizTaskForRecipient(task, recipient).dueAt,
     submittedAt: recipient.submittedAt,
     submittedLate: recipient.submittedLate,
     status:
       recipient.submittedAt !== undefined
         ? ("submitted" as const)
-        : (await canSubmitCourseTask(ctx, course, task, now))
+        : (await canSubmitCourseTask(ctx, course, task, now, recipient))
           ? ("pending" as const)
           : ("closed" as const),
   };
@@ -1131,7 +1164,7 @@ export const listForClass = query({
               q.eq("taskId", task._id).eq("studentId", user._id),
             )
             .unique();
-          return recipient ? task : null;
+          return recipient ? quizTaskForRecipient(task, recipient) : null;
         }),
       );
       return { ...result, page: page.filter((task) => task !== null) };
@@ -1145,9 +1178,10 @@ export const listForClass = query({
       .order("desc")
       .paginate(args.paginationOpts);
     const page = await Promise.all(
-      result.page.map((recipient) =>
-        ctx.db.get("courseTasks", recipient.taskId),
-      ),
+      result.page.map(async (recipient) => {
+        const task = await ctx.db.get("courseTasks", recipient.taskId);
+        return task ? quizTaskForRecipient(task, recipient) : null;
+      }),
     );
     return { ...result, page: page.filter((task) => task !== null) };
   },

@@ -227,6 +227,29 @@
       "loadError": "The image could not be loaded.",
       "retry": "Retry",
       "uploadError": "The image could not be saved. Check it and try again."
+    },
+    "access": {
+      "action": "Grant quiz access",
+      "description": "The quiz will stay closed for other students.",
+      "students": "Students",
+      "empty": "No students are eligible for individual access.",
+      "loadMore": "Load more students",
+      "selected": "{count, plural, one {# student selected} other {# students selected}}",
+      "confirm": "Confirm access",
+      "saved": "Quiz access saved.",
+      "error": "Could not save. Check that the students have not started the quiz and that the course is active.",
+      "until": "Individual deadline: {date}",
+      "title": "Individual quiz access",
+      "studentsHint": "Only students who have not started the quiz.",
+      "search": "Search students",
+      "noResults": "No students match your search.",
+      "limit": "You can select up to {max} students at a time.",
+      "start": "Start",
+      "now": "Now",
+      "schedule": "Schedule",
+      "from": "Available from",
+      "to": "Available until",
+      "selectionChanged": "Students who are no longer available were removed from your selection. Review and confirm again."
     }
   },
   "grading": {
@@ -2608,6 +2631,10 @@
       "organizationRemoved": {
         "title": "Organization access removed",
         "body": "Your access to {organizationName} was removed."
+      },
+      "course_quiz_access": {
+        "title": "Quiz enabled for you",
+        "body": "{taskTitle} · {className}"
       }
     },
     "roleLabels": {

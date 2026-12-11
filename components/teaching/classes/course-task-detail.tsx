@@ -60,6 +60,7 @@ import { CourseTaskHeader } from "./course-task-header";
 import { CourseTaskSummary } from "./course-task-summary";
 import { CourseQuizDetail } from "./course-quiz-detail";
 import { CourseQuizTeacherReview } from "./course-quiz-teacher-review";
+import { CourseQuizAccessButton } from "./course-quiz-access-dialog";
 
 type SubmissionRow = FunctionReturnType<
   typeof api.courseTaskSubmissions.listForTask
@@ -120,6 +121,9 @@ export function CourseTaskDetail({
             timeZone={timeZone}
             canGrade={!!task.grading}
             quiz
+            individualAccess={
+              task.dueAt !== undefined && task.quiz?.closedAt === task.dueAt
+            }
           />
         )}
       </CourseQuizDetail>
@@ -450,11 +454,13 @@ function TeacherTaskSubmissions({
   timeZone,
   canGrade,
   quiz = false,
+  individualAccess = false,
 }: {
   taskId: Id<"courseTasks">;
   timeZone: string;
   canGrade: boolean;
   quiz?: boolean;
+  individualAccess?: boolean;
 }) {
   const t = useTranslations("courseTasks");
   const common = useTranslations("common");
@@ -573,6 +579,17 @@ function TeacherTaskSubmissions({
         cell: ({ row }) => (
           <div className="min-w-0 whitespace-normal break-words font-medium">
             {row.original.studentName}
+            {row.original.quizAccess && (
+              <p className="mt-1 text-xs font-normal text-muted-foreground">
+                {quizT("access.until", {
+                  date: format.dateTime(row.original.quizAccess.dueAt, {
+                    dateStyle: "short",
+                    timeStyle: "short",
+                    timeZone,
+                  }),
+                })}
+              </p>
+            )}
           </div>
         ),
       },
@@ -694,6 +711,9 @@ function TeacherTaskSubmissions({
     <section ref={submissionsRef} className="space-y-3 border-t pt-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="font-semibold">{t("submissions")}</h4>
+        {individualAccess && (
+          <CourseQuizAccessButton taskId={taskId} timeZone={timeZone} />
+        )}
         {canGrade && (!quiz || hasPublishableDrafts || publishingAll) && (
           <Button
             type="button"

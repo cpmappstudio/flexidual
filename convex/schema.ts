@@ -47,6 +47,7 @@ import {
   courseTaskKindValidator,
   courseQuizConfigurationValidator,
   courseQuizAttemptValidator,
+  courseQuizAccessValidator,
   courseQuizQuestionValidator,
   courseQuizAnswerValidator,
 } from "./model/courseQuizValidators";
@@ -463,6 +464,7 @@ export default defineSchema({
     submittedLate: v.optional(v.boolean()),
     submissionRevision: v.number(),
     quizAttempt: v.optional(courseQuizAttemptValidator),
+    quizAccess: v.optional(courseQuizAccessValidator),
     previousCorrection: v.optional(
       v.object({ revision: v.number(), submittedAt: v.number() }),
     ),
@@ -477,6 +479,12 @@ export default defineSchema({
     ),
   })
     .index("by_taskId_and_studentId", ["taskId", "studentId"])
+    .index("by_studentId_and_classId_and_quizAccess_state_and_submittedAt", [
+      "studentId",
+      "classId",
+      "quizAccess.state",
+      "submittedAt",
+    ])
     .index("by_taskId_and_submittedAt", ["taskId", "submittedAt"])
     .index("by_studentId_and_taskId", ["studentId", "taskId"])
     .index("by_studentId_and_classId_and_releasedAt", [
@@ -1023,6 +1031,7 @@ export default defineSchema({
       v.literal("broadcast_chat"),
       v.literal("course_task"),
       v.literal("course_task_reminder"),
+      v.literal("course_quiz_access"),
       v.literal("survey_invitation"),
     ),
     action: v.optional(

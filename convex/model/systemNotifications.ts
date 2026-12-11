@@ -8,6 +8,7 @@ import { getCourseTaskAccess } from "./courseTaskAccess";
 import { getSurveyStaffRole } from "./surveyAccess";
 import { getClassTimeZone } from "./timeZone";
 import { getBroadcastRole } from "./broadcastAccess";
+import { quizTaskForRecipient } from "../../lib/course-quizzes";
 
 export type SystemNotificationKind =
   | "course_enrollment"
@@ -25,6 +26,7 @@ export type SystemNotificationKind =
   | "broadcast_chat"
   | "course_task"
   | "course_task_reminder"
+  | "course_quiz_access"
   | "survey_invitation"
   | "announcement";
 
@@ -125,7 +127,8 @@ async function getVisibleNotification(
   }
   if (
     notification.kind === "course_task" ||
-    notification.kind === "course_task_reminder"
+    notification.kind === "course_task_reminder" ||
+    notification.kind === "course_quiz_access"
   ) {
     const task = notification.taskId
       ? await ctx.db.get("courseTasks", notification.taskId)
@@ -137,6 +140,13 @@ async function getVisibleNotification(
       notification.recipientId,
     );
     if (access.kind !== "student") return null;
+    if (
+      notification.kind === "course_quiz_access" &&
+      (!access.recipient.quizAccess ||
+        notification.dedupeKey !==
+          `quiz_access:${access.recipient._id}:${access.recipient.quizAccess.operationId}`)
+    )
+      return null;
     let reminderGeneration = notification.taskReminderGeneration;
     if (notification.messageId) {
       const message = await ctx.db.get(
@@ -170,8 +180,12 @@ async function getVisibleNotification(
     )
       return null;
     if (!includeTaskDetails) return notification;
+    const effectiveTask =
+      notification.kind === "course_quiz_access"
+        ? quizTaskForRecipient(task, access.recipient)
+        : task;
     const timeZone =
-      task.dueAt === undefined
+      effectiveTask.dueAt === undefined
         ? undefined
         : await getClassTimeZone(ctx, access.course);
     return {
@@ -179,7 +193,9 @@ async function getVisibleNotification(
       taskTitle: task.title,
       taskKind: task.kind ?? "files",
       className: access.course.name,
-      ...(task.dueAt === undefined ? {} : { taskDueAt: task.dueAt }),
+      ...(effectiveTask.dueAt === undefined
+        ? {}
+        : { taskDueAt: effectiveTask.dueAt }),
       ...(timeZone && isValidTimeZone(timeZone)
         ? { taskTimeZone: timeZone }
         : {}),

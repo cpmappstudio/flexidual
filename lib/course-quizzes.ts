@@ -1,4 +1,5 @@
 import type { Infer } from "convex/values";
+import type { Doc } from "../convex/_generated/dataModel";
 import type {
   courseQuizAnswerValidator,
   courseQuizQuestionInputValidator,
@@ -7,6 +8,7 @@ import { isValidPoints } from "./grading";
 
 export type QuizQuestionInput = Infer<typeof courseQuizQuestionInputValidator>;
 export const MAX_QUIZ_QUESTIONS = 50;
+export const MAX_QUIZ_ACCESS_STUDENTS = 50;
 export const MAX_QUIZ_OPTIONS = 10;
 export const MAX_QUIZ_TEXT_LENGTH = 10_000;
 export const MAX_QUIZ_DURATION_MINUTES = 1_440;
@@ -21,6 +23,41 @@ export function areQuizResultsAvailable(task: {
   quiz?: { closedAt?: number };
 }) {
   return task.dueAt !== undefined && task.quiz?.closedAt === task.dueAt;
+}
+
+export function quizTaskForRecipient(
+  task: Doc<"courseTasks">,
+  recipient?: Pick<Doc<"courseTaskRecipients">, "quizAccess"> | null,
+): Doc<"courseTasks"> {
+  const access = recipient?.quizAccess;
+  if (task.kind !== "quiz" || !task.quiz || !access) return task;
+  // Only the student's view changes; the shared activity keeps its original dates.
+  return {
+    ...task,
+    availableAt: access.availableAt,
+    releasedAt: access.openedAt,
+    dueAt: access.dueAt,
+    quiz: { ...task.quiz, closedAt: access.closedAt },
+    updatedAt: Math.max(
+      task.updatedAt,
+      access.grantedAt,
+      access.openedAt ?? 0,
+      access.closedAt ?? 0,
+    ),
+  };
+}
+
+export function hasUnstartedQuizAttempt(
+  recipient: Pick<
+    Doc<"courseTaskRecipients">,
+    "quizAttempt" | "submittedAt" | "submissionRevision"
+  >,
+) {
+  return (
+    recipient.quizAttempt === undefined &&
+    recipient.submittedAt === undefined &&
+    recipient.submissionRevision === 0
+  );
 }
 
 export function updateQuizSelection(

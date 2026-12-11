@@ -30,6 +30,7 @@ import type * as courseChatMessages from "../courseChatMessages.js";
 import type * as courseChatNotifications from "../courseChatNotifications.js";
 import type * as courseNotebook from "../courseNotebook.js";
 import type * as courseNotebookFiles from "../courseNotebookFiles.js";
+import type * as courseQuizAccess from "../courseQuizAccess.js";
 import type * as courseQuizImageHttp from "../courseQuizImageHttp.js";
 import type * as courseQuizImages from "../courseQuizImages.js";
 import type * as courseQuizzes from "../courseQuizzes.js";
@@ -190,6 +191,7 @@ declare const fullApi: ApiFromModules<{
   courseChatNotifications: typeof courseChatNotifications;
   courseNotebook: typeof courseNotebook;
   courseNotebookFiles: typeof courseNotebookFiles;
+  courseQuizAccess: typeof courseQuizAccess;
   courseQuizImageHttp: typeof courseQuizImageHttp;
   courseQuizImages: typeof courseQuizImages;
   courseQuizzes: typeof courseQuizzes;

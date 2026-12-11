@@ -2,6 +2,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { getSystemNotificationHref } from "../lib/system-notification-navigation";
 
+test("individual quiz notices open the activity directly", () => {
+  assert.equal(
+    getSystemNotificationHref({
+      kind: "course_quiz_access",
+      organizationSlug: "campus",
+      classId: "course" as never,
+      taskId: "quiz" as never,
+    }),
+    "/campus/classes/course?task=quiz",
+  );
+});
+
 test("survey invitations open the catalog with the selected survey", () => {
   assert.equal(
     getSystemNotificationHref({

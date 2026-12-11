@@ -37,6 +37,7 @@ const notificationKindValidator = v.union(
   v.literal("broadcast_chat"),
   v.literal("course_task"),
   v.literal("course_task_reminder"),
+  v.literal("course_quiz_access"),
   v.literal("survey_invitation"),
 );
 

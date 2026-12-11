@@ -3116,3 +3116,506 @@ test("images remain part of mixed quiz review only after closing and teacher pub
     200,
   );
 });
+
+async function individualAccess(
+  s: Awaited<ReturnType<typeof setup>>,
+  overrides: Partial<
+    NonNullable<
+      import("./_generated/dataModel").Doc<"courseTaskRecipients">["quizAccess"]
+    >
+  > = {},
+) {
+  const recipient = (await s.recipient())!;
+  await s.t.run(async (ctx) => {
+    const task = (await ctx.db.get("courseTasks", s.taskId))!;
+    await ctx.db.patch("courseTasks", s.taskId, {
+      dueAt: NOW - MINUTE,
+      quiz: { ...task.quiz!, closedAt: NOW - MINUTE },
+    });
+    await ctx.db.patch("courseTaskRecipients", recipient._id, {
+      quizAccess: {
+        operationId: "exception",
+        grantedAt: NOW,
+        grantedBy: s.users.teacher,
+        availableAt: NOW,
+        dueAt: NOW + HOUR,
+        state: "open",
+        openedAt: NOW,
+        ...overrides,
+      },
+    });
+  });
+}
+
+test("individual availability permits only its student and old global close batches skip the new attempt", async () => {
+  const s = await setup();
+  await individualAccess(s);
+  expect(
+    (await s.student.mutation(api.courseQuizzes.start, { taskId: s.taskId }))
+      .endsAt,
+  ).toBe(NOW + 30 * MINUTE);
+  await expect(
+    s.classmate.mutation(api.courseQuizzes.start, { taskId: s.taskId }),
+  ).rejects.toThrow("TASK_SUBMISSION_CLOSED");
+  await s.t.mutation(internal.courseQuizzes.closeBatch, {
+    taskId: s.taskId,
+    expectedDueAt: NOW - MINUTE,
+    cursor: null,
+  });
+  expect((await s.recipient())?.submittedAt).toBeUndefined();
+  await s.student.mutation(api.courseQuizzes.saveAnswers, {
+    taskId: s.taskId,
+    answers: [choice(s.definition.questions[0]._id)],
+  });
+  await s.student.mutation(api.courseQuizzes.submit, { taskId: s.taskId });
+  expect((await s.recipient())?.quizAttempt?.submissionReason).toBe("manual");
+});
+
+test("individual availability opens on the server and closes saved work at its own deadline only once", async () => {
+  const s = await setup();
+  await individualAccess(s, {
+    state: "scheduled",
+    openedAt: undefined,
+    availableAt: NOW + MINUTE,
+    dueAt: NOW + 3 * MINUTE,
+  });
+  const recipientId = (await s.recipient())!._id;
+  const args = { recipientId, operationId: "exception" };
+  await expect(
+    s.student.mutation(api.courseQuizzes.start, { taskId: s.taskId }),
+  ).rejects.toThrow("TASK_SUBMISSION_CLOSED");
+  vi.setSystemTime(NOW + MINUTE);
+  await s.t.mutation(internal.courseQuizzes.openAccess, {
+    ...args,
+    operationId: "stale",
+  });
+  expect((await s.recipient())?.quizAccess?.state).toBe("scheduled");
+  await s.t.mutation(internal.courseQuizzes.openAccess, args);
+  await s.student.mutation(api.courseQuizzes.start, { taskId: s.taskId });
+  await s.student.mutation(api.courseQuizzes.saveAnswers, {
+    taskId: s.taskId,
+    answers: [choice(s.definition.questions[0]._id)],
+  });
+  vi.setSystemTime(NOW + 3 * MINUTE);
+  await expect(
+    s.student.mutation(api.courseQuizzes.saveAnswers, {
+      taskId: s.taskId,
+      answers: [],
+    }),
+  ).rejects.toThrow("QUIZ_TIME_EXPIRED");
+  await s.t.mutation(internal.courseQuizzes.closeAccess, args);
+  await s.t.mutation(internal.courseQuizzes.closeAccess, args);
+  await s.t.mutation(internal.courseQuizzes.expire, { recipientId });
+  expect(await s.recipient()).toMatchObject({
+    submittedAt: NOW + 3 * MINUTE,
+    submissionRevision: 1,
+    quizAccess: { state: "closed" },
+    quizAttempt: { submissionReason: "quiz_close" },
+  });
+  expect(
+    await s.t.run((ctx) => ctx.db.query("courseTaskGradeHistory").collect()),
+  ).toHaveLength(1);
+});
+
+test.each([false, true])(
+  "individual results wait for their own closing and publication (manual: %s)",
+  async (manual) => {
+    const s = await setup({ questions: manual ? [TEXT] : [CHOICE] });
+    await individualAccess(s);
+    const questionId = s.definition.questions[0]._id;
+    await s.student.mutation(api.courseQuizzes.start, { taskId: s.taskId });
+    await s.student.mutation(api.courseQuizzes.submit, {
+      taskId: s.taskId,
+      answers: [manual ? textAnswer(questionId) : choice(questionId)],
+    });
+    if (manual)
+      await s.teacher.mutation(api.courseQuizzes.saveReview, {
+        ...s.reviewArgs,
+        scores: [{ questionId, points: 8 }],
+        publish: true,
+      });
+    expect(
+      (await s.student.query(api.courseTaskGrades.get, { taskId: s.taskId }))
+        .published,
+    ).toBeNull();
+    await expect(
+      s.student.query(api.courseQuizzes.getReview, { taskId: s.taskId }),
+    ).rejects.toThrow("QUIZ_REVIEW_LOCKED");
+    const studentView = await s.student.query(api.courseTasks.get, {
+      taskId: s.taskId,
+    });
+    const teacherView = await s.teacher.query(api.courseTasks.get, {
+      taskId: s.taskId,
+    });
+    expect(studentView?.dueAt).toBe(NOW + HOUR);
+    expect(studentView?.quiz?.closedAt).toBeUndefined();
+    expect(teacherView?.dueAt).toBe(NOW - MINUTE);
+    vi.setSystemTime(NOW + HOUR);
+    await s.t.mutation(internal.courseQuizzes.closeAccess, {
+      recipientId: (await s.recipient())!._id,
+      operationId: "exception",
+    });
+    expect(
+      (await s.student.query(api.courseTaskGrades.get, { taskId: s.taskId }))
+        .published,
+    ).not.toBeNull();
+    expect(
+      (await s.student.query(api.courseQuizzes.getReview, { taskId: s.taskId }))
+        ?.scores[0].points,
+    ).toBe(manual ? 8 : 2);
+  },
+);
+
+test("an individual mixed quiz still requires teacher publication after its own close", async () => {
+  const s = await setup({ questions: [CHOICE, TEXT] });
+  await individualAccess(s);
+  await s.student.mutation(api.courseQuizzes.start, { taskId: s.taskId });
+  await s.student.mutation(api.courseQuizzes.submit, {
+    taskId: s.taskId,
+    answers: [
+      choice(s.definition.questions[0]._id),
+      textAnswer(s.definition.questions[1]._id),
+    ],
+  });
+  vi.setSystemTime(NOW + HOUR);
+  await s.t.mutation(internal.courseQuizzes.closeAccess, {
+    recipientId: (await s.recipient())!._id,
+    operationId: "exception",
+  });
+  expect(
+    await s.student.query(api.courseQuizzes.getReview, { taskId: s.taskId }),
+  ).toBeNull();
+});
+
+async function closedForAccess(s: Awaited<ReturnType<typeof setup>>) {
+  vi.setSystemTime(NOW + HOUR);
+  await s.t.mutation(internal.courseQuizzes.close, {
+    taskId: s.taskId,
+    expectedDueAt: NOW + HOUR,
+  });
+  return {
+    taskId: s.taskId,
+    studentIds: [s.users.student],
+    dueAt: NOW + 3 * HOUR,
+    operationId: "grant-access",
+  };
+}
+
+test("granting access is private, idempotent and leaves the course quiz closed for classmates", async () => {
+  const s = await setup();
+  const args = await closedForAccess(s);
+  const original = await s.teacher.query(api.courseTasks.get, {
+    taskId: s.taskId,
+  });
+  const messagesBefore = await s.t.run((ctx) =>
+    ctx.db.query("courseChatMessages").collect(),
+  );
+  await s.teacher.mutation(api.courseQuizAccess.grant, args);
+  await s.teacher.mutation(api.courseQuizAccess.grant, args);
+  const recipient = (await s.recipient())!;
+  await s.t.mutation(internal.courseQuizzes.openAccess, {
+    recipientId: recipient._id,
+    operationId: args.operationId,
+  });
+  await s.t.mutation(internal.courseQuizzes.openAccess, {
+    recipientId: recipient._id,
+    operationId: args.operationId,
+  });
+  const notifications = await s.t.run((ctx) =>
+    ctx.db.query("systemNotifications").collect(),
+  );
+  expect(
+    notifications.filter((n) => n.kind === "course_quiz_access"),
+  ).toMatchObject([{ recipientId: s.users.student }]);
+  expect(
+    await s.t.run((ctx) => ctx.db.query("courseChatMessages").collect()),
+  ).toEqual(messagesBefore);
+  expect(
+    await s.teacher.query(api.courseTasks.get, { taskId: s.taskId }),
+  ).toEqual(original);
+  expect(
+    (
+      await s.student.query(api.courseTasks.listMyPending, {
+        classIds: [s.classId],
+        now: NOW + HOUR,
+      })
+    )[0].dueAt,
+  ).toBe(args.dueAt);
+  expect(
+    await s.classmate.query(api.courseTasks.listMyPending, {
+      classIds: [s.classId],
+      now: NOW + HOUR,
+    }),
+  ).toEqual([]);
+  const page = await s.student.query(api.courseTasks.listForClass, {
+    classId: s.classId,
+    paginationOpts: { numItems: 20, cursor: null },
+  });
+  expect(page.page.find((t) => t._id === s.taskId)?.dueAt).toBe(args.dueAt);
+  const visible = await s.student.query(api.systemNotifications.list, {
+    paginationOpts: { cursor: null, numItems: 20 },
+  });
+  expect(
+    visible.page.find((n) => n.kind === "course_quiz_access")?.taskDueAt,
+  ).toBe(args.dueAt);
+});
+
+test("access grants reject started students, outsiders, unauthorized staff and invalid dates atomically", async () => {
+  const s = await setup();
+  await s.classmate.mutation(api.courseQuizzes.start, { taskId: s.taskId });
+  const args = await closedForAccess(s);
+  for (const client of [s.student, s.outsider, s.t])
+    await expect(
+      client.mutation(api.courseQuizAccess.grant, args),
+    ).rejects.toThrow();
+  await expect(
+    s.teacher.mutation(api.courseQuizAccess.grant, {
+      ...args,
+      studentIds: [s.users.student, s.users.classmate],
+    }),
+  ).rejects.toThrow("QUIZ_ACCESS_NOT_ELIGIBLE");
+  expect((await s.recipient())?.quizAccess).toBeUndefined();
+  for (const dueAt of [NaN, Infinity, NOW, NOW + 25 * HOUR])
+    await expect(
+      s.teacher.mutation(api.courseQuizAccess.grant, { ...args, dueAt }),
+    ).rejects.toThrow("INVALID_QUIZ_ACCESS_DATES");
+  await expect(
+    s.teacher.mutation(api.courseQuizAccess.grant, {
+      ...args,
+      studentIds: [s.users.outsider],
+    }),
+  ).rejects.toThrow("INVALID_TASK_RECIPIENT");
+  await s.t
+    .withIdentity({ subject: "admin" })
+    .mutation(api.courseQuizAccess.grant, args);
+  expect((await s.recipient())?.quizAccess?.grantedBy).toBe(s.users.admin);
+});
+
+test("a scheduled grant opens and closes without a connected student and cannot be used early", async () => {
+  const s = await setup();
+  const args = { ...(await closedForAccess(s)), availableAt: NOW + 2 * HOUR };
+  await s.teacher.mutation(api.courseQuizAccess.grant, args);
+  await expect(
+    s.student.mutation(api.courseQuizzes.start, { taskId: s.taskId }),
+  ).rejects.toThrow("TASK_SUBMISSION_CLOSED");
+  await vi.advanceTimersByTimeAsync(HOUR);
+  await s.t.finishInProgressScheduledFunctions();
+  expect((await s.recipient())?.quizAccess?.state).toBe("open");
+  await vi.advanceTimersByTimeAsync(HOUR);
+  await s.t.finishInProgressScheduledFunctions();
+  expect(await s.recipient()).toMatchObject({
+    quizAccess: { state: "closed", closedAt: args.dueAt },
+  });
+  expect((await s.recipient())?.quizAttempt).toBeUndefined();
+});
+
+test("a concurrent grant reports all stale students and leaves eligible students unmodified", async () => {
+  const s = await setup();
+  await s.classmate.mutation(api.courseQuizzes.start, { taskId: s.taskId });
+  const args = await closedForAccess(s);
+  const eligibleId = await s.t.run(async (ctx) => {
+    const studentId = await ctx.db.insert("users", {
+      clerkId: "eligible",
+      firstName: "Still",
+      lastName: "Eligible",
+      fullName: "Still Eligible",
+      isActive: true,
+      createdAt: NOW,
+    });
+    await ctx.db.insert("classEnrollments", {
+      classId: s.classId,
+      studentId,
+      enrolledAt: NOW,
+      enrolledBy: s.users.admin,
+    });
+    await ensureCourseTaskRecipient(ctx, s.taskId, studentId);
+    return studentId;
+  });
+  await s.t
+    .withIdentity({ subject: "admin" })
+    .mutation(api.courseQuizAccess.grant, {
+      ...args,
+      operationId: "other-admin",
+    });
+  const originalAccess = (await s.recipient())!.quizAccess;
+  const request = {
+    ...args,
+    studentIds: [eligibleId, s.users.student, s.users.classmate],
+  };
+  await expect(
+    s.teacher.mutation(api.courseQuizAccess.grant, request),
+  ).rejects.toMatchObject({
+    data: {
+      code: "QUIZ_ACCESS_NOT_ELIGIBLE",
+      invalidStudentIds: [s.users.student, s.users.classmate],
+    },
+  });
+  expect((await s.recipient(eligibleId))?.quizAccess).toBeUndefined();
+  expect((await s.recipient())?.quizAccess).toEqual(originalAccess);
+  await s.teacher.mutation(api.courseQuizAccess.grant, {
+    ...args,
+    studentIds: [eligibleId],
+    operationId: "corrected-request",
+  });
+  expect((await s.recipient(eligibleId))?.quizAccess?.operationId).toBe(
+    "corrected-request",
+  );
+});
+
+test("an old individually enabled quiz remains discoverable after 200 newer pending records", async () => {
+  const s = await setup();
+  const args = await closedForAccess(s);
+  await s.teacher.mutation(api.courseQuizAccess.grant, args);
+  await s.t.mutation(internal.courseQuizzes.openAccess, {
+    recipientId: (await s.recipient())!._id,
+    operationId: args.operationId,
+  });
+  await s.t.run(async (ctx) => {
+    for (let i = 0; i < 205; i++) {
+      const taskId = await ctx.db.insert("courseTasks", {
+        classId: s.classId,
+        createdBy: s.users.teacher,
+        title: `New ${i}`,
+        releasedAt: NOW + MINUTE + i,
+        dueAt: NOW + 30 * MINUTE,
+        updatedAt: NOW,
+        allowLateSubmissions: false,
+      });
+      await ctx.db.insert("courseTaskRecipients", {
+        taskId,
+        studentId: s.users.student,
+        classId: s.classId,
+        releasedAt: NOW + MINUTE + i,
+        assignedAt: NOW,
+        submissionRevision: 0,
+      });
+    }
+  });
+  expect(
+    (
+      await s.student.query(api.courseTasks.listMyPending, {
+        classIds: [s.classId],
+        now: NOW + HOUR,
+      })
+    ).map((t) => t.taskId),
+  ).toEqual([s.taskId]);
+});
+
+test("individual access search is scoped, accent-insensitive and excludes ineligible students", async () => {
+  const s = await setup();
+  await s.classmate.mutation(api.courseQuizzes.start, { taskId: s.taskId });
+  await closedForAccess(s);
+  await s.t.run((ctx) =>
+    ctx.db.patch("users", s.users.student, { fullName: "José García" }),
+  );
+  const args = {
+    taskId: s.taskId,
+    search: " GARCIA ",
+    paginationOpts: { cursor: null, numItems: 20 },
+  };
+  for (const client of [s.student, s.outsider, s.t])
+    await expect(
+      client.query(api.courseQuizAccess.listStudents, args),
+    ).rejects.toThrow();
+  expect(
+    (await s.teacher.query(api.courseQuizAccess.listStudents, args)).page,
+  ).toEqual([{ studentId: s.users.student, studentName: "José García" }]);
+  expect(
+    (
+      await s.teacher.query(api.courseQuizAccess.listStudents, {
+        ...args,
+        search: "classmate",
+      })
+    ).page,
+  ).toEqual([]);
+  await s.t.run((ctx) =>
+    ctx.db.patch("users", s.users.student, { isActive: false }),
+  );
+  expect(
+    (await s.teacher.query(api.courseQuizAccess.listStudents, args)).page,
+  ).toEqual([]);
+  await s.t.run(async (ctx) => {
+    await ctx.db.patch("users", s.users.student, { isActive: true });
+    const enrollment = await ctx.db
+      .query("classEnrollments")
+      .withIndex("by_class", (q) =>
+        q.eq("classId", s.classId).eq("studentId", s.users.student),
+      )
+      .unique();
+    await ctx.db.delete("classEnrollments", enrollment!._id);
+  });
+  expect(
+    (await s.teacher.query(api.courseQuizAccess.listStudents, args)).page,
+  ).toEqual([]);
+});
+
+test("individual access search excludes existing grades and existing grants", async () => {
+  const s = await setup();
+  await individualAccess(s);
+  const recipient = (await s.recipient(s.users.classmate))!;
+  await s.t.run((ctx) =>
+    ctx.db.insert("courseTaskGrades", {
+      taskId: s.taskId,
+      classId: s.classId,
+      studentId: s.users.classmate,
+      recipientId: recipient._id,
+      version: 0,
+      lastOperationId: "test",
+      lastOperationBy: s.users.teacher,
+      lastOperationKind: "draft",
+    }),
+  );
+  const args = {
+    taskId: s.taskId,
+    search: "",
+    paginationOpts: { cursor: null, numItems: 20 },
+  };
+  expect(
+    (await s.teacher.query(api.courseQuizAccess.listStudents, args)).page,
+  ).toEqual([]);
+});
+
+test("individual access search continues beyond unloaded pages without truncating the roster", async () => {
+  const s = await setup();
+  await closedForAccess(s);
+  const target = await s.t.run(async (ctx) => {
+    const students: Id<"users">[] = [];
+    for (let i = 0; i < 110; i++) {
+      const studentId = await ctx.db.insert("users", {
+        clerkId: `search${i}`,
+        firstName: "Student",
+        lastName: `${i}`,
+        fullName: `Student ${i}`,
+        isActive: true,
+        createdAt: NOW,
+      });
+      students.push(studentId);
+      await ctx.db.insert("classEnrollments", {
+        classId: s.classId,
+        studentId,
+        enrolledAt: NOW,
+        enrolledBy: s.users.admin,
+      });
+      await ensureCourseTaskRecipient(ctx, s.taskId, studentId);
+    }
+    const last = students.sort().at(-1)!;
+    await ctx.db.patch("users", last, { fullName: "María Última" });
+    return last;
+  });
+  const first = await s.teacher.query(api.courseQuizAccess.listStudents, {
+    taskId: s.taskId,
+    search: "ultima",
+    paginationOpts: { cursor: null, numItems: 20 },
+  });
+  expect(first.page).toEqual([]);
+  expect(first.isDone).toBe(false);
+  const next = await s.teacher.query(api.courseQuizAccess.listStudents, {
+    taskId: s.taskId,
+    search: "ultima",
+    paginationOpts: { cursor: first.continueCursor, numItems: 20 },
+  });
+  expect(next.page).toEqual([
+    { studentId: target, studentName: "María Última" },
+  ]);
+  expect(next.isDone).toBe(true);
+});

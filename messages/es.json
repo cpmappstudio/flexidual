@@ -227,6 +227,29 @@
       "loadError": "No se pudo cargar la imagen.",
       "retry": "Reintentar",
       "uploadError": "No se pudo guardar la imagen. Revísala e inténtalo de nuevo."
+    },
+    "access": {
+      "action": "Dar acceso al quiz",
+      "description": "El quiz seguirá cerrado para los demás estudiantes.",
+      "students": "Estudiantes",
+      "empty": "No hay estudiantes elegibles para acceso individual.",
+      "loadMore": "Ver más estudiantes",
+      "selected": "{count, plural, one {# estudiante seleccionado} other {# estudiantes seleccionados}}",
+      "confirm": "Confirmar acceso",
+      "saved": "Acceso guardado.",
+      "error": "No se pudo guardar. Revisa que los estudiantes sigan sin iniciar el quiz y que el curso esté activo.",
+      "until": "Plazo individual: {date}",
+      "title": "Acceso individual al quiz",
+      "studentsHint": "Solo quienes no han iniciado el quiz.",
+      "search": "Buscar estudiante",
+      "noResults": "No hay estudiantes que coincidan con tu búsqueda.",
+      "limit": "Puedes seleccionar hasta {max} estudiantes por vez.",
+      "start": "Inicio",
+      "now": "Ahora",
+      "schedule": "Programar",
+      "from": "Disponible desde",
+      "to": "Disponible hasta",
+      "selectionChanged": "Quitamos de la selección a quienes ya no están disponibles. Revisa y confirma de nuevo."
     }
   },
   "grading": {
@@ -2608,6 +2631,10 @@
       "organizationRemoved": {
         "title": "Acceso a organización retirado",
         "body": "Tu acceso a {organizationName} fue retirado."
+      },
+      "course_quiz_access": {
+        "title": "Quiz habilitado para ti",
+        "body": "{taskTitle} · {className}"
       }
     },
     "roleLabels": {

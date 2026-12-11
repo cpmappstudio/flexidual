@@ -26,6 +26,7 @@ import {
   sumQuizPoints,
   sameQuizAnswer,
   sameQuizOptionIds,
+  quizTaskForRecipient,
 } from "../../lib/course-quizzes";
 export { sumQuizPoints } from "../../lib/course-quizzes";
 // Leave read headroom when every student has 50 long text answers.
@@ -220,7 +221,10 @@ export function quizEndsAt(
   recipient: Doc<"courseTaskRecipients">,
 ) {
   if (!recipient.quizAttempt) throw new ConvexError("QUIZ_NOT_STARTED");
-  return Math.min(recipient.quizAttempt.timeLimitAt, task.dueAt);
+  return Math.min(
+    recipient.quizAttempt.timeLimitAt,
+    quizTaskForRecipient(task, recipient).dueAt!,
+  );
 }
 
 export function quizQuestionView(
@@ -487,7 +491,7 @@ export async function finalizeQuiz(
       submissionReason:
         now < deadline
           ? "manual"
-          : task.dueAt <= attempt.timeLimitAt
+          : quizTaskForRecipient(task, recipient).dueAt! <= attempt.timeLimitAt
             ? "quiz_close"
             : "time_limit",
     },

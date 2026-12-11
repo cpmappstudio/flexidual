@@ -53,12 +53,17 @@ export function getSystemNotificationHref(notification: NavigableNotification) {
   }
   if (
     (notification.kind === "course_task" ||
-      notification.kind === "course_task_reminder") &&
+      notification.kind === "course_task_reminder" ||
+      notification.kind === "course_quiz_access") &&
     notification.action !== "removed" &&
     notification.classId &&
     notification.taskId
   ) {
-    return `/${orgSlug}/classes/${notification.classId}?task=${encodeURIComponent(notification.taskId)}`;
+    return ROUTES.org.activity(
+      orgSlug,
+      notification.classId,
+      notification.taskId,
+    );
   }
   if (
     notification.kind === "class_cancelled" ||

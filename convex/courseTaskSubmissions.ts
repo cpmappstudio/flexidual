@@ -17,6 +17,8 @@ import {
   projectGradeEditorState,
 } from "./model/grading";
 import { getCurrentUserOrThrow } from "./users";
+import { quizTaskForRecipient } from "../lib/course-quizzes";
+import { courseQuizAccessValidator } from "./model/courseQuizValidators";
 import {
   MAX_TASK_SUBMISSION_FILES,
   validTaskFileSet,
@@ -228,6 +230,7 @@ export const listForTask = query({
       submittedLate: v.optional(v.boolean()),
       submissionRevision: v.number(),
       hasFeedback: v.boolean(),
+      quizAccess: v.optional(courseQuizAccessValidator),
       grade: v.optional(gradeEditorStateValidator),
     }),
   ),
@@ -256,9 +259,14 @@ export const listForTask = query({
           submittedLate: recipient.submittedLate,
           submissionRevision: recipient.submissionRevision,
           hasFeedback: recipient.feedback !== undefined,
+          ...(task.kind === "quiz"
+            ? {
+                quizAccess: recipient.quizAccess,
+              }
+            : {}),
           grade: grading
             ? projectGradeEditorState(
-                task,
+                quizTaskForRecipient(task, recipient),
                 grade,
                 recipient.submissionRevision,
                 true,
