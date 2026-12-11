@@ -1,4 +1,38 @@
 {
+  "gradebook": {
+    "tab": "Gradebook",
+    "pendingValue": "Sin nota publicada",
+    "group": "Agrupador del periodo académico",
+    "add": "Añadir",
+    "wholePeriod": "Periodo académico completo",
+    "ungrouped": "Sin agrupador asignado",
+    "groupTotal": "Total de {group}",
+    "percentage": "Porcentaje",
+    "scaleGrade": "Nota (/{max})",
+    "comment": "Comentario",
+    "noComment": "Sin comentario publicado",
+    "commentFor": "Comentario de {student} · {activity}",
+    "reviewFor": "Revisar {activity} de {student}",
+    "dueDate": "Entrega {date}",
+    "notAssigned": "No asignada a este estudiante",
+    "needsReview": "Requiere revisión",
+    "provisional": "Provisional",
+    "provisionalHint": "Usa solo notas publicadas. Las pendientes no son cero; se excluyen las categorías sin notas publicadas y se redistribuyen los pesos disponibles.",
+    "noActivities": "No hay actividades calificables en este agrupador.",
+    "tooManyActivities": "Esta vista admite hasta {max} actividades calificables por agrupador. No se muestra un total parcial.",
+    "totalUnavailable": {
+      "empty": "Sin notas publicadas que contribuyan al total",
+      "weights": "Las ponderaciones de las categorías no están configuradas",
+      "uncategorized": "Hay una nota publicada sin categoría de evaluación configurada",
+      "invalid": "Los datos de calificación no se pueden agregar de forma segura"
+    },
+    "teacher": {
+      "title": "Calificaciones del curso"
+    },
+    "student": {
+      "title": "Mis calificaciones"
+    }
+  },
   "courseQuizzes": {
     "reviewPendingQuestions": "Responder pendientes ({count})",
     "answerAllQuestions": "Responde todas las preguntas para entregar el quiz.",
@@ -230,18 +264,34 @@
     }
   },
   "grading": {
+    "periodGroup": {
+      "label": "Agrupador del periodo académico",
+      "placeholder": "Selecciona un agrupador",
+      "option": "{name} ({start} – {end})",
+      "required": "Selecciona un agrupador para esta actividad. Su fecha puede estar fuera del periodo académico.",
+      "invalid": "Este agrupador no pertenece al periodo académico del curso. Revisa la selección.",
+      "changed": "La actividad o sus agrupadores cambiaron. Vuelve a seleccionar el agrupador; si es necesario, cierra y reabre el editor.",
+      "locked": "Esta operación no permite cambiar el agrupador de una actividad existente."
+    },
     "weights": {
-      "title": "Ponderación de calificaciones",
-      "description": "Porcentajes predeterminados para todos los cursos sin ponderación propia. Los cambios no modifican las notas individuales ni sus escalas.",
-      "courseDescription": "Usa los porcentajes institucionales vigentes o guarda un reparto completo para este curso. Esta configuración se usará en reportes; no calcula una nota final.",
+      "title": "Categorías de evaluación",
+      "description": "Categorías y porcentajes predeterminados para los cursos sin configuración propia. Añade categorías para evaluaciones registradas fuera de FlexiDual. Las notas individuales y sus escalas no cambian.",
+      "courseDescription": "Usa las categorías institucionales vigentes o personaliza la configuración completa de este curso. Puedes añadir o quitar categorías propias. Esto no calcula una nota final.",
       "categories": {
         "quiz": "Quices",
         "assignment": "Actividades"
       },
+      "categoryName": "Nombre de la categoría {number}",
+      "namePlaceholder": "Nombre de la categoría",
+      "addCategory": "Añadir categoría de evaluación",
+      "removeCategory": "Quitar {name}",
+      "platformCategory": "Categoría de FlexiDual",
+      "platformCategoryTooltip": "Categoría de FlexiDual: su nombre es fijo y no se puede eliminar. Puedes cambiar su porcentaje.",
       "percentage": "Porcentaje (%)",
       "total": "Total: {total}%.",
-      "validation": "Indica porcentajes de 0 a 100 con hasta dos decimales. La suma debe ser exactamente 100%.",
-      "override": "Personalizar ponderación de este curso",
+      "validation": "Asigna un nombre a cada categoría y porcentajes de 0 a 100 con hasta dos decimales. La suma debe ser exactamente 100%.",
+      "categoryLimit": "Hasta {max} categorías.",
+      "override": "Personalizar categorías de evaluación de este curso",
       "notConfigured": "La institución todavía no ha configurado la ponderación.",
       "save": "Guardar ponderación",
       "saved": "Ponderación guardada.",
@@ -1062,7 +1112,7 @@
       "deletePeriodTitle": "¿Eliminar periodo académico?",
       "deletePeriodDescription": "Esto eliminará permanentemente {name}.",
       "periodDeleted": "Periodo académico eliminado.",
-      "periodDeleteInUse": "No se puede eliminar porque está asignado a un curso.",
+      "periodDeleteInUse": "No se puede eliminar porque está asignado a un curso o tiene actividades vinculadas.",
       "periodDeleteError": "No se pudo eliminar el periodo académico.",
       "scheduleWindow": "Franja horaria diaria",
       "startTime": "Hora de inicio",
@@ -1071,7 +1121,31 @@
       "windowSaved": "La franja horaria se actualizó.",
       "windowError": "No se pudo actualizar la franja horaria.",
       "timeZoneRequired": "Configura primero la zona horaria institucional",
-      "unavailable": "La configuración académica no está disponible"
+      "unavailable": "La configuración académica no está disponible",
+      "groups": {
+        "column": "Agrupadores",
+        "question": "¿Este periodo académico tiene agrupadores?",
+        "none": "No",
+        "noneDescription": "El periodo académico completo es un agrupador con un peso del 100%.",
+        "enabled": "Sí",
+        "enabledDescription": "Divide el periodo en rangos de fechas con nombre y porcentaje.",
+        "datesRequired": "Selecciona un rango de fechas válido para el periodo antes de añadir agrupadores.",
+        "count": "Cantidad de agrupadores",
+        "redistributionHint": "Cambiar la cantidad reparte fechas y porcentajes por igual. Reducirla elimina los últimos agrupadores. Cambiar las fechas del periodo redistribuye solo las fechas.",
+        "boundaries": "Mueve los límites entre agrupadores",
+        "boundaryLabel": "Último día de {name}",
+        "defaultName": "Agrupador {number}",
+        "name": "Nombre",
+        "nameLabel": "Nombre del agrupador {number}",
+        "dateRange": "Rango de fechas",
+        "percentage": "Porcentaje",
+        "percentageLabel": "Porcentaje de {name}",
+        "total": "Total: {total}%",
+        "validation": "Cada día pertenece a un agrupador. Los porcentajes deben sumar 100%, con hasta dos decimales.",
+        "invalid": "Revisa los nombres, las fechas y los porcentajes de los agrupadores.",
+        "inUse": "No se puede quitar ni deshabilitar un agrupador con actividades vinculadas.",
+        "changed": "Los agrupadores cambiaron mientras editabas. Cierra y vuelve a abrir el periodo para cargar la configuración actual."
+      }
     },
     "grades": {
       "title": "Grados",

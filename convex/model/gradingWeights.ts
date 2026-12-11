@@ -3,6 +3,7 @@ import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import {
   GRADING_CATEGORIES,
+  isPlatformGradingCategory,
   isValidGradingWeights,
   sameGradingWeights,
   type GradingCategory,
@@ -14,7 +15,11 @@ export const gradingCategoryValidator = v.union(
   ...GRADING_CATEGORIES.map((category) => v.literal(category)),
 );
 export const gradingWeightsValidator = v.array(
-  v.object({ category: gradingCategoryValidator, weightBps: v.number() }),
+  v.object({
+    category: v.string(),
+    name: v.optional(v.string()),
+    weightBps: v.number(),
+  }),
 );
 export const gradingWeightsFields = {
   gradingWeights: v.optional(gradingWeightsValidator),
@@ -33,6 +38,7 @@ export function gradingWeightsUpdate(
   },
   requested: GradingWeights | null | undefined,
   expectedVersion?: number,
+  replaceCategories = false,
 ): { gradingWeights?: GradingWeights; gradingWeightsVersion?: number } {
   if (requested === undefined) return {};
   if (requested !== null) validateGradingWeights(requested);
@@ -46,6 +52,17 @@ export function gradingWeightsUpdate(
   if (sameGradingWeights(current.gradingWeights, requested)) return {};
   if ((current.gradingWeightsVersion ?? 0) !== expectedVersion)
     throw new ConvexError("GRADING_WEIGHTS_CHANGED");
+  if (requested && !replaceCategories) {
+    const next = new Set(requested.map((row) => row.category));
+    // Older editors serialize only platform percentages, losing custom rows.
+    if (
+      current.gradingWeights?.some(
+        (row) =>
+          !isPlatformGradingCategory(row.category) && !next.has(row.category),
+      )
+    )
+      throw new ConvexError("GRADING_WEIGHTS_CHANGED");
+  }
   return {
     gradingWeights: requested ?? undefined,
     gradingWeightsVersion: expectedVersion + 1,

@@ -11,6 +11,12 @@ import { NextIntlClientProvider } from "next-intl";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
+import type { FunctionReturnType } from "convex/server";
+import { api } from "@/convex/_generated/api";
+import {
+  coursePeriodGroups,
+  PERIOD_GROUP_NOW,
+} from "./fixtures/academic-period-groups";
 import es from "@/messages/es.json";
 import en from "@/messages/en.json";
 import pt from "@/messages/pt-BR.json";
@@ -20,7 +26,7 @@ const state = vi.hoisted(() => ({
   questions: [] as Doc<"courseQuizQuestions">[],
   snapshotLoading: false,
   policy: { scaleMax: 100, decimalPlaces: 2, defaultMaxPoints: 100 } as
-    | { scaleMax: number; decimalPlaces: number; defaultMaxPoints: number }
+    | FunctionReturnType<typeof api.academicSettings.getGradingForCourse>
     | undefined,
   imageRequest: vi.fn(),
   create: vi.fn(),
@@ -144,6 +150,7 @@ afterEach(() => {
   cleanup();
   Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 const classId = "class-id" as Id<"classes">;
@@ -237,6 +244,131 @@ function scheduledTask() {
     availableAt: Date.UTC(2099, 0, 1, 14),
   });
 }
+
+function enableGrouping() {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(PERIOD_GROUP_NOW);
+  state.policy!.periodGroups = coursePeriodGroups();
+}
+
+test("new quizzes preselect and save the closing date's group using the existing grading query", async () => {
+  enableGrouping();
+  renderEditor();
+  fillChoice();
+  fireEvent.change(document.querySelector("#task-due")!, {
+    target: { value: "2027-01-08T10:00" },
+  });
+  expect(
+    screen.getByRole("combobox", { name: es.grading.periodGroup.label })
+      .textContent,
+  ).toContain("Second term");
+  submit();
+  await waitFor(() => expect(state.create).toHaveBeenCalledOnce());
+  expect(state.create.mock.calls[0][0].academicPeriodGroup).toEqual({
+    periodId: "period",
+    groupId: "second",
+    version: 0,
+  });
+  expect(new Set(state.queryCalls.map((call) => call.name))).toEqual(
+    new Set([
+      "academicSettings:getGradingForCourse",
+      "courseQuizzes:getForEditing",
+    ]),
+  );
+});
+
+test("a quiz's manual choice is not overwritten by subsequent date changes", async () => {
+  enableGrouping();
+  renderEditor();
+  fillChoice();
+  fireEvent.change(document.querySelector("#task-due")!, {
+    target: { value: "2027-01-08T10:00" },
+  });
+  fireEvent.keyDown(
+    screen.getByRole("combobox", { name: es.grading.periodGroup.label }),
+    { key: "Enter" },
+  );
+  fireEvent.click(screen.getByRole("option", { name: /First term/ }));
+  fireEvent.change(document.querySelector("#task-due")!, {
+    target: { value: "2027-01-09T10:00" },
+  });
+  submit();
+  await waitFor(() => expect(state.create).toHaveBeenCalledOnce());
+  expect(state.create.mock.calls[0][0].academicPeriodGroup.groupId).toBe(
+    "first",
+  );
+});
+
+test("dates outside the period require selecting a quiz group explicitly", async () => {
+  enableGrouping();
+  renderEditor();
+  fillChoice();
+  submit();
+  expect(state.create).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toContain(
+    es.grading.periodGroup.required,
+  );
+});
+
+test("a group-only choice is an unsaved quiz change", () => {
+  enableGrouping();
+  const view = renderEditor();
+  fireEvent.keyDown(
+    screen.getByRole("combobox", { name: es.grading.periodGroup.label }),
+    { key: "Enter" },
+  );
+  fireEvent.click(screen.getByRole("option", { name: /Second term/ }));
+  fireEvent.click(screen.getByRole("button", { name: es.courseTasks.cancel }));
+  expect(screen.getByRole("alertdialog").textContent).toContain(
+    es.courseQuizzes.leaveTitle,
+  );
+  expect(view.onClose).not.toHaveBeenCalled();
+});
+
+test("a calendar change during quiz creation explains the conflict without losing the form", async () => {
+  enableGrouping();
+  state.create.mockRejectedValue(
+    new ConvexError("ACADEMIC_PERIOD_GROUPS_CHANGED"),
+  );
+  const view = renderEditor();
+  fillChoice();
+  fireEvent.change(document.querySelector("#task-due")!, {
+    target: { value: "2027-01-08T10:00" },
+  });
+  submit();
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain(
+      es.grading.periodGroup.changed,
+    ),
+  );
+  expect(view.onSaved).not.toHaveBeenCalled();
+  expect((screen.getByLabelText(/Título/) as HTMLInputElement).value).toBe(
+    "Quiz de fracciones",
+  );
+});
+
+test("editing an existing quiz preserves its stored association without another group selection", async () => {
+  enableGrouping();
+  renderEditor(
+    publishedTask({
+      academicPeriodGroup: {
+        periodId: "period" as Id<"academicPeriods">,
+        groupId: "first",
+      },
+    }),
+  );
+  expect(
+    screen.queryByRole("combobox", { name: es.grading.periodGroup.label }),
+  ).toBeNull();
+  fireEvent.change(screen.getByLabelText(/Título/), {
+    target: { value: "Updated quiz" },
+  });
+  submit();
+  await waitFor(() => expect(state.update).toHaveBeenCalledOnce());
+  expect(state.update.mock.calls[0][0]).not.toHaveProperty(
+    "academicPeriodGroup",
+  );
+});
 
 test("new quizzes use their category without asking for it", async () => {
   renderEditor();

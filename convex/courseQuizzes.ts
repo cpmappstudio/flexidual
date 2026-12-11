@@ -38,6 +38,10 @@ import {
 } from "./model/courseQuizValidators";
 import { gradingCategoryValidator } from "./model/gradingWeights";
 import {
+  resolveTaskAcademicPeriodGroup,
+  taskAcademicPeriodGroupSelectionValidator,
+} from "./model/academicPeriodGroups";
+import {
   finalizeQuiz,
   isValidQuizGrade,
   canEditQuizQuestions,
@@ -85,6 +89,7 @@ export const create = mutation({
     shuffleQuestions: v.optional(v.boolean()),
     questions: v.array(courseQuizQuestionInputValidator),
     gradingCategory: v.optional(gradingCategoryValidator),
+    academicPeriodGroup: v.optional(taskAcademicPeriodGroupSelectionValidator),
   },
   returns: v.id("courseTasks"),
   handler: async (ctx, args) => {
@@ -112,6 +117,12 @@ export const create = mutation({
       policy.decimalPlaces,
     );
     const grading = await resolveTaskGrading(ctx, course, { maxPoints });
+    const academicPeriodGroup = await resolveTaskAcademicPeriodGroup(
+      ctx,
+      course,
+      true,
+      args.academicPeriodGroup,
+    );
     const taskId = await ctx.db.insert("courseTasks", {
       classId: course._id,
       createdBy: user._id,
@@ -125,6 +136,7 @@ export const create = mutation({
       description,
       grading,
       gradingCategory: args.gradingCategory ?? "quiz",
+      academicPeriodGroup,
       availableAt: args.availableAt,
       dueAt: args.dueAt,
       availabilitySortAt: args.availableAt,

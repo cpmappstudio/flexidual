@@ -46,6 +46,11 @@ import {
 } from "./course-task-attachments";
 import { useTaskFileRequest } from "@/hooks/use-task-file-request";
 import { isValidPoints } from "@/lib/grading";
+import {
+  TaskPeriodGroupField,
+  taskPeriodGroupErrorKey,
+  useTaskPeriodGroup,
+} from "./course-task-period-group";
 
 export function CourseTaskEditor({
   classId,
@@ -64,6 +69,7 @@ export function CourseTaskEditor({
 }) {
   const t = useTranslations("courseTasks");
   const gradingT = useTranslations("grading");
+  const groupT = useTranslations("grading.periodGroup");
   const policy = useQuery(api.academicSettings.getGradingForCourse, {
     classId,
   });
@@ -90,6 +96,14 @@ export function CourseTaskEditor({
   const [dueAt, setDueAt] = useState(
     task?.dueAt ? utcToLocalDateTime(task.dueAt, timeZone) : "",
   );
+  const periodGroup = useTaskPeriodGroup({
+    configuration: policy?.periodGroups,
+    active: gradable && (!task || !task.grading),
+    dueAt,
+    availableAt,
+    timeZone,
+    now,
+  });
   const [allowLate, setAllowLate] = useState(
     task?.dueAt === undefined ? false : task.allowLateSubmissions,
   );
@@ -112,6 +126,8 @@ export function CourseTaskEditor({
         : error instanceof Error
           ? error.message
           : "";
+    const groupError = taskPeriodGroupErrorKey(code);
+    if (groupError) return groupT(groupError);
     if (
       code.includes("INVALID_TASK_DATES") ||
       code.includes("TASK_RELEASE_FAILED")
@@ -196,6 +212,10 @@ export function CourseTaskEditor({
       setFormError(t("invalidDates"));
       return;
     }
+    if (periodGroup.error) {
+      setFormError(groupT(periodGroup.error));
+      return;
+    }
     if (
       !confirmed &&
       task?.releasedAt !== undefined &&
@@ -248,6 +268,9 @@ export function CourseTaskEditor({
           allowLateSubmissions: deadline === undefined ? true : allowLate,
           draft: true,
           ...(grading ? { grading, gradingCategory: "assignment" } : {}),
+          ...(periodGroup.selection
+            ? { academicPeriodGroup: periodGroup.selection }
+            : {}),
         });
         setAttemptId(id);
         currentAttemptId = id;
@@ -285,6 +308,9 @@ export function CourseTaskEditor({
                 gradingCategory: "assignment",
                 expectedUpdatedAt: task.updatedAt,
               }
+            : {}),
+          ...(periodGroup.selection
+            ? { academicPeriodGroup: periodGroup.selection }
             : {}),
         });
       }
@@ -402,6 +428,7 @@ export function CourseTaskEditor({
                 timeZone={timeZone}
                 disabled={saving}
               />
+              <TaskPeriodGroupField state={periodGroup} disabled={saving} />
             </div>
             {dueAt && (
               <label className="flex items-start gap-2 text-sm">

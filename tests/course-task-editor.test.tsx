@@ -7,6 +7,11 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
+import type { CoursePeriodGroups } from "@/convex/model/academicPeriodGroups";
+import {
+  coursePeriodGroups,
+  PERIOD_GROUP_NOW,
+} from "./fixtures/academic-period-groups";
 
 const mutations = vi.hoisted(() => ({
   create: vi.fn(),
@@ -17,6 +22,9 @@ const mutations = vi.hoisted(() => ({
 }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 const previewQuery = vi.hoisted(() => vi.fn());
+const grouping = vi.hoisted(() => ({
+  value: undefined as CoursePeriodGroups | undefined,
+}));
 
 vi.mock("@/i18n/navigation", () => ({
   Link: (props: React.ComponentProps<"a">) => <a {...props} />,
@@ -32,6 +40,7 @@ vi.mock("convex/react", async () => {
       scaleMax: 100,
       decimalPlaces: 2,
       defaultMaxPoints: 100,
+      periodGroups: grouping.value,
     }),
     useConvex: () => ({ query: previewQuery }),
     useMutation: (ref: Parameters<typeof getFunctionName>[0]) => {
@@ -54,6 +63,7 @@ vi.mock("sonner", () => ({ toast }));
 import { CourseTaskEditor } from "@/components/teaching/classes/course-task-editor";
 
 beforeEach(() => {
+  grouping.value = undefined;
   vi.stubEnv("NEXT_PUBLIC_CONVEX_SITE_URL", "https://example.convex.site");
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
     configurable: true,
@@ -90,7 +100,14 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
+
+function enableGrouping() {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(PERIOD_GROUP_NOW);
+  grouping.value = coursePeriodGroups();
+}
 
 function renderEditor(onSaved = vi.fn()) {
   const view = render(
@@ -140,6 +157,73 @@ test("new assignments use their category without asking for it", async () => {
   await waitFor(() => expect(onSaved).toHaveBeenCalledWith("task-id"));
   expect(mutations.create).toHaveBeenCalledWith(
     expect.objectContaining({ gradingCategory: "assignment" }),
+  );
+});
+
+test("new assignments preselect the deadline's group and save its versioned choice", async () => {
+  enableGrouping();
+  const { onSaved } = renderEditor();
+  fireEvent.change(document.querySelector("#task-due")!, {
+    target: { value: "2027-01-08T12:00" },
+  });
+  expect(screen.getByRole("combobox", { name: "label" }).textContent).toContain(
+    "Second term",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "publish" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith("task-id"));
+  expect(mutations.create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      academicPeriodGroup: {
+        periodId: "period",
+        groupId: "second",
+        version: 0,
+      },
+    }),
+  );
+});
+
+test("an assignment's manual override is not replaced when its deadline changes", async () => {
+  enableGrouping();
+  const { onSaved } = renderEditor();
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "label" }), {
+    key: "Enter",
+  });
+  fireEvent.click(screen.getByRole("option", { name: /Second term/ }));
+  fireEvent.change(document.querySelector("#task-due")!, {
+    target: { value: "2027-01-04T12:00" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "publish" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith("task-id"));
+  expect(mutations.create.mock.calls[0][0].academicPeriodGroup.groupId).toBe(
+    "second",
+  );
+});
+
+test("enabling grading on existing content asks for its group", async () => {
+  enableGrouping();
+  renderPublishedEditor({ dueAt: Date.parse("2027-01-08T12:00Z") });
+  expect(screen.queryByRole("combobox")).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", { name: "gradable" }));
+  expect(screen.getByRole("combobox").textContent).toContain("Second term");
+  fireEvent.click(screen.getByRole("button", { name: "save" }));
+  await waitFor(() => expect(mutations.update).toHaveBeenCalledOnce());
+  expect(mutations.update.mock.calls[0][0]).toMatchObject({
+    academicPeriodGroup: { periodId: "period", groupId: "second", version: 0 },
+    expectedUpdatedAt: Date.UTC(2020, 0, 1),
+  });
+});
+
+test("already gradable assignments do not silently acquire or overwrite a group", async () => {
+  enableGrouping();
+  renderPublishedEditor({
+    dueAt: Date.parse("2027-01-08T12:00Z"),
+    grading: { maxPoints: 100, scaleMax: 100, decimalPlaces: 2 },
+  });
+  expect(screen.queryByRole("combobox")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "save" }));
+  await waitFor(() => expect(mutations.update).toHaveBeenCalledOnce());
+  expect(mutations.update.mock.calls[0][0]).not.toHaveProperty(
+    "academicPeriodGroup",
   );
 });
 

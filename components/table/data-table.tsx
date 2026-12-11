@@ -290,63 +290,70 @@ export function DataTable<TData>({
       </DropdownMenuContent>
     </DropdownMenu>
   ) : null;
+  const headerGroups = table.getHeaderGroups();
+
+  const hasToolbarActions = Boolean(
+    customFilter ||
+      columnVisibilityKey ||
+      filterConfigs?.length ||
+      onExport ||
+      createAction,
+  );
 
   return (
     <div className="min-w-0 w-full">
-      <div className="flex min-w-0 items-center gap-2 pb-4">
-        {filterColumnInstance ? (
-          <InputGroup className="w-auto min-w-0 flex-1 bg-card">
-            <InputGroupAddon>
-              <Search />
-            </InputGroupAddon>
-            <InputGroupInput
-              placeholder={filterPlaceholder}
-              value={(filterColumnInstance.getFilterValue() as string) ?? ""}
-              onChange={(event) =>
-                filterColumnInstance.setFilterValue(event.target.value)
-              }
-              className="max-w-sm"
-            />
-          </InputGroup>
-        ) : null}
-        {(customFilter ||
-          columnVisibilityKey ||
-          !!filterConfigs?.length ||
-          onExport ||
-          createAction) && (
-          <div className="ml-auto flex shrink-0 items-center gap-2">
-            {customFilter}
-
-            {filterConfigs && filterConfigs.length > 0 && (
-              <DataTableFilters
-                table={table}
-                filterConfigs={filterConfigs}
-                allLabel={filterAllLabel}
-                filtersMenuLabel={filtersMenuLabel ?? t("table.filters")}
-                clearFiltersLabel={t("table.clearFilters")}
+      {(filterColumnInstance || hasToolbarActions) && (
+        <div className="flex min-w-0 items-center gap-2 pb-4">
+          {filterColumnInstance ? (
+            <InputGroup className="w-auto min-w-0 flex-1 bg-card">
+              <InputGroupAddon>
+                <Search />
+              </InputGroupAddon>
+              <InputGroupInput
+                placeholder={filterPlaceholder}
+                value={(filterColumnInstance.getFilterValue() as string) ?? ""}
+                onChange={(event) =>
+                  filterColumnInstance.setFilterValue(event.target.value)
+                }
+                className="max-w-sm"
               />
-            )}
+            </InputGroup>
+          ) : null}
+          {hasToolbarActions && (
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              {customFilter}
 
-            {onExport && (
-              <Button variant="outline" onClick={exportRows}>
-                <Download className="size-3.5" />
-                <span className="hidden md:block mr-1">
-                  {exportButtonLabel}
-                </span>
-              </Button>
-            )}
+              {filterConfigs && filterConfigs.length > 0 && (
+                <DataTableFilters
+                  table={table}
+                  filterConfigs={filterConfigs}
+                  allLabel={filterAllLabel}
+                  filtersMenuLabel={filtersMenuLabel ?? t("table.filters")}
+                  clearFiltersLabel={t("table.clearFilters")}
+                />
+              )}
 
-            {createAction ? (
-              <ResponsivePageAction className="flex items-center gap-2">
-                {columnSelector}
-                {createAction}
-              </ResponsivePageAction>
-            ) : (
-              columnSelector
-            )}
-          </div>
-        )}
-      </div>
+              {onExport && (
+                <Button variant="outline" onClick={exportRows}>
+                  <Download className="size-3.5" />
+                  <span className="hidden md:block mr-1">
+                    {exportButtonLabel}
+                  </span>
+                </Button>
+              )}
+
+              {createAction ? (
+                <ResponsivePageAction className="flex items-center gap-2">
+                  {columnSelector}
+                  {createAction}
+                </ResponsivePageAction>
+              ) : (
+                columnSelector
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {resolvedResultsCountLabel && (
         <div className="pb-2 text-muted-foreground text-sm font-medium">
@@ -365,12 +372,14 @@ export function DataTable<TData>({
           scrollLabel={scrollLabel}
         >
           <TableHeader className="bg-primary/95 sticky top-0 z-10 ">
-            {table.getHeaderGroups().map((headerGroup) => (
+            {headerGroups.map((headerGroup) => (
               <TableRow
                 key={headerGroup.id}
                 className="hover:bg-transparent data-[state=selected]:bg-transparent"
               >
                 {headerGroup.headers.map((header) => {
+                  if (header.column.depth !== headerGroup.depth) return null;
+                  const leaf = header.column.columns.length === 0;
                   const meta = header.column.columnDef.meta as
                     | { className?: string }
                     | undefined;
@@ -378,13 +387,16 @@ export function DataTable<TData>({
                     <TableHead
                       className={`text-muted ${meta?.className || ""}`}
                       key={header.id}
+                      colSpan={header.colSpan}
+                      rowSpan={
+                        leaf ? headerGroups.length - headerGroup.depth : 1
+                      }
+                      scope={leaf ? "col" : "colgroup"}
                     >
-                      {header.isPlaceholder
-                        ? null
-                        : flexRender(
-                            header.column.columnDef.header,
-                            header.getContext(),
-                          )}
+                      {flexRender(
+                        header.column.columnDef.header,
+                        header.getContext(),
+                      )}
                     </TableHead>
                   );
                 })}

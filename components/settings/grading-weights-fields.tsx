@@ -1,10 +1,18 @@
 "use client";
 
-import { useId } from "react";
+import { useId, useRef } from "react";
+import { Plus, X } from "lucide-react";
 import { useFormatter, useTranslations } from "next-intl";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { FlexidualLogo } from "@/components/ui/flexidual-logo";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import {
   Table,
   TableBody,
@@ -15,8 +23,10 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
-  GRADING_CATEGORIES,
+  MAX_GRADING_CATEGORIES,
+  MAX_GRADING_CATEGORY_NAME_LENGTH,
   gradingWeightInputs,
+  isPlatformGradingCategory,
   parseGradingWeightInputs,
   type GradingWeightInputs,
   type GradingWeights,
@@ -34,11 +44,24 @@ export function GradingWeightsFields({
   const t = useTranslations("grading.weights");
   const format = useFormatter();
   const id = useId();
-  const total = GRADING_CATEGORIES.reduce(
-    (sum, category) => sum + (Number(value[category]) || 0),
+  const focusCategory = useRef<string | null>(null);
+  const total = value.reduce(
+    (sum, row) => sum + (Number(row.percentage) || 0),
     0,
   );
   const invalid = !parseGradingWeightInputs(value);
+
+  function update(
+    category: string,
+    patch: { name?: string; percentage?: string },
+  ) {
+    onChangeAction(
+      value.map((row) =>
+        row.category === category ? { ...row, ...patch } : row,
+      ),
+    );
+  }
+
   return (
     <fieldset disabled={disabled} className="grid gap-3">
       <legend className="sr-only">{t("title")}</legend>
@@ -59,41 +82,133 @@ export function GradingWeightsFields({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {GRADING_CATEGORIES.map((category) => (
-              <TableRow key={category}>
-                <TableHead scope="row">
-                  <Label htmlFor={`${id}-${category}`}>
-                    {t(`categories.${category}`)}{" "}
-                    <span className="sr-only">(%)</span>
-                  </Label>
-                </TableHead>
-                <TableCell>
-                  <Input
-                    id={`${id}-${category}`}
-                    className="text-right tabular-nums"
-                    type="number"
-                    min={0}
-                    max={100}
-                    step={0.01}
-                    value={value[category]}
-                    onChange={(event) =>
-                      onChangeAction({
-                        ...value,
-                        [category]: event.target.value,
-                      })
-                    }
-                    required
-                    aria-invalid={invalid || undefined}
-                    aria-describedby={`${id}-total ${id}-validation`}
-                  />
-                </TableCell>
-              </TableRow>
-            ))}
+            {value.map((row, index) => {
+              const platform = isPlatformGradingCategory(row.category);
+              const name = isPlatformGradingCategory(row.category)
+                ? t(`categories.${row.category}`)
+                : (row.name ?? "");
+              const label = name || t("namePlaceholder");
+              return (
+                <TableRow key={row.category}>
+                  <TableHead scope="row" aria-label={label}>
+                    <div className="flex min-w-0 items-center gap-2 py-1">
+                      {platform ? (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span
+                              role="img"
+                              aria-label={t("platformCategory")}
+                              tabIndex={0}
+                              className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/5 outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-11"
+                            >
+                              <FlexidualLogo stacked className="h-5 w-8" />
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            {t("platformCategoryTooltip")}
+                          </TooltipContent>
+                        </Tooltip>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="size-9 shrink-0 rounded-full text-muted-foreground hover:text-destructive pointer-coarse:size-11"
+                          aria-label={t("removeCategory", { name: label })}
+                          onClick={() => {
+                            focusCategory.current =
+                              (value[index + 1] ?? value[index - 1])
+                                ?.category ?? null;
+                            onChangeAction(
+                              value.filter(
+                                (entry) => entry.category !== row.category,
+                              ),
+                            );
+                          }}
+                        >
+                          <X className="size-4" aria-hidden="true" />
+                        </Button>
+                      )}
+                      <Input
+                        id={`${id}-${row.category}-name`}
+                        ref={(input) => {
+                          if (input && focusCategory.current === row.category) {
+                            focusCategory.current = null;
+                            input.focus();
+                          }
+                        }}
+                        aria-label={t("categoryName", { number: index + 1 })}
+                        className="min-w-0 read-only:cursor-default read-only:bg-muted/40"
+                        value={name}
+                        readOnly={platform}
+                        maxLength={MAX_GRADING_CATEGORY_NAME_LENGTH}
+                        placeholder={t("namePlaceholder")}
+                        onChange={
+                          platform
+                            ? undefined
+                            : (event) =>
+                                update(row.category, {
+                                  name: event.target.value,
+                                })
+                        }
+                        required
+                        aria-invalid={!name.trim() || undefined}
+                        aria-describedby={`${id}-validation`}
+                      />
+                      <Label
+                        className="sr-only"
+                        htmlFor={`${id}-${row.category}`}
+                      >
+                        {label} (%)
+                      </Label>
+                    </div>
+                  </TableHead>
+                  <TableCell>
+                    <Input
+                      id={`${id}-${row.category}`}
+                      className="text-right tabular-nums"
+                      type="number"
+                      min={0}
+                      max={100}
+                      step={0.01}
+                      value={row.percentage}
+                      onChange={(event) =>
+                        update(row.category, {
+                          percentage: event.target.value,
+                        })
+                      }
+                      required
+                      aria-invalid={invalid || undefined}
+                      aria-describedby={`${id}-total ${id}-validation`}
+                    />
+                  </TableCell>
+                </TableRow>
+              );
+            })}
           </TableBody>
           <TableFooter>
             <TableRow>
+              <TableCell>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="size-9 rounded-full pointer-coarse:size-11"
+                  aria-label={t("addCategory")}
+                  disabled={value.length >= MAX_GRADING_CATEGORIES}
+                  onClick={() => {
+                    const category = `custom:${crypto.randomUUID()}`;
+                    focusCategory.current = category;
+                    onChangeAction([
+                      ...value,
+                      { category, name: "", percentage: "0" },
+                    ]);
+                  }}
+                >
+                  <Plus className="size-4" aria-hidden="true" />
+                </Button>
+              </TableCell>
               <TableCell
-                colSpan={2}
                 id={`${id}-total`}
                 className="text-right tabular-nums"
                 aria-live="polite"
@@ -107,7 +222,7 @@ export function GradingWeightsFields({
         </Table>
       </div>
       <p id={`${id}-validation`} className="text-sm text-muted-foreground">
-        {t("validation")}
+        {t("validation")} {t("categoryLimit", { max: MAX_GRADING_CATEGORIES })}
       </p>
     </fieldset>
   );

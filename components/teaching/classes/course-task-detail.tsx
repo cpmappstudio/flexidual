@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type FormEvent,
+} from "react";
 import { useSearchParams } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
 import type { FunctionReturnType } from "convex/server";
@@ -723,26 +730,30 @@ function TeacherTaskSubmissions({
           {t("loadMore")}
         </Button>
       )}
-      {selectedStudent &&
-        (quiz ? (
-          <CourseQuizTeacherReview
-            key={selectedStudent}
-            taskId={taskId}
-            studentId={selectedStudent}
-            timeZone={timeZone}
-            onClose={() => selectStudent()}
-          />
-        ) : (
-          <TeacherSubmissionReview
-            key={selectedStudent}
-            taskId={taskId}
-            studentId={selectedStudent}
-            timeZone={timeZone}
-            canGrade={canGrade}
-            onClose={() => selectStudent()}
-          />
-        ))}
+      {selectedStudent && (
+        <CourseTaskTeacherReview
+          key={selectedStudent}
+          taskId={taskId}
+          studentId={selectedStudent}
+          timeZone={timeZone}
+          canGrade={canGrade}
+          quiz={quiz}
+          onClose={() => selectStudent()}
+        />
+      )}
     </section>
+  );
+}
+
+export function CourseTaskTeacherReview({
+  quiz = false,
+  canGrade,
+  ...props
+}: ComponentProps<typeof TeacherSubmissionReview> & { quiz?: boolean }) {
+  return quiz ? (
+    <CourseQuizTeacherReview {...props} />
+  ) : (
+    <TeacherSubmissionReview {...props} canGrade={canGrade} />
   );
 }
 

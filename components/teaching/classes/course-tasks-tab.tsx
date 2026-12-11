@@ -36,6 +36,10 @@ import { cn } from "@/lib/utils";
 import { CourseTaskDetail } from "./course-task-detail";
 import { CourseTaskEditor } from "./course-task-editor";
 import { CourseQuizEditor } from "./course-quiz-editor";
+import {
+  COURSE_TAB_CONTENT_CLASS_NAME,
+  CourseTabHeader,
+} from "./course-tab-header";
 import { DetailCarousel } from "@/components/detail-carousel";
 import type { TaskAttachment } from "./course-task-attachments";
 import { parseConvexError } from "@/lib/error-utils";
@@ -143,12 +147,13 @@ export function CourseTasksTab({
   }
 
   return (
-    <div className="space-y-5 has-[[data-quiz-active=true]]:[&_[data-quiz-overview]]:hidden">
-      <div
-        data-quiz-overview
-        className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
-      >
-        <h2 className="text-lg font-semibold">{t("heading")}</h2>
+    <div
+      className={cn(
+        COURSE_TAB_CONTENT_CLASS_NAME,
+        "has-[[data-quiz-active=true]]:[&_[data-quiz-overview]]:hidden",
+      )}
+    >
+      <CourseTabHeader data-quiz-overview title={t("heading")}>
         {canManage && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -186,7 +191,7 @@ export function CourseTasksTab({
             </DropdownMenuContent>
           </DropdownMenu>
         )}
-      </div>
+      </CourseTabHeader>
       <DetailCarousel
         className="has-[[data-quiz-active=true]]:rounded-none has-[[data-quiz-active=true]]:bg-transparent has-[[data-quiz-active=true]]:py-0 has-[[data-quiz-active=true]]:shadow-none has-[[data-quiz-active=true]]:ring-0 has-[[data-quiz-active=true]]:[&_[data-slot=card-content]]:px-0 has-[[data-quiz-active=true]]:overflow-visible has-[[data-quiz-active=true]]:[&_[data-slot=card-header]]:hidden"
         title={t("heading")}

@@ -183,6 +183,10 @@ test.each([true, false])(
     expect(heading.closest('[data-slot="card"]')).toBeNull();
     expect(screen.getAllByText("heading")).toHaveLength(1);
     expect(heading.className).toBe("text-lg font-semibold");
+    expect(heading.parentElement?.classList.contains("sm:min-h-11")).toBe(true);
+    expect(heading.parentElement?.hasAttribute("data-quiz-overview")).toBe(
+      true,
+    );
     const newTask = screen.queryByRole("button", { name: "newActivity" });
     expect(Boolean(newTask)).toBe(canManage);
     if (newTask) expect(heading.parentElement?.contains(newTask)).toBe(true);

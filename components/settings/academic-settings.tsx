@@ -7,8 +7,16 @@ import { CalendarDays, Clock3, EllipsisVertical, Loader2 } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import type { DateRange } from "react-day-picker";
 import { toast } from "sonner";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
-import type { Id } from "@/convex/_generated/dataModel";
+import { AcademicPeriodGroupsFields } from "./academic-period-groups-fields";
+import {
+  academicPeriodDayCount,
+  academicPeriodGroupInputs,
+  distributeAcademicPeriodGroups,
+  parseAcademicPeriodGroupInputs,
+  type AcademicPeriodGroupInput,
+} from "@/lib/academic-period-groups";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -67,12 +75,9 @@ function civilDateToLocalDate(value: string) {
   return new Date(year, month - 1, day);
 }
 
-type AcademicPeriod = {
-  _id: Id<"academicPeriods">;
-  name: string;
-  startDate: string;
-  endDate: string;
-};
+type AcademicPeriod = NonNullable<
+  FunctionReturnType<typeof api.academicSettings.get>
+>["periods"][number];
 
 export function AcademicSettings() {
   const t = useTranslations("settings.academic");
@@ -99,6 +104,9 @@ export function AcademicSettings() {
   );
   const [periodName, setPeriodName] = React.useState("");
   const [periodRange, setPeriodRange] = React.useState<DateRange>();
+  const [periodGroups, setPeriodGroups] = React.useState<
+    AcademicPeriodGroupInput[] | null
+  >(null);
   const [isSubmittingPeriod, setIsSubmittingPeriod] = React.useState(false);
   const [isDeletingPeriod, setIsDeletingPeriod] = React.useState(false);
   const [isSavingWindow, setIsSavingWindow] = React.useState(false);
@@ -121,6 +129,22 @@ export function AcademicSettings() {
     () => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }),
     [locale],
   );
+  const periodStartDate = periodRange?.from
+    ? format(periodRange.from, "yyyy-MM-dd")
+    : "";
+  const periodEndDate = periodRange?.to
+    ? format(periodRange.to, "yyyy-MM-dd")
+    : "";
+  const periodDays = academicPeriodDayCount(periodStartDate, periodEndDate);
+  const parsedGroups =
+    periodGroups === null
+      ? null
+      : parseAcademicPeriodGroupInputs(
+          periodStartDate,
+          periodEndDate,
+          periodGroups,
+        );
+  const groupsValid = periodGroups === null || parsedGroups !== null;
 
   if (
     isLoading ||
@@ -144,6 +168,7 @@ export function AcademicSettings() {
     setEditingPeriod(null);
     setPeriodName("");
     setPeriodRange(undefined);
+    setPeriodGroups(null);
   };
 
   const openPeriodDialog = (period?: AcademicPeriod) => {
@@ -154,24 +179,50 @@ export function AcademicSettings() {
         from: civilDateToLocalDate(period.startDate),
         to: civilDateToLocalDate(period.endDate),
       });
+      setPeriodGroups(
+        period.groups ? academicPeriodGroupInputs(period.groups) : null,
+      );
     } else {
       resetPeriodForm();
     }
     setPeriodDialogOpen(true);
   };
 
+  const changePeriodRange = (range: DateRange | undefined) => {
+    setPeriodRange(range);
+    if (!periodGroups || !range?.from || !range.to) return;
+    const startDate = format(range.from, "yyyy-MM-dd");
+    const endDate = format(range.to, "yyyy-MM-dd");
+    const days = academicPeriodDayCount(startDate, endDate);
+    if (days)
+      setPeriodGroups(
+        distributeAcademicPeriodGroups({
+          startDate,
+          endDate,
+          count: Math.min(periodGroups.length, days),
+          previous: periodGroups,
+          name: (number) => t("groups.defaultName", { number }),
+        }),
+      );
+  };
+
   const handleSavePeriod = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!periodRange?.from || !periodRange.to) return;
+    if (!periodDays || !groupsValid) return;
     setIsSubmittingPeriod(true);
     try {
       const periodData = {
         name: periodName,
-        startDate: format(periodRange.from, "yyyy-MM-dd"),
-        endDate: format(periodRange.to, "yyyy-MM-dd"),
+        startDate: periodStartDate,
+        endDate: periodEndDate,
+        groups: parsedGroups,
       };
       if (editingPeriod) {
-        await updatePeriod({ id: editingPeriod._id, ...periodData });
+        await updatePeriod({
+          id: editingPeriod._id,
+          expectedGroupsVersion: editingPeriod.groupsVersion ?? 0,
+          ...periodData,
+        });
         toast.success(t("periodUpdated"));
       } else {
         await createPeriod({
@@ -184,12 +235,23 @@ export function AcademicSettings() {
       resetPeriodForm();
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
+      if (
+        message.includes("ACADEMIC_PERIOD_GROUP_IN_USE") &&
+        editingPeriod?.groups
+      )
+        setPeriodGroups(academicPeriodGroupInputs(editingPeriod.groups));
       toast.error(
         message.includes("ACADEMIC_PERIOD_OVERLAP")
           ? t("periodOverlap")
           : message.includes("ACADEMIC_PERIOD_IN_USE")
             ? t("periodInUse")
-            : t("periodError"),
+            : message.includes("ACADEMIC_PERIOD_GROUPS_CHANGED")
+              ? t("groups.changed")
+              : message.includes("ACADEMIC_PERIOD_GROUP_IN_USE")
+                ? t("groups.inUse")
+                : message.includes("INVALID_ACADEMIC_PERIOD_GROUPS")
+                  ? t("groups.invalid")
+                  : t("periodError"),
       );
     } finally {
       setIsSubmittingPeriod(false);
@@ -258,6 +320,9 @@ export function AcademicSettings() {
               <TableRow className="hover:bg-transparent">
                 <TableHead className="text-muted">{t("name")}</TableHead>
                 <TableHead className="text-muted">{t("dateRange")}</TableHead>
+                <TableHead className="text-muted">
+                  {t("groups.column")}
+                </TableHead>
                 <TableHead className="text-muted">{t("status")}</TableHead>
                 {!readOnly && (
                   <TableHead className="w-20 text-right text-muted">
@@ -288,6 +353,9 @@ export function AcademicSettings() {
                         {dateFormatter.format(
                           civilDateToLocalDate(period.endDate),
                         )}
+                      </TableCell>
+                      <TableCell className="tabular-nums">
+                        {period.groups?.length ?? 1}
                       </TableCell>
                       <TableCell>
                         <Badge
@@ -335,7 +403,7 @@ export function AcademicSettings() {
               ) : (
                 <TableRow>
                   <TableCell
-                    colSpan={readOnly ? 3 : 4}
+                    colSpan={readOnly ? 4 : 5}
                     className="h-24 text-center text-muted-foreground"
                   >
                     {t("emptyPeriods")}
@@ -357,9 +425,7 @@ export function AcademicSettings() {
           title={editingPeriod ? t("editPeriod") : t("createPeriod")}
           onSubmit={handleSavePeriod}
           isSubmitting={isSubmittingPeriod}
-          submitDisabled={
-            !periodName.trim() || !periodRange?.from || !periodRange.to
-          }
+          submitDisabled={!periodName.trim() || !periodDays || !groupsValid}
           submitLabel={editingPeriod ? commonT("saveChanges") : t("create")}
           maxWidth="sm:max-w-[720px]"
         >
@@ -372,6 +438,7 @@ export function AcademicSettings() {
                 onChange={(event) => setPeriodName(event.target.value)}
                 maxLength={100}
                 required
+                disabled={isSubmittingPeriod}
               />
             </div>
             <div className="grid gap-2">
@@ -381,6 +448,7 @@ export function AcademicSettings() {
                   <Button
                     type="button"
                     variant="outline"
+                    disabled={isSubmittingPeriod}
                     className="justify-start bg-sidebar text-left font-normal"
                   >
                     <CalendarDays />
@@ -393,13 +461,21 @@ export function AcademicSettings() {
                   <Calendar
                     mode="range"
                     selected={periodRange}
-                    onSelect={setPeriodRange}
+                    onSelect={changePeriodRange}
+                    disabled={isSubmittingPeriod}
                     defaultMonth={periodRange?.from}
                     numberOfMonths={2}
                   />
                 </PopoverContent>
               </Popover>
             </div>
+            <AcademicPeriodGroupsFields
+              value={periodGroups}
+              startDate={periodStartDate}
+              endDate={periodEndDate}
+              onChangeAction={setPeriodGroups}
+              disabled={isSubmittingPeriod}
+            />
           </div>
         </EntityDialog>
       )}

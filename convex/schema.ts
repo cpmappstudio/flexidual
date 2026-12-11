@@ -54,6 +54,10 @@ import {
   gradingCategoryValidator,
   gradingWeightsFields,
 } from "./model/gradingWeights";
+import {
+  academicPeriodGroupsFields,
+  taskAcademicPeriodGroupFields,
+} from "./model/academicPeriodGroups";
 
 export const surveyCampaignValidator = v.object({
   surveyId: v.string(),
@@ -425,6 +429,7 @@ export default defineSchema({
     description: v.optional(v.string()),
     grading: v.optional(gradingConfigurationValidator),
     gradingCategory: v.optional(gradingCategoryValidator),
+    ...taskAcademicPeriodGroupFields,
     availableAt: v.optional(v.number()),
     availabilitySortAt: v.optional(v.number()),
     releasedAt: v.optional(v.number()),
@@ -441,6 +446,16 @@ export default defineSchema({
     reminderPublishedGeneration: v.optional(v.number()),
     updatedAt: v.number(),
   })
+    .index("by_classId_and_group_and_grading", [
+      "classId",
+      "academicPeriodGroup.groupId",
+      "isDraft",
+      "grading.maxPoints",
+    ])
+    .index("by_academic_period_group", [
+      "academicPeriodGroup.periodId",
+      "academicPeriodGroup.groupId",
+    ])
     .index("by_classId_and_releasedAt", ["classId", "releasedAt"])
     .index("by_classId_and_isDraft_and_releasedAt", [
       "classId",
@@ -1220,6 +1235,7 @@ export default defineSchema({
     // Numbers are legacy values; new periods use civil YYYY-MM-DD strings.
     startDate: v.union(v.string(), v.number()),
     endDate: v.union(v.string(), v.number()),
+    ...academicPeriodGroupsFields,
     createdAt: v.number(),
     createdBy: v.id("users"),
   }).index("by_school_and_start", ["schoolId", "startDate"]),

@@ -454,6 +454,7 @@ function CourseEditor({
             ? {
                 gradingWeights: weights,
                 expectedGradingWeightsVersion: weightsDraft.version,
+                replaceCategories: true,
               }
             : {}),
         });

@@ -1,0 +1,126 @@
+import { ConvexError, v, type Infer } from "convex/values";
+import type { Doc, Id } from "../_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { isValidTimeZone, toCivilDate } from "../../lib/time-zone";
+import { getCourseGradingSchool } from "./grading";
+import { getClassTimeZone } from "./timeZone";
+
+// Starts follow the previous end; storing both would allow gaps or overlaps.
+export const academicPeriodGroupValidator = v.object({
+  id: v.string(),
+  name: v.string(),
+  endDate: v.string(),
+  weightBps: v.number(),
+});
+
+export const academicPeriodGroupsFields = {
+  groups: v.optional(v.array(academicPeriodGroupValidator)),
+  groupsVersion: v.optional(v.number()),
+};
+
+export const coursePeriodGroupsValidator = v.object({
+  periodId: v.id("academicPeriods"),
+  startDate: v.string(),
+  endDate: v.string(),
+  groups: v.array(academicPeriodGroupValidator),
+  version: v.number(),
+  timeZone: v.string(),
+});
+export const taskAcademicPeriodGroupValidator = v.object({
+  periodId: v.id("academicPeriods"),
+  groupId: v.string(),
+});
+export const taskAcademicPeriodGroupSelectionValidator =
+  taskAcademicPeriodGroupValidator.extend({ version: v.number() });
+export const taskAcademicPeriodGroupFields = {
+  academicPeriodGroup: v.optional(taskAcademicPeriodGroupValidator),
+};
+export type CoursePeriodGroups = Infer<typeof coursePeriodGroupsValidator>;
+export type TaskAcademicPeriodGroup = Infer<
+  typeof taskAcademicPeriodGroupValidator
+>;
+export type TaskAcademicPeriodGroupSelection = Infer<
+  typeof taskAcademicPeriodGroupSelectionValidator
+>;
+
+export async function getCoursePeriodGroups(
+  ctx: QueryCtx | MutationCtx,
+  course: Doc<"classes">,
+): Promise<CoursePeriodGroups | undefined> {
+  if (!course.academicPeriodId) return undefined;
+  const period = await ctx.db.get("academicPeriods", course.academicPeriodId);
+  const schoolId =
+    course.schoolId ?? (await getCourseGradingSchool(ctx, course))._id;
+  if (!period || period.schoolId !== schoolId)
+    throw new ConvexError("INVALID_ACADEMIC_PERIOD");
+  if (!period.groups) return undefined;
+  const timeZone = await getClassTimeZone(ctx, course);
+  if (!timeZone || !isValidTimeZone(timeZone))
+    throw new ConvexError("TIME_ZONE_REQUIRED");
+  return {
+    periodId: period._id,
+    startDate: toCivilDate(period.startDate),
+    endDate: toCivilDate(period.endDate),
+    groups: period.groups,
+    version: period.groupsVersion ?? 0,
+    timeZone,
+  };
+}
+
+export async function resolveTaskAcademicPeriodGroup(
+  ctx: MutationCtx,
+  course: Doc<"classes">,
+  gradable: boolean,
+  requested:
+    | TaskAcademicPeriodGroup
+    | TaskAcademicPeriodGroupSelection
+    | undefined,
+  task?: Doc<"courseTasks">,
+): Promise<TaskAcademicPeriodGroup | undefined> {
+  if (!gradable) {
+    if (requested) throw new ConvexError("TASK_NOT_GRADABLE");
+    return undefined;
+  }
+  if (task?.grading) {
+    if (requested === undefined) return task.academicPeriodGroup;
+    if (
+      requested.periodId !== task.academicPeriodGroup?.periodId ||
+      requested.groupId !== task.academicPeriodGroup.groupId
+    )
+      throw new ConvexError("TASK_PERIOD_GROUP_LOCKED");
+  }
+  const configuration = await getCoursePeriodGroups(ctx, course);
+  if (!configuration) {
+    if (requested) throw new ConvexError("ACADEMIC_PERIOD_GROUPS_CHANGED");
+    return undefined;
+  }
+  if (!requested) throw new ConvexError("TASK_PERIOD_GROUP_REQUIRED");
+  if (
+    requested.periodId !== configuration.periodId ||
+    ("version" in requested && requested.version !== configuration.version)
+  )
+    throw new ConvexError("ACADEMIC_PERIOD_GROUPS_CHANGED");
+  if (!configuration.groups.some((group) => group.id === requested.groupId))
+    throw new ConvexError("INVALID_TASK_PERIOD_GROUP");
+  return {
+    periodId: configuration.periodId,
+    groupId: requested.groupId,
+  };
+}
+
+export async function hasPeriodGroupReferences(
+  ctx: QueryCtx | MutationCtx,
+  periodId: Id<"academicPeriods">,
+  groupId?: string,
+) {
+  return !!(await ctx.db
+    .query("courseTasks")
+    .withIndex("by_academic_period_group", (q) =>
+      groupId === undefined
+        ? q.eq("academicPeriodGroup.periodId", periodId)
+        : q
+            .eq("academicPeriodGroup.periodId", periodId)
+            .eq("academicPeriodGroup.groupId", groupId),
+    )
+    .first());
+}

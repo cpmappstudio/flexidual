@@ -1309,6 +1309,204 @@ async function setupWeighting() {
   return s;
 }
 
+test("custom category identities and names survive inheritance and independent course customization", async () => {
+  const s = await setupWeighting();
+  await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
+    ...s.args,
+    points: 12,
+  });
+  await s.teacher.mutation(api.courseTaskGrades.publish, {
+    ...s.args,
+    expectedVersion: 1,
+    operationId: "published",
+  });
+  const grade = await s.student.query(api.courseTaskGrades.get, {
+    taskId: s.taskId,
+  });
+  const weights = [
+    { category: "quiz", weightBps: 2_000 },
+    { category: "assignment", weightBps: 7_000 },
+    { category: "custom:oral", name: "Oral work", weightBps: 1_000 },
+  ];
+  await s.admin.mutation(api.academicSettings.updateGradingWeights, {
+    schoolId: s.schoolId,
+    weights,
+    expectedVersion: 0,
+  });
+  const read = () =>
+    s.student.query(api.academicSettings.getGradingWeightsForCourse, {
+      classId: s.classId,
+    });
+  expect(await read()).toMatchObject({ weights, overridden: false });
+  const ownWeights = [
+    weights[0],
+    { category: "assignment", weightBps: 6_000 },
+    {
+      category: "custom:participation",
+      name: "Participation",
+      weightBps: 2_000,
+    },
+  ];
+  await s.admin.mutation(api.classes.update, {
+    classId: s.classId,
+    gradingWeights: ownWeights,
+    expectedGradingWeightsVersion: 0,
+  });
+  const renamed = weights.map((row) =>
+    row.category === "custom:oral" ? { ...row, name: "Speaking" } : row,
+  );
+  await s.admin.mutation(api.academicSettings.updateGradingWeights, {
+    schoolId: s.schoolId,
+    weights: renamed,
+    expectedVersion: 1,
+  });
+  expect(await read()).toMatchObject({
+    weights: ownWeights,
+    institutionalWeights: renamed,
+    overridden: true,
+  });
+  await s.admin.mutation(api.classes.update, {
+    classId: s.classId,
+    name: "Renamed course",
+  });
+  expect(await read()).toMatchObject({ weights: ownWeights });
+  await s.admin.mutation(api.classes.update, {
+    classId: s.classId,
+    gradingWeights: null,
+    expectedGradingWeightsVersion: 1,
+  });
+  expect(await read()).toMatchObject({ weights: renamed, overridden: false });
+  expect(
+    await s.student.query(api.courseTaskGrades.get, { taskId: s.taskId }),
+  ).toEqual(grade);
+});
+
+test("custom category validation rejects malformed configurations at both write boundaries", async () => {
+  const s = await setupWeighting();
+  for (const weights of [
+    [{ category: "custom:oral", weightBps: 10_000 }],
+    [{ category: "custom:oral", name: " ", weightBps: 10_000 }],
+    [{ category: "custom:", name: "Oral", weightBps: 10_000 }],
+    [{ category: "unknown", name: "Oral", weightBps: 10_000 }],
+    [{ category: "quiz", name: "", weightBps: 10_000 }],
+    [{ category: "quiz", name: "Renamed quizzes", weightBps: 10_000 }],
+    [
+      {
+        category: "assignment",
+        name: "Renamed assignments",
+        weightBps: 10_000,
+      },
+    ],
+    [{ category: "custom:oral", name: "a".repeat(81), weightBps: 10_000 }],
+    [
+      { category: "custom:oral", name: "Oral", weightBps: 5_000 },
+      { category: "custom:oral", name: "Another name", weightBps: 5_000 },
+    ],
+  ]) {
+    await expect(
+      s.admin.mutation(api.academicSettings.updateGradingWeights, {
+        schoolId: s.schoolId,
+        weights,
+        expectedVersion: 0,
+      }),
+    ).rejects.toThrow("INVALID_GRADING_WEIGHTS");
+    await expect(
+      s.admin.mutation(api.classes.update, {
+        classId: s.classId,
+        name: "Must not change",
+        gradingWeights: weights,
+        expectedGradingWeightsVersion: 0,
+      }),
+    ).rejects.toThrow("INVALID_GRADING_WEIGHTS");
+  }
+  expect(
+    await s.t.run((ctx) => ctx.db.get("classes", s.classId)),
+  ).toMatchObject({
+    name: "Math",
+  });
+  expect(
+    await s.admin.query(api.academicSettings.getGradingWeights, {
+      schoolId: s.schoolId,
+    }),
+  ).toMatchObject({ weights: null, version: 0 });
+});
+
+test.each([
+  {
+    label: "custom categories",
+    weights: [
+      { category: "quiz", weightBps: 2_000 },
+      { category: "assignment", weightBps: 7_000 },
+      { category: "custom:oral", name: "Oral work", weightBps: 1_000 },
+    ],
+  },
+  {
+    label: "zero-weight custom categories",
+    weights: [
+      { category: "quiz", weightBps: 2_000 },
+      { category: "assignment", weightBps: 8_000 },
+      { category: "custom:oral", name: "Oral work", weightBps: 0 },
+    ],
+  },
+])(
+  "older percentage-only editors cannot silently drop $label",
+  async ({ weights }) => {
+    const s = await setupWeighting();
+    await s.admin.mutation(api.academicSettings.updateGradingWeights, {
+      schoolId: s.schoolId,
+      weights,
+      expectedVersion: 0,
+    });
+    await s.admin.mutation(api.classes.update, {
+      classId: s.classId,
+      gradingWeights: weights,
+      expectedGradingWeightsVersion: 0,
+    });
+    const institution = {
+      schoolId: s.schoolId,
+      weights: weightsForQuiz(2_000),
+      expectedVersion: 1,
+    };
+    const course = {
+      classId: s.classId,
+      name: "Must not change",
+      gradingWeights: weightsForQuiz(2_000),
+      expectedGradingWeightsVersion: 1,
+    };
+    await expect(
+      s.admin.mutation(api.academicSettings.updateGradingWeights, institution),
+    ).rejects.toThrow("GRADING_WEIGHTS_CHANGED");
+    await expect(s.admin.mutation(api.classes.update, course)).rejects.toThrow(
+      "GRADING_WEIGHTS_CHANGED",
+    );
+    expect(
+      await s.t.run((ctx) => ctx.db.get("classes", s.classId)),
+    ).toMatchObject({
+      name: "Math",
+      gradingWeights: weights,
+      gradingWeightsVersion: 1,
+    });
+    expect(
+      await s.admin.query(api.academicSettings.getGradingWeights, {
+        schoolId: s.schoolId,
+      }),
+    ).toEqual({ weights, version: 1 });
+    await s.admin.mutation(api.academicSettings.updateGradingWeights, {
+      ...institution,
+      replaceCategories: true,
+    });
+    await s.admin.mutation(api.classes.update, {
+      ...course,
+      replaceCategories: true,
+    });
+    expect(
+      await s.student.query(api.academicSettings.getGradingWeightsForCourse, {
+        classId: s.classId,
+      }),
+    ).toMatchObject({ weights: weightsForQuiz(2_000), version: 2 });
+  },
+);
+
 test("institution weights are inherited live without writing courses or altering grading snapshots", async () => {
   const s = await setupWeighting();
   const read = () =>
