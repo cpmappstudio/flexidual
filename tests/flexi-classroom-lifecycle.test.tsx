@@ -382,20 +382,28 @@ import {
   ClassroomSessionProvider,
   ClassroomSessionOutlet,
 } from "@/components/classroom/classroom-session-provider";
+import { useClassroomFloatingSuspension } from "@/components/classroom/classroom-floating-suspension";
 
 vi.mock(
   "@/components/classroom/flexi-classroom-client",
   async () => import("@/components/classroom/flexi-classroom"),
 );
 
+function ActiveQuiz() {
+  useClassroomFloatingSuspension(true);
+  return createElement("textarea", { "aria-label": "Quiz answer" });
+}
+
 function PersistentClassroom({
   show = true,
   roomName = "room-1",
   isStudentView = true,
+  quiz = false,
 }: {
   show?: boolean;
   roomName?: string;
   isStudentView?: boolean;
+  quiz?: boolean;
 }) {
   return createElement(
     ClassroomSessionProvider,
@@ -407,6 +415,7 @@ function PersistentClassroom({
           classroomPath: `/es/school/classroom/${roomName}`,
         })
       : createElement("div", null, "Dashboard"),
+    quiz && createElement(ActiveQuiz),
   );
 }
 
@@ -709,6 +718,38 @@ describe("FlexiClassroom LiveKit lifecycle", () => {
     expect(
       screen.getByRole("button", { name: "openClassroomWindow" }),
     ).toBeTruthy();
+    expect(testState.roomLifecycle).toMatchObject({ mounts: 1, unmounts: 0 });
+  });
+
+  it("keeps the student's LiveKit room and token while a quiz hides the miniview, then shows it on exit", async () => {
+    const view = render(createElement(PersistentClassroom));
+    await flushPromises();
+    const room = screen.getByTestId("livekit-room");
+    const token = testState.liveKitProps?.token;
+    testState.pathname = "/es/school/classes/class-1";
+    view.rerender(
+      createElement(PersistentClassroom, { show: false, quiz: true }),
+    );
+    await flushPromises();
+
+    const mini = document.querySelector<HTMLElement>("[data-classroom-mini]")!;
+    expect(mini.hidden).toBe(true);
+    expect(mini.contains(room)).toBe(true);
+    expect(testState.liveKitProps?.token).toBe(token);
+    expect(testState.roomLifecycle).toMatchObject({ mounts: 1, unmounts: 0 });
+    fireEvent.change(screen.getByLabelText("Quiz answer"), {
+      target: { value: "My answer" },
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    expect(testState.roomLifecycle).toMatchObject({ mounts: 1, unmounts: 0 });
+    expect(testState.router.push).not.toHaveBeenCalled();
+
+    view.rerender(createElement(PersistentClassroom, { show: false }));
+    await flushPromises();
+    expect(mini.hidden).toBe(false);
+    expect(screen.getByTestId("livekit-room")).toBe(room);
+    expect(testState.getToken).toHaveBeenCalledTimes(1);
+    expect(testState.liveKitProps?.token).toBe(token);
     expect(testState.roomLifecycle).toMatchObject({ mounts: 1, unmounts: 0 });
   });
 

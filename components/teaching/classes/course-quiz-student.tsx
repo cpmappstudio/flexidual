@@ -72,6 +72,7 @@ import { CourseQuizInstructions } from "./course-quiz-definition";
 import { CourseTaskSummary } from "./course-task-summary";
 import { CourseTaskGrade } from "./course-task-grade";
 import { CourseQuizResults } from "./course-quiz-results";
+import { useClassroomFloatingSuspension } from "@/components/classroom/classroom-floating-suspension";
 
 type Timing = FunctionReturnType<typeof api.courseQuizzes.start>;
 type Props = { task: Doc<"courseTasks">; timeZone: string };
@@ -178,6 +179,7 @@ function QuizAttempt({ task, timeZone, userId }: Props & { userId: string }) {
   const submittedAt =
     data?.attempt?.submittedAt ?? timing?.submittedAt ?? receipt?.submittedAt;
   const completed = submittedAt !== undefined;
+  useClassroomFloatingSuspension(starting || (!!attempt && !completed));
   const endsAt =
     attempt && data
       ? Math.min(attempt.timeLimitAt, task.dueAt ?? data.dueAt)

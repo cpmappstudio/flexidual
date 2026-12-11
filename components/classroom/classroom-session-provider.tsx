@@ -22,6 +22,7 @@ import {
   type ClassroomPresentation,
 } from "./classroom-presentation";
 import { Button } from "@/components/ui/button";
+import { ClassroomFloatingSuspensionContext } from "./classroom-floating-suspension";
 
 interface ClassroomSession {
   roomName: string;
@@ -57,6 +58,10 @@ export function ClassroomSessionProvider({
   const [persistence, setPersistence] = useState(EMPTY_PERSISTENCE);
   const [restoring, setRestoring] = useState(false);
   const [minimized, setMinimized] = useState(false);
+  const [floatingSuspensions, setFloatingSuspensions] = useState(0);
+  const floatingSuspended = floatingSuspensions > 0;
+  const floatingEnabled =
+    persistence.canPersist && !persistence.needsFullView && !floatingSuspended;
   const outletRef = useRef<HTMLElement | null>(null);
   const floatingRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -99,7 +104,7 @@ export function ClassroomSessionProvider({
   } = useClassroomFloatingWindow({
     host,
     video,
-    enabled: persistence.canPersist && !persistence.needsFullView,
+    enabled: floatingEnabled,
     restoreHost,
   });
 
@@ -137,6 +142,11 @@ export function ClassroomSessionProvider({
         ? current
         : next,
     );
+  }, []);
+
+  const suspendFloating = useCallback(() => {
+    setFloatingSuspensions((count) => count + 1);
+    return () => setFloatingSuspensions((count) => count - 1);
   }, []);
 
   const returnToClassroom = useCallback(() => {
@@ -195,13 +205,14 @@ export function ClassroomSessionProvider({
             ownerWindow: externalWindow ?? undefined,
             classroomPath: session.classroomPath,
             uiPreviewEnabled: session.uiPreviewEnabled,
-            enabled: persistence.canPersist && !persistence.needsFullView,
+            enabled: floatingEnabled,
             external: Boolean(externalWindow),
             nativeVideoActive: nativeVideoActive,
             opening: opening,
             error: error,
             floatingKind,
             openFloating: () => {
+              if (!floatingEnabled) return;
               if (floatingKind === "internal") setMinimized(true);
               else void openFloating();
             },
@@ -215,7 +226,7 @@ export function ClassroomSessionProvider({
     [
       session,
       compact,
-      persistence,
+      floatingEnabled,
       externalWindow,
       nativeVideoActive,
       opening,
@@ -240,7 +251,9 @@ export function ClassroomSessionProvider({
 
   return (
     <SessionOutletContext.Provider value={outletContext}>
-      {children}
+      <ClassroomFloatingSuspensionContext.Provider value={suspendFloating}>
+        {children}
+      </ClassroomFloatingSuspensionContext.Provider>
       <div
         ref={floatingRef}
         data-classroom-mini={session && (!outlet || minimized) ? "" : undefined}
@@ -250,7 +263,10 @@ export function ClassroomSessionProvider({
             : "fixed bottom-3 right-3 z-40 h-[min(400px,calc(100dvh-24px))] w-[min(480px,calc(100vw-24px))] overflow-hidden rounded-md border border-border bg-card shadow-xl"
         }
         hidden={
-          !session || (Boolean(outlet) && !minimized) || Boolean(externalWindow)
+          floatingSuspended ||
+          !session ||
+          (Boolean(outlet) && !minimized) ||
+          Boolean(externalWindow)
         }
       />
       {/* host is React state, not hostRef.current; the portal callbacks capture refs but do not read them during render. */}
