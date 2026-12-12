@@ -66,12 +66,24 @@ vi.mock("@/components/teaching/classes/course-task-detail", () => ({
   },
 }));
 vi.mock("convex/react", () => ({
+  useMutation: () => vi.fn(),
   useQuery: (
     reference: Parameters<typeof getFunctionName>[0],
     args: unknown,
   ) => {
     const name = getFunctionName(reference);
     state.queries(name, args);
+    if (name === "courseGradebookPublications:getOverview")
+      return args === "skip"
+        ? undefined
+        : {
+            publishedCuts: 0,
+            totalCuts: 2,
+            publishedAt: null,
+            hasUnpublishedChanges: false,
+            final: null,
+            finalPublished: null,
+          };
     if (name === "classes:getStudents") return state.students;
     if (name === "courseGradebook:get") {
       if (args === "skip") return undefined;
@@ -262,7 +274,11 @@ test("the shared table groups the total and activity columns beneath two native 
   expect(screen.queryByRole("textbox")).toBeNull();
   expect(screen.queryByRole("spinbutton")).toBeNull();
   expect(new Set(state.queries.mock.calls.map(([name]) => name))).toEqual(
-    new Set(["classes:getStudents", "courseGradebook:get"]),
+    new Set([
+      "classes:getStudents",
+      "courseGradebook:get",
+      "courseGradebookPublications:getOverview",
+    ]),
   );
   expect(state.reviews).not.toHaveBeenCalled();
   const scrollRegion = screen
@@ -301,14 +317,14 @@ test("the selector and add button use standard sizes and body cells have no stat
   expect(screen.getByRole("combobox").getAttribute("data-size")).toBe(
     "default",
   );
-  const add = screen.getByRole("button", { name: "Add" });
-  expect(add.getAttribute("data-size")).toBe("icon");
+  const add = screen.getByRole("button", { name: messages.gradebook.add });
+  expect(add.getAttribute("data-size")).toBe("default");
   expect(add.hasAttribute("disabled")).toBe(false);
   expect(add.classList.contains("size-11")).toBe(false);
   expect(
     screen.getByRole("table").querySelector("tbody [data-slot=badge]"),
   ).toBeNull();
-  expect(screen.queryByText("Provisional")).toBeNull();
+  expect(screen.getAllByText("Provisional").length).toBeGreaterThan(0);
   expect(screen.queryByText("Private draft")).toBeNull();
   expect(screen.queryByText("Scheduled for closing")).toBeNull();
 });
@@ -390,7 +406,7 @@ test("a real zero remains clickable, while an unassigned activity has no review 
     screen.queryByRole("button", { name: "Review Decimals quiz for Zoe" }),
   ).toBeNull();
   expect(
-    within(studentRows()[1]).getByText(messages.gradebook.notAssigned),
+    within(studentRows()[1]).getByText(messages.gradebook.notAssignedShort),
   ).toBeTruthy();
 });
 
@@ -433,7 +449,7 @@ test("group selection requests its own matrix and resets student pagination", ()
   render(gradebook());
   fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
   fireEvent.click(screen.getByRole("option", { name: "Second term" }));
-  expect(state.queries).toHaveBeenLastCalledWith(
+  expect(state.queries).toHaveBeenCalledWith(
     "courseGradebook:get",
     expect.objectContaining({ groupId: "second", pageIndex: 0 }),
   );
@@ -463,12 +479,12 @@ test("the existing server pagination requests only the visible student matrix", 
   expect(screen.getByText("Student 29")).toBeTruthy();
   expect(screen.queryByText("Student 00")).toBeNull();
   expect(studentRows()).toHaveLength(5);
-  expect(state.queries).toHaveBeenLastCalledWith(
+  expect(state.queries).toHaveBeenCalledWith(
     "courseGradebook:get",
     expect.objectContaining({ pageIndex: 1 }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Student" }));
-  expect(state.queries).toHaveBeenLastCalledWith(
+  expect(state.queries).toHaveBeenCalledWith(
     "courseGradebook:get",
     expect.objectContaining({
       pageIndex: 0,
@@ -476,7 +492,11 @@ test("the existing server pagination requests only the visible student matrix", 
     }),
   );
   expect(new Set(state.queries.mock.calls.map(([name]) => name))).toEqual(
-    new Set(["classes:getStudents", "courseGradebook:get"]),
+    new Set([
+      "classes:getStudents",
+      "courseGradebook:get",
+      "courseGradebookPublications:getOverview",
+    ]),
   );
 });
 
@@ -484,7 +504,7 @@ test("plus opens the column form with the group currently displayed", () => {
   render(gradebook());
   fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
   fireEvent.click(screen.getByRole("option", { name: "Second term" }));
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("button", { name: messages.gradebook.add }));
   expect(screen.getByRole("dialog", { name: "Manual column" })).toBeTruthy();
   expect(state.columns.mock.lastCall?.[0]).toMatchObject({
     classId,

@@ -1,8 +1,8 @@
 # Ponderación institucional y por curso
 
 La ponderación configura la contribución de las categorías al total docente de
-cada agrupador académico. No calcula el total del periodo completo ni cambia las
-notas, escalas, umbrales, borradores o publicaciones existentes.
+cada agrupador académico. La publicación oficial conserva una copia de las notas
+y de la configuración usada, sin modificar las publicaciones de cada actividad.
 
 ## Herencia
 
@@ -17,8 +17,8 @@ notas, escalas, umbrales, borradores o publicaciones existentes.
   No se supone un reparto 50/50 ni se transforma la ausencia en cero.
 
 Los cambios institucionales afectan al reparto efectivo de los cursos que heredan.
-Por eso estos datos representan la configuración actual, no un historial de
-ponderaciones para reconstruir reportes de fechas anteriores.
+Estos datos representan la configuración actual. Cada publicación oficial
+conserva su propia configuración para consultar el resultado histórico.
 
 ## Categorías y validación
 
@@ -90,7 +90,7 @@ La aritmética conserva las proporciones exactas y solo redondea el porcentaje y
 la nota finales, reutilizando las conversiones de `lib/grading.ts`. La nota usa la
 política institucional actual para el reporte; cada actividad conserva su escala
 histórica. El porcentaje del propio agrupador no se aplica a su total: corresponde
-al futuro total del periodo académico.
+al total del periodo académico.
 
 Sin ponderaciones, o ante una nota publicada sin categoría configurada o con datos
 inválidos, el total muestra `—` con una explicación. Nunca se muestra un resultado
@@ -129,9 +129,10 @@ cero es una nota real y vacío es pendiente. Los comentarios son opcionales.
 Los registros borrados a blanco conservan su versión para impedir que una
 petición antigua vuelva a escribir sobre ellos.
 
-Estas notas se guardan privadas y solo alimentan la vista previa docente. Guardar
-no publica al estudiante ni implementa el cierre de cortes. No se utilizan las
-rutas públicas de consulta de notas de actividades para devolverlas.
+Estas notas se guardan privadas y alimentan la vista previa docente. Guardar no
+publica al estudiante: se incorporan al resultado oficial cuando el profesor
+publica el corte. No se utilizan las rutas de consulta de notas de actividades
+para devolverlas.
 
 El nombre se puede cambiar; corte, categoría y escala se bloquean tras el primer
 registro de calificación. Solo se eliminan columnas sin registros. Se protegen
@@ -145,6 +146,125 @@ concurrente requiere una acción explícita. Hay una consulta adicional únicame
 para la celda abierta, que sigue actualizada aunque cambie la página de la tabla.
 El límite de 100 columnas y 200 pares alumno/evaluación incluye ambas fuentes.
 
+## Base de cálculo para la publicación (fase 1)
+
+`getGradebookPublicationReadiness` reutiliza el total existente por estudiante y
+devuelve los índices de las notas pendientes o inválidas. Para publicar exige un
+total válido y no provisional. Una actividad asignada sin nota bloquea incluso
+si su categoría pesa 0%; una actividad no asignada no bloquea. La vista previa
+conserva sus reglas de exclusión y redistribución actuales.
+
+`calculatePeriodGradebookTotal` recibe los porcentajes de los cortes configurados
+y sus notas oficiales publicadas. Normaliza cada nota por la escala guardada con
+su publicación, aplica el porcentaje de ese corte y redondea al terminar la suma.
+No calcula la definitiva desde porcentajes de presentación ya redondeados ni
+redistribuye pesos de cortes faltantes. Exige todos los cortes, incluidos los de
+0%, y una suma de porcentajes de 100%. Sin cortes configurados, el periodo completo
+es el único corte implícito de 100%.
+
+El cálculo no depende de que haya terminado el periodo. El servidor de la
+definitiva automática reutiliza esta función con los resultados oficiales.
+
+## Publicación oficial del corte: servidor (fase 2)
+
+`courseGradebookPublications.prepare` captura las actividades del corte y la
+configuración efectiva: categorías propias o heredadas, política de calificación
+y porcentajes reales de los cortes. Prepara las notas de todo el alumnado en
+lotes reanudables, con límites de celdas y lectura; nunca limita la publicación
+a la página visible del Gradebook. La preparación es privada e idempotente.
+
+Las actividades usan su última revisión válida, incluido un borrador docente,
+sin publicar ni reemplazar la nota individual de la actividad. Los quizzes deben
+estar completos y cumplir sus reglas existentes de disponibilidad. Las columnas
+manuales conservan puntajes, comentarios y escala. Una nota pendiente o inválida
+bloquea todo el corte; cero es una nota válida y una actividad no asignada no
+bloquea. Los resultados paginados permiten identificar el alumno y la evaluación
+pendientes.
+
+La preparación pasa a `ready` únicamente al completar todo el alumnado sin
+bloqueos. `publish` comprueba otra vez permisos y configuración y cambia el
+estado a `published` en una sola transacción: no hay publicación parcial.
+Los cambios relevantes de notas, actividades o matrícula invalidan la
+preparación; los cambios institucionales se comprueban durante los lotes y al
+publicar. Una nueva preparación exige revisar y confirmar sus resultados.
+
+Cada publicación conserva resultados y configuración, incluso tras una corrección
+posterior. Solo se limpian intentos privados fallidos o bloqueados al reemplazarlos;
+el historial publicado se conserva y protege sus referencias al curso y al corte.
+La publicación individual de actividades mantiene sus reglas existentes y no
+depende de la publicación oficial del corte.
+
+## Publicación docente y consulta estudiantil
+
+«Añadir nota» es la acción principal de la tabla y tiene texto visible.
+«Publicar corte» abre un único panel y prepara automáticamente la revisión de
+todo el curso. La lista paginada muestra totales y evaluaciones pendientes por
+estudiante. Cada pendiente abre el editor existente de su evaluación; al cerrarlo
+se vuelve a comprobar el corte. La acción final «Publicar corte» confirma la
+publicación sin un segundo diálogo. Cerrar el panel conserva la preparación.
+Una revisión abierta en otro corte permite continuarla o sustituirla explícitamente.
+Las actividades sin corte no se publican como un corte adicional cuando el
+periodo tiene agrupadores.
+
+La tabla distingue notas pendientes, actividades no asignadas y ceros, y marca
+los totales provisionales sin depender del cursor. El estado del corte y el
+progreso del periodo permanecen visibles. «Ver definitiva» aparece únicamente
+cuando hay una versión oficial y abre la consulta dentro del curso, con una
+acción para volver a calificaciones. Durante una actualización sigue accesible
+la versión oficial anterior. Un periodo con una sola opción no muestra un
+selector inactivo.
+
+`courseGradebookCutStates` guarda solo metadatos de revisión y la referencia a
+la última publicación de cada corte. La fila con `groupId: null` también registra
+los cambios de matrícula comunes al curso. Estas marcas no se añaden al documento
+público del curso. Las mutaciones de origen actualizan las marcas en la misma
+transacción; guardar el mismo valor con otra versión invalida una revisión abierta
+sin inventar cambios de contenido. La configuración institucional se vuelve a
+comparar al consultar el estado y al publicar.
+
+Para publicaciones previas, `courseGradebookPublications.backfillCutStates`
+reconstruye ese índice en lotes sin recalcular ni reescribir notas oficiales. Es
+idempotente y debe ejecutarse antes de habilitar la nueva vista en un despliegue
+con publicaciones existentes. Al eliminar un curso se limpia su índice por lotes.
+
+El estudiante consulta únicamente su resultado de la última publicación oficial
+del corte, con sus actividades asignadas y comentarios. La consulta deriva la
+identidad autenticada y comprueba la matrícula actual; no admite un identificador
+de otro estudiante. No devuelve preparaciones, borradores ni resultados de otros
+alumnos. Cambiar una nota de origen no altera lo que ya se publicó.
+
+La campana recibe un aviso por estudiante y publicación, incluido un aviso de
+definitiva. Se reutiliza el sistema de notificaciones existente con entrega por
+lotes y claves de deduplicación. Los enlaces abren Gradebook en el curso y corte;
+perder la matrícula oculta el aviso y revoca la consulta de notas.
+
+## Definitiva automática
+
+Cada publicación de un corte inicia una consolidación privada del periodo.
+Exige todos los cortes configurados, incluso los de 0%, y una nota oficial por
+estudiante en cada corte. Usa los porcentajes reales de los cortes vigentes al
+publicar y las escalas históricas de sus notas oficiales. Las ponderaciones de
+categorías ya están aplicadas en cada nota oficial del corte. No exige que haya
+terminado el periodo.
+
+Los lotes pueden reanudar una fila a mitad de estudiante y conservan el resultado
+anterior hasta completar el curso. La definitiva se hace visible mediante un
+único cambio de estado, con sus fuentes, porcentajes y política guardados.
+La consulta docente «Definitiva del periodo» permite revisar todo el alumnado
+mediante paginación; el estudiante solo recibe su propia nota.
+
+Una corrección de corte con definitiva publicada muestra su impacto en el panel
+y exige la acción explícita «Actualizar corte y definitiva», asociada a la versión
+revisada. Si esa versión cambia, hay que revisar el impacto actualizado antes de
+confirmar; el servidor también rechaza una confirmación retrasada. La corrección vuelve a consolidar
+automáticamente y conserva las publicaciones anteriores. Cambiar la configuración
+o las notas sin volver a publicar un corte no modifica las definitivas oficiales.
+
+Una falla transitoria permite reintentar solo el cálculo, sin volver a publicar
+cortes ni repetir sus avisos. Los bloqueos por falta de historial identifican el
+corte y estudiante afectados; los cambios de configuración exigen revisar el
+corte en lugar de reintentar a ciegas.
+
 ## Responsabilidades y seguridad
 
 - `lib/grading-weights.ts`: reglas puras y conversión de porcentajes del formulario.
@@ -156,6 +276,9 @@ El límite de 100 columnas y 200 pares alumno/evaluación incluye ambas fuentes.
 - `GradingWeightsFields`: los mismos controles para institución y curso.
 - `lib/gradebook.ts`: agregado puro por categorías, sin acceso a datos.
 - `courseGradebook`: lectura docente autorizada y acotada por agrupador/página.
+- `courseGradebookPublications`: preparación y confirmación docente del corte.
+- `convex/model/gradebookPublication*`: contexto, celdas, validadores e invalidación
+  transaccional de preparaciones cuando cambian sus datos de origen.
 - `CourseGradebook`: presentación con `DataTable` y el drawer compartido de revisión.
 
 Los profesores que pueden calificar no reciben por ello permiso para editar el
@@ -174,10 +297,13 @@ sigue siendo una operación explícita.
 
 ## Límites
 
-- No se implementa el total del periodo completo, un reporte de totales para
-  estudiantes ni la publicación de las notas manuales.
-- La herencia es explícita y vigente; los reportes históricos necesitarán su propio
-  contrato temporal. El total actual no reconstruye ponderaciones anteriores.
+- La preparación admite hasta 100 evaluaciones por corte, igual que el Gradebook;
+  supera la página visible de estudiantes mediante lotes en el servidor.
+- La definitiva exige que la matrícula actual tenga resultado en todos los cortes.
+  Una incorporación tardía sin historial requiere resolver esos cortes antes de
+  consolidar; no se inventan notas ni se distribuyen sus porcentajes.
+- La vista previa usa la herencia vigente; el resultado oficial conserva su
+  configuración histórica. No se reconstruyen publicaciones anteriores a esta función.
 - No hay clasificación ni migración automática de actividades antiguas.
-- La configuración y la lectura no añaden contadores, trabajos de resumen ni
-  escrituras para recalcular notas.
+- Configurar o consultar ponderaciones no recalcula publicaciones oficiales.
+  La preparación explícita del corte sí guarda resultados mediante trabajos por lotes.

@@ -8,10 +8,12 @@ import {
   type GradingRatio,
 } from "./grading";
 import {
+  GRADING_WEIGHT_TOTAL,
   getGradingCategories,
   isValidGradingWeights,
   type GradingWeights,
 } from "./grading-weights";
+import type { AcademicPeriodGroup } from "./academic-period-groups";
 
 export const MAX_GRADEBOOK_ACTIVITIES = 100;
 export const GRADEBOOK_CELL_BUDGET = 200;
@@ -36,6 +38,15 @@ function add(a: GradingRatio, b: GradingRatio): GradingRatio {
   return reduced(
     a.numerator * b.denominator + b.numerator * a.denominator,
     a.denominator * b.denominator,
+  );
+}
+
+function isValidContribution({ points, maxPoints }: GradebookContribution) {
+  return (
+    Number.isFinite(maxPoints) &&
+    maxPoints > 0 &&
+    (points === null ||
+      (Number.isFinite(points) && points >= 0 && points <= maxPoints))
   );
 }
 
@@ -78,14 +89,7 @@ export function calculateGradebookTotal(
       provisional = true;
       continue;
     }
-    if (
-      !Number.isFinite(contribution.points) ||
-      !Number.isFinite(contribution.maxPoints) ||
-      contribution.maxPoints <= 0 ||
-      contribution.points < 0 ||
-      contribution.points > contribution.maxPoints
-    )
-      return unavailable("invalid");
+    if (!isValidContribution(contribution)) return unavailable("invalid");
     const ratio = gradeToRatio(contribution.points, contribution.maxPoints);
     const previous = averages.get(contribution.category!);
     averages.set(contribution.category!, {
@@ -111,5 +115,107 @@ export function calculateGradebookTotal(
     provisional:
       provisional ||
       availableWeight < categories.reduce((sum, row) => sum + row.weightBps, 0),
+  };
+}
+
+export function getGradebookPublicationReadiness(
+  contributions: readonly GradebookContribution[],
+  weights: GradingWeights | null,
+  policy: Pick<GradingPolicy, "scaleMax" | "decimalPlaces">,
+) {
+  const pendingIndexes: number[] = [];
+  const invalidIndexes: number[] = [];
+  contributions.forEach((contribution, index) => {
+    const { assigned, points } = contribution;
+    if (!assigned) return;
+    if (points === null) pendingIndexes.push(index);
+    if (!isValidContribution(contribution)) invalidIndexes.push(index);
+  });
+  const total = calculateGradebookTotal(contributions, weights, policy);
+  return {
+    total,
+    pendingIndexes,
+    invalidIndexes,
+    canPublish:
+      pendingIndexes.length === 0 &&
+      invalidIndexes.length === 0 &&
+      total.grade !== null &&
+      !total.provisional,
+  };
+}
+
+export type PublishedGradebookGroup = {
+  groupId: string | null;
+  grade: number;
+  scaleMax: number;
+};
+
+export function calculatePeriodGradebookTotal(
+  groups: readonly Pick<AcademicPeriodGroup, "id" | "weightBps">[] | undefined,
+  published: readonly PublishedGradebookGroup[],
+  policy: Pick<GradingPolicy, "scaleMax" | "decimalPlaces">,
+): {
+  total: { percentage: number; grade: number } | null;
+  missingGroupIds: (string | null)[];
+  reason?: "weights" | "invalid" | "pending";
+} {
+  const unavailable = (reason: "weights" | "invalid") => ({
+    total: null,
+    missingGroupIds: [],
+    reason,
+  });
+  const configured = groups ?? [{ id: null, weightBps: GRADING_WEIGHT_TOTAL }];
+  if (
+    configured.length === 0 ||
+    new Set(configured.map(({ id }) => id)).size !== configured.length ||
+    groups?.some(({ id }) => typeof id !== "string" || !id) ||
+    configured.some(
+      ({ weightBps }) =>
+        !Number.isSafeInteger(weightBps) ||
+        weightBps < 0 ||
+        weightBps > GRADING_WEIGHT_TOTAL,
+    ) ||
+    configured.reduce((sum, { weightBps }) => sum + weightBps, 0) !==
+      GRADING_WEIGHT_TOTAL
+  )
+    return unavailable("weights");
+  if (
+    policy.scaleMax <= 0 ||
+    !isValidPoints(policy.scaleMax, 1_000_000, policy.decimalPlaces)
+  )
+    return unavailable("invalid");
+  const byGroup = new Map(published.map((group) => [group.groupId, group]));
+  const expectedIds = new Set<string | null>(configured.map(({ id }) => id));
+  if (
+    byGroup.size !== published.length ||
+    published.some(
+      ({ groupId, grade, scaleMax }) =>
+        !expectedIds.has(groupId) ||
+        !isValidPoints(scaleMax, 1_000_000, 2) ||
+        !isValidPoints(grade, scaleMax, 2),
+    )
+  )
+    return unavailable("invalid");
+  const missingGroupIds = configured
+    .filter(({ id }) => !byGroup.has(id))
+    .map(({ id }) => id);
+  if (missingGroupIds.length)
+    return { total: null, missingGroupIds, reason: "pending" };
+  let ratio: GradingRatio = { numerator: 0n, denominator: 1n };
+  for (const { id, weightBps } of configured) {
+    const group = byGroup.get(id)!;
+    const contribution = gradeToRatio(group.grade, group.scaleMax);
+    ratio = add(ratio, {
+      numerator: contribution.numerator * BigInt(weightBps),
+      denominator: contribution.denominator,
+    });
+  }
+  ratio.denominator *= BigInt(GRADING_WEIGHT_TOTAL);
+  return {
+    total: {
+      percentage: gradingRatioToScale(ratio, 100, 2),
+      grade: gradingRatioToScale(ratio, policy.scaleMax, policy.decimalPlaces),
+    },
+    missingGroupIds: [],
   };
 }

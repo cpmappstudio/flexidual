@@ -12,6 +12,14 @@
 
 import { defineSchema, defineTable } from "convex/server";
 import { gradebookColumnFields } from "./model/gradebookColumns";
+import {
+  gradebookFinalFields,
+  gradebookFinalResultFields,
+} from "./model/gradebookFinalFields";
+import {
+  gradebookPublicationFields,
+  gradebookPublicationResultFields,
+} from "./model/gradebookPublicationFields";
 import { liveRoomActivationFields } from "./model/liveActivation";
 import {
   abekaConnectionFields,
@@ -598,6 +606,43 @@ export default defineSchema({
     .index("by_columnId_and_studentId", ["columnId", "studentId"])
     .index("by_classId", ["classId"]),
 
+  courseGradebookCutStates: defineTable({
+    classId: v.id("classes"),
+    groupId: v.union(v.string(), v.null()),
+    sourceRevision: v.number(),
+    rosterRevision: v.optional(v.number()),
+    publicationId: v.optional(v.id("courseGradebookPublications")),
+    periodId: v.optional(v.id("academicPeriods")),
+    publishedCreatedAt: v.optional(v.number()),
+  }).index("by_classId_and_groupId", ["classId", "groupId"]),
+
+  courseGradebookPublications: defineTable(gradebookPublicationFields)
+    .index("by_classId_and_groupId", ["classId", "groupId"])
+    .index("by_classId_and_groupId_and_status", [
+      "classId",
+      "groupId",
+      "status",
+    ])
+    .index("by_classId_and_status", ["classId", "status"])
+    .index("by_classId_and_operationId", ["classId", "operationId"])
+    .index("by_periodId_and_status_and_groupId", [
+      "periodId",
+      "status",
+      "groupId",
+    ]),
+
+  courseGradebookFinals: defineTable(gradebookFinalFields)
+    .index("by_classId_and_status", ["classId", "status"])
+    .index("by_classId", ["classId"]),
+  courseGradebookFinalResults: defineTable(gradebookFinalResultFields).index(
+    "by_finalId_and_studentId",
+    ["finalId", "studentId"],
+  ),
+
+  courseGradebookPublicationResults: defineTable(
+    gradebookPublicationResultFields,
+  ).index("by_publicationId_and_studentId", ["publicationId", "studentId"]),
+
   courseTaskGrades: defineTable({
     taskId: v.id("courseTasks"),
     classId: v.id("classes"),
@@ -1077,6 +1122,8 @@ export default defineSchema({
       v.literal("course_task_reminder"),
       v.literal("course_quiz_access"),
       v.literal("survey_invitation"),
+      v.literal("gradebook_published"),
+      v.literal("gradebook_final_published"),
     ),
     action: v.optional(
       v.union(v.literal("added"), v.literal("removed"), v.literal("changed")),
@@ -1113,6 +1160,10 @@ export default defineSchema({
     announcementUrl: v.optional(v.string()),
     dedupeKey: v.string(),
     surveyId: v.optional(v.string()),
+    gradebookPublicationId: v.optional(v.id("courseGradebookPublications")),
+    gradebookFinalId: v.optional(v.id("courseGradebookFinals")),
+    gradebookGroupName: v.optional(v.string()),
+    gradebookGroupId: v.optional(v.string()),
     chatMessageCount: v.optional(v.number()),
     chatReadThrough: v.optional(v.number()),
     // Undefined denotes a pre-indexing row; badge readers retain a legacy lane.

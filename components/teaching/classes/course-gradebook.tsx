@@ -37,6 +37,9 @@ import { CourseTaskTeacherReview } from "./course-task-detail";
 import { MAX_GRADEBOOK_ACTIVITIES } from "@/lib/gradebook";
 import { isPlatformGradingCategory } from "@/lib/grading-weights";
 import { CourseGradebookColumnDialog } from "./course-gradebook-column-dialog";
+import { CourseGradebookStatus } from "./course-gradebook-status";
+import { CourseGradebookFinal } from "./course-gradebook-final";
+import { CourseGradebookPublication } from "./course-gradebook-publication";
 import {
   CourseGradebookGradeDialog,
   type ManualGradebookColumn,
@@ -82,7 +85,7 @@ function TotalCell({ row, column }: CellContext<Row, unknown>) {
     );
   return (
     <span
-      className="font-semibold tabular-nums"
+      className="inline-flex flex-col font-semibold tabular-nums"
       title={
         total.provisional
           ? t(
@@ -101,6 +104,11 @@ function TotalCell({ row, column }: CellContext<Row, unknown>) {
         : format.number(value, {
             maximumFractionDigits: policy.decimalPlaces,
           })}
+      {total.provisional && !percentage && (
+        <span className="text-xs font-normal text-muted-foreground">
+          {t("gradebook.provisional")}
+        </span>
+      )}
     </span>
   );
 }
@@ -112,7 +120,11 @@ function ScoreCell({ row, column }: CellContext<Row, unknown>) {
   const activity = meta.activity!;
   const score = row.original.scores[activity.id];
   if (!score?.assigned)
-    return <EmptyValue label={t("gradebook.notAssigned")} />;
+    return (
+      <span className="text-sm text-muted-foreground">
+        {t("gradebook.notAssignedShort")}
+      </span>
+    );
   return (
     <Button
       type="button"
@@ -126,13 +138,9 @@ function ScoreCell({ row, column }: CellContext<Row, unknown>) {
       onClick={() => meta.onReview?.(row.original.studentId)}
     >
       {score.points === null ? (
-        <EmptyValue
-          label={t(
-            "manual" in activity
-              ? "gradebook.manual.pending"
-              : "gradebook.pendingValue",
-          )}
-        />
+        <span className="text-sm text-muted-foreground">
+          {t("gradebook.manual.pending")}
+        </span>
       ) : (
         format.number(score.points, {
           maximumFractionDigits: activity.decimalPlaces,
@@ -186,6 +194,9 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
   const [openedAt] = useState(() => Date.now());
   const [groupId, setGroupId] = useState<string | null>();
   const [pageIndex, setPageIndex] = useState(0);
+  const [publicationOpen, setPublicationOpen] = useState(false);
+  const [finalOpen, setFinalOpen] = useState(false);
+  const [resumePublication, setResumePublication] = useState(false);
   const [review, setReview] = useState<{
     taskId: Id<"courseTasks">;
     studentId: Id<"users">;
@@ -225,6 +236,10 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
           pageIndex,
           now: openedAt,
         },
+  );
+  const overview = useQuery(
+    api.courseGradebookPublications.getOverview,
+    data ? { classId, groupId: data.groupId } : "skip",
   );
   const groupName =
     data?.groups.find((group) => group.id === data.groupId)?.name ??
@@ -289,7 +304,6 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
               {"manual" in activity && (
                 <Button
                   type="button"
-                  size="icon"
                   variant="ghost"
                   aria-label={t("gradebook.manual.editColumn", {
                     name: activity.title,
@@ -377,6 +391,21 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
       return student ? [{ ...student, ...row }] : [];
     });
   }, [data, sortedStudents]);
+  function closeReview() {
+    setReview(undefined);
+    setManualReview(undefined);
+    if (resumePublication) {
+      setResumePublication(false);
+      setPublicationOpen(true);
+    }
+  }
+  if (finalOpen)
+    return (
+      <CourseGradebookFinal
+        classId={classId}
+        onClose={() => setFinalOpen(false)}
+      />
+    );
   return (
     <section
       aria-labelledby="course-gradebook-title"
@@ -386,47 +415,51 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
         headingId="course-gradebook-title"
         title={t("gradebook.teacher.title")}
       >
-        <div className="flex min-w-0 items-center justify-end gap-2">
-          <Select
-            value={data?.groupId ? `group:${data.groupId}` : "ungrouped"}
-            disabled={
-              !data || data.groups.length + Number(data.ungroupedAvailable) <= 1
-            }
-            onValueChange={(value) => {
-              setGroupId(
-                value === "ungrouped" ? null : value.slice("group:".length),
-              );
-              setPageIndex(0);
-            }}
-          >
-            <SelectTrigger
-              aria-label={t("gradebook.group")}
-              className="w-full min-w-0 sm:w-56"
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+          {data && data.groups.length + Number(data.ungroupedAvailable) <= 1 ? (
+            <span className="text-sm text-muted-foreground">{groupName}</span>
+          ) : (
+            <Select
+              value={data?.groupId ? `group:${data.groupId}` : "ungrouped"}
+              disabled={
+                !data ||
+                data.groups.length + Number(data.ungroupedAvailable) <= 1
+              }
+              onValueChange={(value) => {
+                setGroupId(
+                  value === "ungrouped" ? null : value.slice("group:".length),
+                );
+                setPageIndex(0);
+              }}
             >
-              <SelectValue>
-                <span className="truncate">
-                  {data ? groupName : t("common.loading")}
-                </span>
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {data?.groups.map((group) => (
-                <SelectItem key={group.id} value={`group:${group.id}`}>
-                  {group.name}
-                </SelectItem>
-              ))}
-              {data && (data.ungroupedAvailable || !data.groups.length) && (
-                <SelectItem value="ungrouped">
-                  {data.groups.length
-                    ? t("gradebook.ungrouped")
-                    : (data.periodName ?? t("gradebook.wholePeriod"))}
-                </SelectItem>
-              )}
-            </SelectContent>
-          </Select>
+              <SelectTrigger
+                aria-label={t("gradebook.group")}
+                className="w-full min-w-0 sm:w-56"
+              >
+                <SelectValue>
+                  <span className="truncate">
+                    {data ? groupName : t("common.loading")}
+                  </span>
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {data?.groups.map((group) => (
+                  <SelectItem key={group.id} value={`group:${group.id}`}>
+                    {group.name}
+                  </SelectItem>
+                ))}
+                {data && (data.ungroupedAvailable || !data.groups.length) && (
+                  <SelectItem value="ungrouped">
+                    {data.groups.length
+                      ? t("gradebook.ungrouped")
+                      : (data.periodName ?? t("gradebook.wholePeriod"))}
+                  </SelectItem>
+                )}
+              </SelectContent>
+            </Select>
+          )}
           <Button
             type="button"
-            size="icon"
             disabled={
               !data ||
               data.tooManyActivities ||
@@ -435,10 +468,40 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
             aria-label={t("gradebook.add")}
             onClick={() => setColumnDialog({})}
           >
-            <Plus aria-hidden="true" />
+            <Plus aria-hidden="true" /> {t("gradebook.add")}
           </Button>
+          {data &&
+            data.activities.length > 0 &&
+            (!data.groups.length || data.groupId) && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={data.tooManyActivities}
+                onClick={() => setPublicationOpen(true)}
+              >
+                {t(
+                  overview?.publishedAt
+                    ? "gradebook.publication.reviewChanges"
+                    : "gradebook.publication.open",
+                )}
+              </Button>
+            )}
         </div>
       </CourseTabHeader>
+      {overview && (
+        <CourseGradebookStatus
+          classId={classId}
+          overview={overview}
+          groups={data?.groups ?? []}
+          students={students ?? []}
+          onFinal={() => setFinalOpen(true)}
+          onReviewGroup={(id) => {
+            setGroupId(id);
+            setPageIndex(0);
+            setPublicationOpen(true);
+          }}
+        />
+      )}
       {!data ? (
         <Skeleton
           role="status"
@@ -488,7 +551,49 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
           {...review}
           canGrade
           timeZone={data.timeZone}
-          onClose={() => setReview(undefined)}
+          onClose={closeReview}
+        />
+      )}
+      {publicationOpen && data && (
+        <CourseGradebookPublication
+          key={data.groupId ?? "period"}
+          classId={classId}
+          groupId={data.groupId}
+          groupName={groupName}
+          onClose={() => setPublicationOpen(false)}
+          onGroupChange={(id) => {
+            setGroupId(id);
+            setPageIndex(0);
+          }}
+          onReview={({ activity, cell, studentId }) => {
+            if (activity.source === "manual") {
+              const column = data.activities.find(
+                (a): a is ManualGradebookColumn =>
+                  "manual" in a && a.id === activity.id,
+              );
+              if (!column) return false;
+              setManualReview({
+                column,
+                studentId,
+                score: {
+                  points: cell.points,
+                  comment: cell.comment,
+                  assigned: cell.assigned,
+                  version: cell.version,
+                  hasDraft: false,
+                  needsReview: false,
+                },
+              });
+            } else
+              setReview({
+                taskId: activity.id,
+                studentId,
+                quiz: activity.quiz,
+              });
+            setResumePublication(true);
+            setPublicationOpen(false);
+            return true;
+          }}
         />
       )}
       {columnDialog && data && (
@@ -522,7 +627,7 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
             students?.find((student) => student._id === manualReview.studentId)
               ?.fullName ?? ""
           }
-          onClose={() => setManualReview(undefined)}
+          onClose={closeReview}
         />
       )}
     </section>

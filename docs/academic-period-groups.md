@@ -81,15 +81,15 @@ de habilitar agrupadores.
 El índice `by_academic_period_group` permite comprobar referencias por periodo y
 agrupador sin recorrer cursos o entregas. No se pueden eliminar ni deshabilitar
 agrupadores referenciados, incluidos los intentos temporales hasta su limpieza
-y las columnas manuales del Gradebook.
+y las columnas manuales del Gradebook. Las publicaciones oficiales también
+protegen sus referencias aunque se eliminen las actividades de origen.
 Los identificadores iguales de instituciones o periodos diferentes no se
 confunden. Cambiar nombres, fechas o porcentajes no mueve actividades guardadas.
 
-Configurar agrupadores no recalcula notas ni guarda instantáneas históricas de
-ponderaciones. El Gradebook calcula el total docente del agrupador al consultar
+Configurar agrupadores no recalcula notas. El Gradebook calcula el total docente del agrupador al consultar
 sus notas, según las [reglas de ponderación](grading-weights.md#gradebook-docente-por-agrupador).
-Los futuros reportes históricos y del periodo completo deben definir su contrato
-temporal antes de interpretar cambios de configuración como resultados históricos.
+La publicación oficial del corte conserva los resultados y la configuración
+usada en ese momento; modificar porcentajes no reescribe ese historial.
 
 El slider local adapta el [componente oficial de shadcn](https://ui.shadcn.com/docs/components/base/slider)
 a la [API instalada de Base UI](https://base-ui.com/react/components/slider).

@@ -32,7 +32,7 @@
     "tab": "Gradebook",
     "pendingValue": "No published grade",
     "group": "Academic period group",
-    "add": "Add",
+    "add": "Add grade",
     "wholePeriod": "Whole academic period",
     "ungrouped": "Unassigned to a group",
     "groupTotal": "{group} total",
@@ -59,8 +59,66 @@
       "title": "Course grades"
     },
     "student": {
-      "title": "My grades"
-    }
+      "title": "My grades",
+      "notPublished": "Grades are not published for this cut yet.",
+      "grade": "Grade",
+      "final": "Final grade"
+    },
+    "publication": {
+      "open": "Publish cut",
+      "publish": "Publish cut",
+      "publishedAt": "Published {date}",
+      "otherActive": "Another cut is being reviewed. Finish or cancel that review first.",
+      "changed": "The review is no longer valid. Review the current grades before publishing.",
+      "error": "Could not complete the operation. Try again.",
+      "loadMore": "Show more students",
+      "confirmDescription": "Publish {group} for {count, plural, one {the student} other {all # students}}, including their activity grades.",
+      "status": {
+        "ready": "All grades are ready to publish for {processed, plural, one {# student} other {# students}}.",
+        "blocked": "Publication blocked: {count, plural, one {# student requires} other {# students require}} attention."
+      },
+      "issue": {
+        "pending": "Grade pending",
+        "invalid": "Invalid grade",
+        "submission_changed": "Submission changed; review again",
+        "quiz_incomplete": "Quiz review incomplete",
+        "quiz_unavailable": "Quiz results are not available yet",
+        "activity_unavailable": "Activity unavailable"
+      },
+      "updatesFinal": "The period’s final grade will also be updated.",
+      "finalChanged": "The final grade changed. Review and confirm the publication again.",
+      "update": "Update cut",
+      "updateFinal": "Update cut and final grade",
+      "reviewTitle": "Review grades · {group}",
+      "reviewChanges": "Review changes",
+      "reviewImpact": "Review updated impact",
+      "checking": "Checking grades for the entire course…",
+      "refresh": "Check grades again",
+      "reviewThisCut": "Review this cut instead",
+      "continueOther": "Continue reviewing {group}",
+      "cancelled": "The review was discarded. Your saved grades are unchanged."
+    },
+    "finalStatus": {
+      "preparing": "Calculating final grades for the entire course…",
+      "blocked": "The final grade requires published cuts with complete grades for every student.",
+      "failed": "The final grade could not be updated. Review and republish the affected cut."
+    },
+    "workflow": {
+      "changed": "Unpublished changes",
+      "published": "Published",
+      "unpublished": "Not published",
+      "periodProgress": "Period · {published} of {total} cuts published",
+      "updatingFinal": "Updating final grade…",
+      "calculatingFinal": "Calculating final grade…",
+      "viewFinal": "View final grade",
+      "backToGrades": "Back to grades",
+      "missingStudent": "{student} has no official grade in {group}.",
+      "finalError": "The final grade could not be calculated. You can retry.",
+      "finalChanged": "The data changed during consolidation. Review the affected cut.",
+      "retryFinal": "Retry calculation",
+      "resolveFinal": "Review affected cut"
+    },
+    "notAssignedShort": "Not assigned"
   },
   "courseQuizzes": {
     "reviewPendingQuestions": "Answer remaining ({count})",
@@ -2738,6 +2796,14 @@
       "course_quiz_access": {
         "title": "Quiz enabled for you",
         "body": "{taskTitle} · {className}"
+      },
+      "gradebook_published": {
+        "title": "Cut grades published",
+        "body": "{groupName} grades are now available in {className}."
+      },
+      "gradebook_final_published": {
+        "title": "Final grade published",
+        "body": "Your final grade is available in {className}."
       }
     },
     "roleLabels": {

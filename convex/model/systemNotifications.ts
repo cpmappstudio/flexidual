@@ -8,6 +8,7 @@ import { getCourseTaskAccess } from "./courseTaskAccess";
 import { getSurveyStaffRole } from "./surveyAccess";
 import { getClassTimeZone } from "./timeZone";
 import { getBroadcastRole } from "./broadcastAccess";
+import { isStudentEnrolled } from "./enrollments";
 import { quizTaskForRecipient } from "../../lib/course-quizzes";
 
 export type SystemNotificationKind =
@@ -28,6 +29,8 @@ export type SystemNotificationKind =
   | "course_task_reminder"
   | "course_quiz_access"
   | "survey_invitation"
+  | "gradebook_published"
+  | "gradebook_final_published"
   | "announcement";
 
 export type SystemNotificationAction = "added" | "removed" | "changed";
@@ -68,6 +71,10 @@ export type SystemNotificationInput = {
   announcementUrl?: string;
   dedupeKey: string;
   surveyId?: string;
+  gradebookPublicationId?: Id<"courseGradebookPublications">;
+  gradebookFinalId?: Id<"courseGradebookFinals">;
+  gradebookGroupName?: string;
+  gradebookGroupId?: string;
   createdAt?: number;
   chatMessageCount?: number;
   chatReadThrough?: number;
@@ -100,6 +107,33 @@ async function getVisibleNotification(
   notification: Doc<"systemNotifications">,
   includeTaskDetails: boolean,
 ): Promise<VisibleNotification | null> {
+  if (notification.kind === "gradebook_final_published") {
+    const final = notification.gradebookFinalId
+      ? await ctx.db.get("courseGradebookFinals", notification.gradebookFinalId)
+      : null;
+    const course = final ? await ctx.db.get("classes", final.classId) : null;
+    return final?.status === "published" &&
+      course &&
+      (await isStudentEnrolled(ctx, course, notification.recipientId))
+      ? notification
+      : null;
+  }
+  if (notification.kind === "gradebook_published") {
+    const publication = notification.gradebookPublicationId
+      ? await ctx.db.get(
+          "courseGradebookPublications",
+          notification.gradebookPublicationId,
+        )
+      : null;
+    const course = publication
+      ? await ctx.db.get("classes", publication.classId)
+      : null;
+    return publication?.status === "published" &&
+      course &&
+      (await isStudentEnrolled(ctx, course, notification.recipientId))
+      ? notification
+      : null;
+  }
   if (notification.kind === "survey_invitation") {
     const campaign = await ctx.db
       .query("surveyCampaigns")

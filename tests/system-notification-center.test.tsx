@@ -239,3 +239,52 @@ test("course teacher assignment notifications keep their own meaning and present
     screen.queryByText(en.classroom.courseEvents.taskPublished),
   ).toBeNull();
 });
+
+for (const [locale, messages] of [
+  ["en", en],
+  ["es", es],
+  ["pt-BR", pt],
+] as const) {
+  test.each(["gradebook_published", "gradebook_final_published"] as const)(
+    `${locale}: %s notices show translated copy and open official grades`,
+    async (kind) => {
+      state.notices = [
+        {
+          _id: "gradebook" as Id<"systemNotifications">,
+          _creationTime: 1,
+          createdAt: 1,
+          recipientId: "student" as Id<"users">,
+          kind,
+          classId: "course" as Id<"classes">,
+          className: "Math",
+          organizationSlug: "campus",
+          gradebookGroupName: "First",
+          ...(kind === "gradebook_published"
+            ? { gradebookGroupId: "first" }
+            : {}),
+          dedupeKey: "gradebook",
+        },
+      ];
+      render(
+        <NextIntlClientProvider
+          locale={locale}
+          messages={messages}
+          timeZone="UTC"
+        >
+          <SystemNotificationCenter />
+        </NextIntlClientProvider>,
+      );
+      const title = messages.systemNotifications.items[kind].title;
+      expect(screen.getByText(title)).toBeTruthy();
+      fireEvent.click(screen.getByText(title).closest("button")!);
+      await waitFor(() =>
+        expect(state.push).toHaveBeenCalledWith(
+          `/campus/classes/course?tab=gradebook${kind === "gradebook_published" ? "&group=first" : ""}`,
+        ),
+      );
+      expect(state.markRead).toHaveBeenCalledExactlyOnceWith({
+        notificationId: "gradebook",
+      });
+    },
+  );
+}

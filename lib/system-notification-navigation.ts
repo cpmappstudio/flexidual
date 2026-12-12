@@ -14,11 +14,18 @@ type NavigableNotification = Pick<
   | "surveyId"
   | "taskId"
   | "messageId"
+  | "gradebookGroupId"
 >;
 
 export function getSystemNotificationHref(notification: NavigableNotification) {
   const orgSlug = notification.organizationSlug;
   if (!orgSlug) return null;
+  if (
+    (notification.kind === "gradebook_published" ||
+      notification.kind === "gradebook_final_published") &&
+    notification.classId
+  )
+    return `/${orgSlug}/classes/${notification.classId}?tab=gradebook${notification.gradebookGroupId ? `&group=${encodeURIComponent(notification.gradebookGroupId)}` : ""}`;
   if (notification.kind === "broadcast_chat" && notification.broadcastId)
     return `/${orgSlug}/chats/broadcasts/${notification.broadcastId}`;
   if (

@@ -32,7 +32,7 @@
     "tab": "Gradebook",
     "pendingValue": "Sem nota publicada",
     "group": "Agrupador do período acadêmico",
-    "add": "Adicionar",
+    "add": "Adicionar nota",
     "wholePeriod": "Período acadêmico completo",
     "ungrouped": "Sem agrupador atribuído",
     "groupTotal": "Total de {group}",
@@ -59,8 +59,66 @@
       "title": "Notas do curso"
     },
     "student": {
-      "title": "Minhas notas"
-    }
+      "title": "Minhas notas",
+      "notPublished": "As notas deste corte ainda não foram publicadas.",
+      "grade": "Nota",
+      "final": "Nota final do período"
+    },
+    "publication": {
+      "open": "Publicar corte",
+      "publish": "Publicar corte",
+      "publishedAt": "Publicado em {date}",
+      "otherActive": "Outro corte está em revisão. Conclua ou cancele essa revisão primeiro.",
+      "changed": "A revisão não é mais válida. Revise as notas atuais antes de publicar.",
+      "error": "Não foi possível concluir a operação. Tente novamente.",
+      "loadMore": "Mostrar mais estudantes",
+      "confirmDescription": "Publicar {group} para {count, plural, one {o estudante} other {os # estudantes}}, incluindo as notas das atividades.",
+      "status": {
+        "ready": "Notas prontas para publicar: {processed, plural, one {# estudante} other {# estudantes}}.",
+        "blocked": "Publicação bloqueada: {count, plural, one {# estudante precisa de atenção} other {# estudantes precisam de atenção}}."
+      },
+      "issue": {
+        "pending": "Nota pendente",
+        "invalid": "Nota inválida",
+        "submission_changed": "A entrega mudou; revise novamente",
+        "quiz_incomplete": "Revisão do quiz incompleta",
+        "quiz_unavailable": "Os resultados do quiz ainda não estão disponíveis",
+        "activity_unavailable": "Atividade indisponível"
+      },
+      "updatesFinal": "A nota final publicada do período também será atualizada.",
+      "finalChanged": "A nota final mudou. Revise e confirme a publicação novamente.",
+      "update": "Atualizar corte",
+      "updateFinal": "Atualizar corte e nota final",
+      "reviewTitle": "Revisar notas · {group}",
+      "reviewChanges": "Revisar alterações",
+      "reviewImpact": "Revisar impacto atualizado",
+      "checking": "Verificando as notas de todo o curso…",
+      "refresh": "Verificar notas novamente",
+      "reviewThisCut": "Revisar este corte em vez disso",
+      "continueOther": "Continuar revisão de {group}",
+      "cancelled": "A revisão foi descartada. Suas notas salvas foram mantidas."
+    },
+    "finalStatus": {
+      "preparing": "Calculando as notas finais de todo o curso…",
+      "blocked": "A nota final exige todos os cortes publicados com notas completas para cada estudante.",
+      "failed": "Não foi possível atualizar a nota final. Revise e publique novamente o corte afetado."
+    },
+    "workflow": {
+      "changed": "Alterações não publicadas",
+      "published": "Publicado",
+      "unpublished": "Não publicado",
+      "periodProgress": "Período · {published} de {total} cortes publicados",
+      "updatingFinal": "Atualizando nota final…",
+      "calculatingFinal": "Calculando nota final…",
+      "viewFinal": "Ver nota final",
+      "backToGrades": "Voltar às notas",
+      "missingStudent": "{student} não tem nota oficial em {group}.",
+      "finalError": "Não foi possível calcular a nota final. Tente novamente.",
+      "finalChanged": "Os dados mudaram durante a consolidação. Revise o corte afetado.",
+      "retryFinal": "Tentar cálculo novamente",
+      "resolveFinal": "Revisar corte afetado"
+    },
+    "notAssignedShort": "Não atribuída"
   },
   "courseQuizzes": {
     "reviewPendingQuestions": "Responder pendentes ({count})",
@@ -2736,6 +2794,14 @@
       "course_quiz_access": {
         "title": "Quiz liberado para você",
         "body": "{taskTitle} · {className}"
+      },
+      "gradebook_published": {
+        "title": "Notas do corte publicadas",
+        "body": "As notas de {groupName} estão disponíveis em {className}."
+      },
+      "gradebook_final_published": {
+        "title": "Nota final publicada",
+        "body": "Sua nota final do período está disponível em {className}."
       }
     },
     "roleLabels": {

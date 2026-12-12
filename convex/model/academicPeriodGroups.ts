@@ -124,7 +124,7 @@ export async function hasPeriodGroupReferences(
     )
     .first();
   if (task) return true;
-  return !!(await ctx.db
+  const column = await ctx.db
     .query("courseGradebookColumns")
     .withIndex("by_periodId_and_groupId", (q) =>
       groupId === undefined
@@ -133,5 +133,13 @@ export async function hasPeriodGroupReferences(
             .eq("academicPeriodGroup.periodId", periodId)
             .eq("academicPeriodGroup.groupId", groupId),
     )
+    .first();
+  if (column) return true;
+  return !!(await ctx.db
+    .query("courseGradebookPublications")
+    .withIndex("by_periodId_and_status_and_groupId", (q) => {
+      const scope = q.eq("periodId", periodId).eq("status", "published");
+      return groupId === undefined ? scope : scope.eq("groupId", groupId);
+    })
     .first());
 }

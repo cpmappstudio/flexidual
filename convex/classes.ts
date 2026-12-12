@@ -2875,6 +2875,12 @@ export const remove = mutation({
       (await ctx.db
         .query("courseGradebookGrades")
         .withIndex("by_classId", (q) => q.eq("classId", args.id))
+        .first()) ||
+      (await ctx.db
+        .query("courseGradebookPublications")
+        .withIndex("by_classId_and_status", (q) =>
+          q.eq("classId", args.id).eq("status", "published"),
+        )
         .first())
     )
       throw new ConvexError("COURSE_HAS_GRADES");
@@ -2944,6 +2950,11 @@ export const remove = mutation({
       classData.enrollmentsMigratedAt
         ? enrollments.map((row) => row.studentId)
         : (classData.students ?? []),
+    );
+    await ctx.scheduler.runAfter(
+      0,
+      internal.courseGradebookPublications.removeCutStatesByClass,
+      { classId: args.id },
     );
     await ctx.scheduler.runAfter(0, internal.courseChatMessages.removeByClass, {
       classId: args.id,

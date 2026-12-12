@@ -31,6 +31,12 @@ export function parseConvexError(error: unknown): ConvexErrorData | null {
     // If data is a string, check for known error codes
     if (typeof data === "string") {
       const knownCodes = [
+        "GRADEBOOK_FINAL_CHANGED",
+        "GRADEBOOK_PUBLICATION_NOT_FOUND",
+        "GRADEBOOK_PUBLICATION_NOT_READY",
+        "GRADEBOOK_PUBLICATION_IN_PROGRESS",
+        "GRADEBOOK_PUBLICATION_CHANGED",
+        "GRADEBOOK_PUBLICATION_EMPTY",
         "GRADEBOOK_COLUMN_NOT_FOUND",
         "GRADEBOOK_COLUMN_LOCKED",
         "GRADEBOOK_COLUMN_LIMIT",
@@ -120,6 +126,16 @@ export function getErrorMessage(
   locale?: string,
 ): string {
   switch (error.code) {
+    case "GRADEBOOK_FINAL_CHANGED":
+      return t("gradebook.publication.finalChanged");
+    case "GRADEBOOK_PUBLICATION_IN_PROGRESS":
+      return t("gradebook.publication.otherActive");
+    case "GRADEBOOK_PUBLICATION_EMPTY":
+      return t("gradebook.noActivities");
+    case "GRADEBOOK_PUBLICATION_NOT_FOUND":
+    case "GRADEBOOK_PUBLICATION_NOT_READY":
+    case "GRADEBOOK_PUBLICATION_CHANGED":
+      return t("gradebook.publication.changed");
     case "GRADING_CATEGORY_IN_USE":
       return t("gradebook.manual.categoryInUse");
     case "GRADEBOOK_COLUMN_LOCKED":

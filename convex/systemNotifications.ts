@@ -39,6 +39,8 @@ const notificationKindValidator = v.union(
   v.literal("course_task_reminder"),
   v.literal("course_quiz_access"),
   v.literal("survey_invitation"),
+  v.literal("gradebook_published"),
+  v.literal("gradebook_final_published"),
 );
 
 const notificationActionValidator = v.union(
@@ -83,6 +85,10 @@ const notificationPayloadFields = {
   announcementUrl: v.optional(v.string()),
   dedupeKey: v.string(),
   surveyId: v.optional(v.string()),
+  gradebookPublicationId: v.optional(v.id("courseGradebookPublications")),
+  gradebookFinalId: v.optional(v.id("courseGradebookFinals")),
+  gradebookGroupName: v.optional(v.string()),
+  gradebookGroupId: v.optional(v.string()),
   chatMessageCount: v.optional(v.number()),
   chatReadThrough: v.optional(v.number()),
 };

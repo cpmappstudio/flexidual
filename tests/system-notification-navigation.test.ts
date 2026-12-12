@@ -180,3 +180,15 @@ test("removed course access does not navigate to an inaccessible course", () => 
     null,
   );
 });
+
+test("cut publication notices open the gradebook and encode the selected cut", () => {
+  assert.equal(
+    getSystemNotificationHref({
+      kind: "gradebook_published",
+      organizationSlug: "campus",
+      classId: "course" as never,
+      gradebookGroupId: "cut & 1",
+    }),
+    "/campus/classes/course?tab=gradebook&group=cut%20%26%201",
+  );
+});

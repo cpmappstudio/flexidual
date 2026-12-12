@@ -17,6 +17,7 @@ import { DEFAULT_GRADING_POLICY } from "@/lib/grading";
 const state = vi.hoisted(() => ({
   now: 0,
   classId: "course",
+  search: "",
   courseName: "Biology",
   authorized: true,
   userId: "teacher" as string | undefined,
@@ -44,7 +45,7 @@ vi.mock("next-intl", () => ({
 }));
 vi.mock("next/navigation", () => ({
   useParams: () => ({ orgSlug: "campus", classId: state.classId }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(state.search),
 }));
 vi.mock("@/i18n/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -78,6 +79,24 @@ vi.mock("convex/react", () => ({
         };
       case "users:getCurrentUser":
         return state.userId ? { _id: state.userId } : undefined;
+      case "courseGradebookPublications:getOverview":
+        return {
+          publishedCuts: 0,
+          totalCuts: 1,
+          publishedAt: null,
+          hasUnpublishedChanges: false,
+          final: null,
+          finalPublished: null,
+        };
+      case "courseGradebookPublications:getMyGrades":
+        return {
+          groups: [],
+          groupId: null,
+          publication: null,
+          final: null,
+        } satisfies FunctionReturnType<
+          typeof api.courseGradebookPublications.getMyGrades
+        >;
       case "classes:getStudents":
         state.gradebookQueries("classes:getStudents", args);
         return state.students.map((_id) => ({ _id, fullName: _id }));
@@ -195,6 +214,7 @@ vi.mock("@/components/student/rocket-transition", () => ({
 beforeEach(() => {
   state.now = 0;
   state.classId = "course";
+  state.search = "";
   state.courseName = "Biology";
   state.authorized = true;
   state.userId = "teacher";
@@ -405,6 +425,30 @@ test("removing enrollment hides an open student's gradebook", () => {
   expect(
     screen.queryByRole("heading", { name: "gradebook.student.title" }),
   ).toBeNull();
+});
+
+test("publication notification links open the student gradebook directly", () => {
+  state.userId = "student";
+  state.students = ["student"];
+  state.search = "tab=gradebook&group=first";
+  render(<ClassDetailPage />);
+  expect(
+    screen.getByRole("heading", { name: "gradebook.student.title" }),
+  ).toBeTruthy();
+  expect(state.gradebookQueries).not.toHaveBeenCalled();
+});
+
+test("leaving a linked gradebook clears its route so another publication link can reopen it", () => {
+  state.userId = "student";
+  state.students = ["student"];
+  state.search = "tab=gradebook&group=first";
+  window.history.replaceState(null, "", "?tab=gradebook&group=first");
+  render(<ClassDetailPage />);
+  fireEvent.mouseDown(screen.getAllByRole("tab")[0], {
+    button: 0,
+    ctrlKey: false,
+  });
+  expect(window.location.search).toBe("");
 });
 
 async function startUpload() {

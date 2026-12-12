@@ -61,10 +61,7 @@ import { getExternalClassPlatform } from "@/lib/class-session";
 import { getCalendarEventPrimaryAction } from "@/lib/calendar-event-action";
 import { CourseTasksTab } from "@/components/teaching/classes/course-tasks-tab";
 import { CourseGradebook } from "@/components/teaching/classes/course-gradebook";
-import {
-  COURSE_TAB_CONTENT_CLASS_NAME,
-  CourseTabHeader,
-} from "@/components/teaching/classes/course-tab-header";
+import { CourseStudentGradebook } from "@/components/teaching/classes/course-student-gradebook";
 import { CourseNotebook } from "@/components/whiteboard/course-notebook";
 import {
   PrerecordedIndicator,
@@ -146,6 +143,13 @@ export default function ClassDetailPage() {
   );
   const lessons = curriculumProgress?.lessons ?? [];
 
+  const gradebookLink = searchParams.get("tab") === "gradebook";
+  const [previousGradebookLink, setPreviousGradebookLink] = useState(false);
+  if (gradebookLink !== previousGradebookLink) {
+    setPreviousGradebookLink(gradebookLink);
+    if (gradebookLink) setActiveTab("gradebook");
+  }
+
   const taskId = searchParams.get("task");
   const [previousTaskId, setPreviousTaskId] = useState<
     string | null | undefined
@@ -160,14 +164,18 @@ export default function ClassDetailPage() {
 
   function handleTabChange(value: string) {
     setActiveTab(value);
-    if (value !== "tasks") return;
-
-    setLinkedTaskId(undefined);
     const url = new URL(window.location.href);
-    if (!url.searchParams.has("task")) return;
-    url.searchParams.delete("task");
-    url.searchParams.delete("student");
-    window.history.replaceState(null, "", url);
+    if (value !== "gradebook") {
+      url.searchParams.delete("tab");
+      url.searchParams.delete("group");
+    }
+    if (value === "tasks") {
+      setLinkedTaskId(undefined);
+      url.searchParams.delete("task");
+      url.searchParams.delete("student");
+    }
+    if (url.href !== window.location.href)
+      window.history.replaceState(null, "", url);
   }
 
   if (
@@ -605,15 +613,11 @@ export default function ClassDetailPage() {
                 {gradebookView === "teacher" ? (
                   <CourseGradebook key={classId} classId={classId} />
                 ) : (
-                  <section
-                    aria-labelledby="course-gradebook-title"
-                    className={COURSE_TAB_CONTENT_CLASS_NAME}
-                  >
-                    <CourseTabHeader
-                      headingId="course-gradebook-title"
-                      title={t("gradebook.student.title")}
-                    />
-                  </section>
+                  <CourseStudentGradebook
+                    key={`${classId}:${searchParams.get("group") ?? ""}`}
+                    classId={classId}
+                    initialGroupId={searchParams.get("group") ?? undefined}
+                  />
                 )}
               </TabsContent>
             )}

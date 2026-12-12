@@ -89,7 +89,9 @@ function NotificationIcon({ kind }: Pick<SystemNotification, "kind">) {
       />
     );
   const Icon =
-    kind === "survey_invitation"
+    kind === "survey_invitation" ||
+    kind === "gradebook_published" ||
+    kind === "gradebook_final_published"
       ? ClipboardList
       : kind === "class_starting_soon"
         ? AlarmClock
@@ -166,6 +168,7 @@ function NotificationItem({
   const organizationName =
     notification.campusName ?? notification.schoolName ?? "";
   const bodyValues = {
+    groupName: notification.gradebookGroupName ?? "",
     count: notification.chatMessageCount ?? 0,
     className: notification.className ?? t("fallbackClassName"),
     eventTitle: notification.eventTitle ?? t("fallbackEventTitle"),

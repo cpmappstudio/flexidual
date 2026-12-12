@@ -1,0 +1,1521 @@
+import { convexTest } from "convex-test";
+import type { FunctionReturnType } from "convex/server";
+import { beforeEach, afterEach, expect, test, vi } from "vitest";
+import { Triggers } from "convex-helpers/server/triggers";
+import type { DataModel } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { api, internal } from "./_generated/api";
+import schema from "./schema";
+import { modules } from "./test.setup";
+import { registerGradebookPublicationTriggers } from "./model/gradebookPublicationTriggers";
+
+const grading = { maxPoints: 20, scaleMax: 5, decimalPlaces: 2 };
+const policy = { scaleMax: 5, decimalPlaces: 2, defaultMaxPoints: 20 };
+const groups = [
+  { id: "first", name: "First", endDate: "2030-03-31", weightBps: 3500 },
+  { id: "second", name: "Second", endDate: "2030-06-30", weightBps: 6500 },
+];
+const publicationTriggers = new Triggers<DataModel>();
+registerGradebookPublicationTriggers(publicationTriggers);
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+async function setup({
+  students = 3,
+  columns = 2,
+  grouped = true,
+  migrated = true,
+} = {}) {
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  const ids = await t.run(async ({ db }) => {
+    const user = (name: string) =>
+      db.insert("users", {
+        clerkId: name,
+        firstName: name,
+        lastName: "Test",
+        fullName: name,
+        isActive: true,
+        createdAt: 1,
+      });
+    const teacherId = await user("teacher");
+    const outsiderId = await user("outsider");
+    const studentIds = [];
+    for (let index = 0; index < students; index++)
+      studentIds.push(await user(`student-${index}`));
+    const schoolId = await db.insert("schools", {
+      name: "School",
+      slug: "school",
+      timeZone: "America/Bogota",
+      gradingPolicy: policy,
+      gradingWeights: [{ category: "assignment", weightBps: 10000 }],
+      isActive: true,
+      createdAt: 1,
+      createdBy: teacherId,
+    });
+    const curriculumId = await db.insert("curriculums", {
+      schoolId,
+      title: "Math",
+      isActive: true,
+      createdAt: 1,
+      createdBy: teacherId,
+    });
+    const periodId = await db.insert("academicPeriods", {
+      schoolId,
+      name: "2030",
+      startDate: "2030-01-01",
+      endDate: "2030-06-30",
+      groups: grouped ? groups : undefined,
+      groupsVersion: 0,
+      createdAt: 1,
+      createdBy: teacherId,
+    });
+    const classId = await db.insert("classes", {
+      schoolId,
+      curriculumId,
+      academicPeriodId: periodId,
+      academicYear: "2030",
+      name: "Math",
+      teacherId,
+      isActive: true,
+      endDate: Date.UTC(2030, 6, 1),
+      enrollmentsMigratedAt: migrated ? 1 : undefined,
+      students: migrated ? undefined : studentIds,
+      createdAt: 1,
+      createdBy: teacherId,
+    });
+    for (const studentId of migrated ? studentIds : [])
+      await db.insert("classEnrollments", {
+        classId,
+        studentId,
+        enrolledAt: 1,
+        enrolledBy: teacherId,
+      });
+    const columnIds = [];
+    for (let index = 0; index < columns; index++) {
+      const columnId = await db.insert("courseGradebookColumns", {
+        classId,
+        schoolId,
+        title: `Column ${index}`,
+        category: "assignment",
+        grading,
+        academicPeriodGroup: grouped
+          ? { periodId, groupId: "first" }
+          : undefined,
+        version: 0,
+        operationId: `column-${index}`,
+        createdAt: 1,
+        createdBy: teacherId,
+      });
+      columnIds.push(columnId);
+      for (const studentId of studentIds)
+        await db.insert("courseGradebookGrades", {
+          classId,
+          columnId,
+          studentId,
+          points: 20,
+          version: 1,
+          operationId: "initial",
+          updatedAt: 1,
+          updatedBy: teacherId,
+        });
+    }
+    return {
+      teacherId,
+      outsiderId,
+      studentIds,
+      schoolId,
+      periodId,
+      classId,
+      columnIds,
+    };
+  });
+  return {
+    t,
+    ...ids,
+    teacher: t.withIdentity({ subject: "teacher" }),
+    args: { classId: ids.classId, groupId: grouped ? "first" : null },
+  };
+}
+type Fixture = Awaited<ReturnType<typeof setup>>;
+async function prepare(f: Fixture, operationId = "prepare") {
+  const id = await f.teacher.mutation(api.courseGradebookPublications.prepare, {
+    ...f.args,
+    operationId,
+  });
+  await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+  return id;
+}
+async function state(f: Fixture) {
+  return f.teacher.query(api.courseGradebookPublications.getState, f.args);
+}
+async function rows(
+  f: Fixture,
+  publicationId: Awaited<ReturnType<typeof prepare>>,
+) {
+  return f.teacher.query(api.courseGradebookPublications.getResults, {
+    publicationId,
+    paginationOpts: { cursor: null, numItems: 25 },
+  });
+}
+async function change(
+  f: Fixture,
+  edit: (ctx: MutationCtx) => Promise<unknown>,
+) {
+  await f.t.run((ctx) => edit(publicationTriggers.wrapDB(ctx)));
+}
+
+async function addTask(
+  f: Fixture,
+  {
+    quiz = false,
+    closed = true,
+    incomplete = false,
+    stale = false,
+    automatic = false,
+    questions = 1,
+    text = "Explain",
+  } = {},
+) {
+  return f.t.run(async ({ db }) => {
+    const taskGrading = { ...grading, maxPoints: quiz ? questions * 10 : 20 };
+    const taskId = await db.insert("courseTasks", {
+      classId: f.classId,
+      title: quiz ? "Quiz" : "Assignment",
+      kind: quiz ? "quiz" : "files",
+      createdBy: f.teacherId,
+      releasedAt: 1,
+      dueAt: 1000,
+      updatedAt: 1,
+      allowLateSubmissions: false,
+      grading: taskGrading,
+      gradingCategory: "assignment",
+      academicPeriodGroup: { periodId: f.periodId, groupId: "first" },
+      ...(quiz
+        ? { quiz: { durationMinutes: 30, closedAt: closed ? 1000 : undefined } }
+        : {}),
+    });
+    const questionIds = [];
+    if (quiz)
+      for (let index = 0; index < questions; index++) {
+        questionIds.push(
+          await db.insert(
+            "courseQuizQuestions",
+            automatic
+              ? {
+                  taskId,
+                  kind: "single_choice",
+                  order: index,
+                  prompt: text,
+                  maxPoints: 10,
+                  options: [
+                    { id: "yes", label: "Yes" },
+                    { id: "no", label: "No" },
+                  ],
+                  correctOptionId: "yes",
+                }
+              : {
+                  taskId,
+                  kind: "text",
+                  order: index,
+                  prompt: text,
+                  maxPoints: 10,
+                },
+          ),
+        );
+      }
+    const recipientIds = [];
+    const gradeIds = [];
+    for (const studentId of f.studentIds) {
+      const recipientId = await db.insert("courseTaskRecipients", {
+        taskId,
+        studentId,
+        classId: f.classId,
+        assignedAt: 1,
+        releasedAt: 1,
+        submittedAt: 500,
+        submissionRevision: stale ? 2 : 1,
+        ...(quiz ? { quizAttempt: { startedAt: 1, timeLimitAt: 1000 } } : {}),
+      });
+      recipientIds.push(recipientId);
+      for (const questionId of questionIds)
+        await db.insert("courseQuizAnswers", {
+          taskId,
+          recipientId,
+          questionId,
+          answer: automatic
+            ? { kind: "single_choice", optionId: "yes" }
+            : { kind: "text", text },
+          version: 1,
+          updatedAt: 1,
+        });
+      const quizScores = questionIds.map((questionId, index) => ({
+        questionId,
+        points:
+          incomplete && index === questions - 1 ? null : automatic ? 10 : 8,
+      }));
+      const base = { submissionRevision: 1, updatedAt: 1 };
+      const draft = {
+        ...base,
+        authorId: f.teacherId,
+        points: quiz ? (questions - (incomplete ? 1 : 0)) * 8 : 3.5,
+        comment: "Latest review",
+        ...(quiz ? { quizScores } : { institutionalScale: true as const }),
+      };
+      gradeIds.push(
+        await db.insert("courseTaskGrades", {
+          classId: f.classId,
+          taskId,
+          studentId,
+          recipientId,
+          version: 1,
+          draft: automatic ? undefined : draft,
+          published: automatic
+            ? {
+                ...base,
+                source: "automatic",
+                points: questions * 10,
+                quizScores: quizScores.map((score) => ({
+                  ...score,
+                  points: score.points ?? 0,
+                })),
+              }
+            : quiz
+              ? undefined
+              : {
+                  ...base,
+                  authorId: f.teacherId,
+                  points: 1,
+                  institutionalScale: true,
+                  comment: "Earlier publication",
+                },
+          lastOperationId: "review",
+          lastOperationKind: automatic ? "publish" : "draft",
+          lastOperationBy: automatic ? null : f.teacherId,
+        }),
+      );
+    }
+    return { taskId, questionIds, recipientIds, gradeIds };
+  });
+}
+
+test("preparation is private and one confirmation publishes the whole group with frozen configuration", async () => {
+  const f = await setup();
+  const id = await prepare(f);
+  const before = await state(f);
+  expect(before.latest).toMatchObject({
+    status: "ready",
+    processedStudents: 3,
+    blockedStudents: 0,
+    groupId: "first",
+    context: {
+      policy,
+      weights: [{ category: "assignment", weightBps: 10000 }],
+      periodGroups: { groups },
+    },
+  });
+  expect(before.published).toBeNull();
+  expect((await rows(f, id)).page).toHaveLength(3);
+  expect(
+    await f.teacher.mutation(api.courseGradebookPublications.publish, {
+      publicationId: id,
+    }),
+  ).toBe("published");
+  expect((await state(f)).published).toMatchObject({
+    _id: id,
+    revision: 1,
+    publishedBy: f.teacherId,
+  });
+  for (const row of (await rows(f, id)).page)
+    expect(row).toMatchObject({
+      complete: true,
+      canPublish: true,
+      total: { grade: 5, percentage: 100, provisional: false },
+    });
+  await change(f, (ctx) =>
+    ctx.db.patch("schools", f.schoolId, {
+      gradingPolicy: { ...policy, scaleMax: 100, defaultMaxPoints: 100 },
+      gradingWeights: [{ category: "quiz", weightBps: 10000 }],
+    }),
+  );
+  expect((await state(f)).published!.context.policy.scaleMax).toBe(5);
+  expect((await rows(f, id)).page[0].total.grade).toBe(5);
+});
+
+test("prepare and publish retries are idempotent and another operation cannot reuse a review", async () => {
+  const f = await setup();
+  const id = await prepare(f);
+  expect(
+    await f.teacher.mutation(api.courseGradebookPublications.prepare, {
+      ...f.args,
+      operationId: "prepare",
+    }),
+  ).toBe(id);
+  await expect(
+    f.teacher.mutation(api.courseGradebookPublications.prepare, {
+      ...f.args,
+      operationId: "another",
+    }),
+  ).rejects.toThrow("GRADEBOOK_PUBLICATION_IN_PROGRESS");
+  await expect(
+    f.teacher.mutation(api.courseGradebookPublications.prepare, {
+      ...f.args,
+      groupId: "second",
+      operationId: "prepare",
+    }),
+  ).rejects.toThrow("INVALID_GRADEBOOK_REQUEST");
+  await f.teacher.mutation(api.courseGradebookPublications.publish, {
+    publicationId: id,
+  });
+  await f.teacher.mutation(api.courseGradebookPublications.publish, {
+    publicationId: id,
+  });
+  const next = await prepare(f, "next");
+  await f.teacher.mutation(api.courseGradebookPublications.publish, {
+    publicationId: next,
+  });
+  expect((await state(f)).published).toMatchObject({
+    _id: next,
+    revision: 2,
+    previousPublicationId: id,
+  });
+  expect(
+    await f.t.run(({ db }) =>
+      db.query("courseGradebookPublications").collect(),
+    ),
+  ).toHaveLength(2);
+});
+
+test("students and unrelated teachers cannot inspect, prepare, cancel or publish another course", async () => {
+  const f = await setup();
+  const id = await prepare(f);
+  for (const actor of [
+    f.t,
+    f.t.withIdentity({ subject: "student-0" }),
+    f.t.withIdentity({ subject: "outsider" }),
+  ]) {
+    await expect(
+      actor.query(api.courseGradebookPublications.getState, f.args),
+    ).rejects.toThrow();
+    await expect(
+      actor.query(api.courseGradebookPublications.getResults, {
+        publicationId: id,
+        paginationOpts: { cursor: null, numItems: 25 },
+      }),
+    ).rejects.toThrow();
+    await expect(
+      actor.mutation(api.courseGradebookPublications.prepare, {
+        ...f.args,
+        operationId: "intruder",
+      }),
+    ).rejects.toThrow();
+    await expect(
+      actor.mutation(api.courseGradebookPublications.publish, {
+        publicationId: id,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      actor.mutation(api.courseGradebookPublications.cancel, {
+        publicationId: id,
+      }),
+    ).rejects.toThrow();
+  }
+  expect((await state(f)).latest?.status).toBe("ready");
+});
+
+test("one pending student blocks the entire cut and zero is a complete grade", async () => {
+  const f = await setup();
+  const grade = await f.t.run(({ db }) =>
+    db
+      .query("courseGradebookGrades")
+      .withIndex("by_columnId_and_studentId", (q) =>
+        q.eq("columnId", f.columnIds[0]).eq("studentId", f.studentIds[0]),
+      )
+      .unique(),
+  );
+  await change(f, (ctx) =>
+    ctx.db.patch("courseGradebookGrades", grade!._id, { points: undefined }),
+  );
+  const blocked = await prepare(f);
+  expect((await state(f)).latest).toMatchObject({
+    status: "blocked",
+    processedStudents: 3,
+    blockedStudents: 1,
+  });
+  expect(
+    (await rows(f, blocked)).page.find(
+      (row) => row.studentId === f.studentIds[0],
+    )!.cells[0].issue,
+  ).toBe("pending");
+  await expect(
+    f.teacher.mutation(api.courseGradebookPublications.publish, {
+      publicationId: blocked,
+    }),
+  ).rejects.toThrow("GRADEBOOK_PUBLICATION_NOT_READY");
+  await f.teacher.mutation(api.courseGradebookColumns.saveGrade, {
+    columnId: f.columnIds[0],
+    studentId: f.studentIds[0],
+    points: 0,
+    comment: "Zero is intentional",
+    expectedVersion: 1,
+    expectedColumnVersion: 0,
+    operationId: "zero",
+  });
+  const id = await prepare(f, "corrected");
+  expect((await state(f)).latest!.status).toBe("ready");
+  const row = (await rows(f, id)).page.find(
+    (row) => row.studentId === f.studentIds[0],
+  )!;
+  expect(row.total.grade).toBe(2.5);
+  expect(row.cells[0]).toMatchObject({
+    points: 0,
+    comment: "Zero is intentional",
+  });
+  expect(
+    await f.t.run(({ db }) => db.get("courseGradebookPublications", blocked)),
+  ).toBeNull();
+});
+
+test("server batches cover every student beyond a visible page and never expose a partially prepared cut", async () => {
+  const f = await setup({ students: 31, columns: 9 });
+  const id = await f.teacher.mutation(api.courseGradebookPublications.prepare, {
+    ...f.args,
+    operationId: "large",
+  });
+  await f.t.mutation(internal.courseGradebookPublications.processBatch, {
+    publicationId: id,
+    expectedBatch: 0,
+  });
+  const partial = await state(f);
+  expect(partial.latest).toMatchObject({
+    status: "preparing",
+    batch: 1,
+    processedStudents: 22,
+  });
+  expect(partial.published).toBeNull();
+  await expect(
+    f.teacher.mutation(api.courseGradebookPublications.publish, {
+      publicationId: id,
+    }),
+  ).rejects.toThrow("GRADEBOOK_PUBLICATION_NOT_READY");
+  await f.t.mutation(internal.courseGradebookPublications.processBatch, {
+    publicationId: id,
+    expectedBatch: 0,
+  });
+  expect((await state(f)).latest!.processedStudents).toBe(22);
+  await f.t.mutation(internal.courseGradebookPublications.advance, {
+    publicationId: id,
+    expectedBatch: 1,
+  });
+  await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect((await state(f)).latest).toMatchObject({
+    status: "ready",
+    processedStudents: 31,
+    blockedStudents: 0,
+  });
+  const first = await rows(f, id);
+  const rest = await f.teacher.query(
+    api.courseGradebookPublications.getResults,
+    {
+      publicationId: id,
+      paginationOpts: { cursor: first.continueCursor, numItems: 25 },
+    },
+  );
+  expect(first.page).toHaveLength(25);
+  expect(rest.page).toHaveLength(6);
+  expect(
+    new Set([...first.page, ...rest.page].map((row) => row.studentId)).size,
+  ).toBe(31);
+});
+
+test("a real grade save invalidates the review while the prior publication stays unchanged", async () => {
+  const f = await setup();
+  const original = await prepare(f);
+  await f.teacher.mutation(api.courseGradebookPublications.publish, {
+    publicationId: original,
+  });
+  const replacement = await prepare(f, "replacement");
+  await f.teacher.mutation(api.courseGradebookColumns.saveGrade, {
+    columnId: f.columnIds[0],
+    studentId: f.studentIds[0],
+    points: 1,
+    comment: "Correction",
+    expectedVersion: 1,
+    expectedColumnVersion: 0,
+    operationId: "edit",
+  });
+  expect((await state(f)).latest).toMatchObject({
+    _id: replacement,
+    status: "failed",
+    failure: "GRADEBOOK_PUBLICATION_CHANGED",
+  });
+  expect((await state(f)).published!._id).toBe(original);
+  expect(
+    (await rows(f, original)).page.every((row) => row.total.grade === 5),
+  ).toBe(true);
+  await expect(
+    f.teacher.mutation(api.courseGradebookPublications.publish, {
+      publicationId: replacement,
+    }),
+  ).rejects.toThrow("GRADEBOOK_PUBLICATION_NOT_READY");
+});
+
+test("changed effective institution settings invalidate a ready review at confirmation", async () => {
+  const f = await setup();
+  const id = await prepare(f);
+  await change(f, (ctx) =>
+    ctx.db.patch("schools", f.schoolId, {
+      gradingWeights: [{ category: "quiz", weightBps: 10000 }],
+    }),
+  );
+  expect(
+    await f.teacher.mutation(api.courseGradebookPublications.publish, {
+      publicationId: id,
+    }),
+  ).toBe("failed");
+  expect((await state(f)).published).toBeNull();
+  expect((await state(f)).latest!.failure).toBe(
+    "GRADEBOOK_PUBLICATION_CHANGED",
+  );
+});
+
+test("legacy rosters and periods without cuts retain a single whole-period publication", async () => {
+  const f = await setup({ migrated: false, grouped: false });
+  const id = await prepare(f);
+  expect((await state(f)).latest).toMatchObject({
+    groupId: null,
+    status: "ready",
+    processedStudents: 3,
+  });
+  await f.teacher.mutation(api.courseGradebookPublications.publish, {
+    publicationId: id,
+  });
+  expect((await state(f)).published?._id).toBe(id);
+});
+
+test("cancellation and late duplicate workers cannot publish or advance an obsolete review", async () => {
+  const f = await setup();
+  const id = await f.teacher.mutation(api.courseGradebookPublications.prepare, {
+    ...f.args,
+    operationId: "cancel",
+  });
+  await f.teacher.mutation(api.courseGradebookPublications.cancel, {
+    publicationId: id,
+  });
+  await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect((await state(f)).latest).toMatchObject({
+    status: "failed",
+    failure: "GRADEBOOK_PUBLICATION_CANCELLED",
+    processedStudents: 0,
+  });
+  await f.t.mutation(internal.courseGradebookPublications.advance, {
+    publicationId: id,
+    expectedBatch: 0,
+  });
+  expect((await state(f)).published).toBeNull();
+});
+
+test("empty courses and invalid cut selections do not create publishable reviews", async () => {
+  const empty = await setup({ columns: 0 });
+  await expect(
+    empty.teacher.mutation(api.courseGradebookPublications.prepare, {
+      ...empty.args,
+      operationId: "empty",
+    }),
+  ).rejects.toThrow("GRADEBOOK_PUBLICATION_EMPTY");
+  const f = await setup();
+  await expect(
+    f.teacher.mutation(api.courseGradebookPublications.prepare, {
+      ...f.args,
+      groupId: null,
+      operationId: "ungrouped",
+    }),
+  ).rejects.toThrow("INVALID_TASK_PERIOD_GROUP");
+  await expect(
+    f.teacher.mutation(api.courseGradebookPublications.prepare, {
+      ...f.args,
+      groupId: "unknown",
+      operationId: "unknown",
+    }),
+  ).rejects.toThrow("INVALID_TASK_PERIOD_GROUP");
+  const noStudents = await setup({ students: 0 });
+  await prepare(noStudents);
+  expect((await state(noStudents)).latest).toMatchObject({
+    status: "blocked",
+    processedStudents: 0,
+  });
+});
+
+test("the latest complete assignment draft is consolidated using its original institutional scale", async () => {
+  const f = await setup({ students: 1, columns: 0 });
+  const task = await addTask(f);
+  const id = await prepare(f);
+  const row = (await rows(f, id)).page[0];
+  expect(row).toMatchObject({
+    canPublish: true,
+    total: { percentage: 70, grade: 3.5 },
+  });
+  expect(row.cells[0]).toMatchObject({
+    activityId: task.taskId,
+    points: 14,
+    institutionalPoints: 3.5,
+    comment: "Latest review",
+    version: 1,
+  });
+  await f.teacher.mutation(api.courseGradebookPublications.publish, {
+    publicationId: id,
+  });
+  const original = await f.t.run(({ db }) =>
+    db.get("courseTaskGrades", task.gradeIds[0]),
+  );
+  expect(original!.published!.points).toBe(1);
+  expect(original!.draft!.points).toBe(3.5);
+});
+
+test.each([
+  [{ stale: true }, "submission_changed"],
+  [{ quiz: true, incomplete: true }, "quiz_incomplete"],
+  [{ quiz: true, closed: false }, "quiz_unavailable"],
+] as const)(
+  "unreviewed or unavailable activity results block the cut: %s",
+  async (options, issue) => {
+    const f = await setup({ students: 1, columns: 0 });
+    await addTask(f, options);
+    const id = await prepare(f);
+    expect((await state(f)).latest).toMatchObject({
+      status: "blocked",
+      blockedStudents: 1,
+    });
+    expect((await rows(f, id)).page[0].cells[0].issue).toBe(issue);
+  },
+);
+
+test.each([false, true])(
+  "completed manual and automatic quiz results can be consolidated: automatic=%s",
+  async (automatic) => {
+    const f = await setup({ students: 1, columns: 0 });
+    await addTask(f, { quiz: true, automatic });
+    const id = await prepare(f);
+    expect((await state(f)).latest!.status).toBe("ready");
+    expect((await rows(f, id)).page[0]).toMatchObject({
+      canPublish: true,
+      total: { percentage: automatic ? 100 : 80 },
+    });
+  },
+);
+
+test("byte budgets checkpoint a student's partial row and resume without duplicating cells", async () => {
+  const f = await setup({ students: 1, columns: 0 });
+  for (let index = 0; index < 4; index++)
+    await addTask(f, { quiz: true, questions: 50, text: "界".repeat(10_000) });
+  const id = await f.teacher.mutation(api.courseGradebookPublications.prepare, {
+    ...f.args,
+    operationId: "heavy",
+  });
+  await f.t.mutation(internal.courseGradebookPublications.processBatch, {
+    publicationId: id,
+    expectedBatch: 0,
+  });
+  const partial = await rows(f, id);
+  expect(partial.page[0].complete).toBe(false);
+  expect(partial.page[0].cells.length).toBeGreaterThan(0);
+  expect(partial.page[0].cells.length).toBeLessThan(4);
+  expect((await state(f)).published).toBeNull();
+  await f.t.mutation(internal.courseGradebookPublications.advance, {
+    publicationId: id,
+    expectedBatch: 1,
+  });
+  await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+  const complete = (await rows(f, id)).page[0];
+  expect((await state(f)).latest).toMatchObject({
+    status: "ready",
+    processedStudents: 1,
+  });
+  expect(complete).toMatchObject({
+    complete: true,
+    canPublish: true,
+    total: { percentage: 80 },
+  });
+  expect(new Set(complete.cells.map((cell) => cell.activityId)).size).toBe(4);
+});
+
+test("roster changes invalidate an in-progress review and no partial publication becomes official", async () => {
+  const f = await setup({ students: 31, columns: 9 });
+  const id = await f.teacher.mutation(api.courseGradebookPublications.prepare, {
+    ...f.args,
+    operationId: "roster",
+  });
+  await f.t.mutation(internal.courseGradebookPublications.processBatch, {
+    publicationId: id,
+    expectedBatch: 0,
+  });
+  await change(f, (ctx) =>
+    ctx.db.insert("classEnrollments", {
+      classId: f.classId,
+      studentId: f.outsiderId,
+      enrolledAt: 2,
+      enrolledBy: f.teacherId,
+    }),
+  );
+  await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect((await state(f)).latest).toMatchObject({
+    status: "failed",
+    failure: "GRADEBOOK_PUBLICATION_CHANGED",
+    processedStudents: 22,
+  });
+  expect((await state(f)).published).toBeNull();
+});
+
+test("course-owned category weights remain independent of institutional changes during review", async () => {
+  const f = await setup();
+  await change(f, (ctx) =>
+    ctx.db.patch("classes", f.classId, {
+      gradingWeights: [{ category: "assignment", weightBps: 10000 }],
+    }),
+  );
+  const id = await prepare(f);
+  await change(f, (ctx) =>
+    ctx.db.patch("schools", f.schoolId, {
+      gradingWeights: [{ category: "quiz", weightBps: 10000 }],
+    }),
+  );
+  expect(
+    await f.teacher.mutation(api.courseGradebookPublications.publish, {
+      publicationId: id,
+    }),
+  ).toBe("published");
+  expect((await state(f)).published!.context.weights).toEqual([
+    { category: "assignment", weightBps: 10000 },
+  ]);
+});
+
+test("preparation failures roll back the current batch and keep the existing publication intact", async () => {
+  const f = await setup();
+  const original = await prepare(f);
+  await f.teacher.mutation(api.courseGradebookPublications.publish, {
+    publicationId: original,
+  });
+  await f.t.run(({ db }) => db.delete("users", f.studentIds[1]));
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const id = await prepare(f, "broken-roster");
+  expect((await state(f)).latest).toMatchObject({
+    status: "failed",
+    failure: "GRADEBOOK_PUBLICATION_FAILED",
+    processedStudents: 0,
+  });
+  expect((await rows(f, id)).page).toHaveLength(0);
+  expect((await state(f)).published!._id).toBe(original);
+  expect((await rows(f, original)).page).toHaveLength(3);
+});
+
+test("historical publications protect their course and cut even if their original sources are removed", async () => {
+  const f = await setup();
+  const id = await prepare(f);
+  await f.teacher.mutation(api.courseGradebookPublications.publish, {
+    publicationId: id,
+  });
+  await f.t.run(async ({ db }) => {
+    for (const columnId of f.columnIds)
+      await db.delete("courseGradebookColumns", columnId);
+    for (const grade of await db.query("courseGradebookGrades").collect())
+      await db.delete("courseGradebookGrades", grade._id);
+    await db.insert("roleAssignments", {
+      userId: f.teacherId,
+      role: "admin",
+      orgType: "school",
+      orgId: f.schoolId,
+      schoolId: f.schoolId,
+      assignedAt: 1,
+    });
+  });
+  await expect(
+    f.teacher.mutation(api.classes.remove, { id: f.classId }),
+  ).rejects.toThrow("COURSE_HAS_GRADES");
+  await expect(
+    f.teacher.mutation(api.academicSettings.updatePeriod, {
+      id: f.periodId,
+      name: "2030",
+      startDate: "2030-01-01",
+      endDate: "2030-06-30",
+      groups: null,
+      expectedGroupsVersion: 0,
+    }),
+  ).rejects.toThrow("ACADEMIC_PERIOD_GROUP_IN_USE");
+  await f.t.mutation(internal.courseGradebookPublications.removeUnpublished, {
+    publicationId: id,
+  });
+  expect((await rows(f, id)).page).toHaveLength(3);
+});
+
+test("source activity edits invalidate the review, while edits in another cut do not", async () => {
+  const f = await setup();
+  const id = await prepare(f);
+  const otherColumn = await f.t.run((ctx) =>
+    publicationTriggers.wrapDB(ctx).db.insert("courseGradebookColumns", {
+      classId: f.classId,
+      schoolId: f.schoolId,
+      title: "Another cut",
+      category: "assignment",
+      grading,
+      academicPeriodGroup: { periodId: f.periodId, groupId: "second" },
+      version: 0,
+      operationId: "other-cut",
+      createdAt: 2,
+      createdBy: f.teacherId,
+    }),
+  );
+  await f.teacher.mutation(api.courseGradebookColumns.saveGrade, {
+    columnId: otherColumn,
+    studentId: f.studentIds[0],
+    points: 10,
+    comment: "",
+    expectedVersion: 0,
+    expectedColumnVersion: 0,
+    operationId: "other-cut-grade",
+  });
+  expect((await state(f)).latest!.status).toBe("ready");
+  await f.teacher.mutation(api.courseGradebookColumns.update, {
+    columnId: f.columnIds[0],
+    title: "Renamed",
+    category: "assignment",
+    maxPoints: 20,
+    academicPeriodGroup: { periodId: f.periodId, groupId: "first", version: 0 },
+    expectedGrading: grading,
+    expectedVersion: 0,
+  });
+  expect((await state(f)).latest).toMatchObject({
+    _id: id,
+    status: "failed",
+    failure: "GRADEBOOK_PUBLICATION_CHANGED",
+  });
+});
+
+test("new assignment grading invalidates the review but feedback-only edits preserve it", async () => {
+  const f = await setup({ students: 1, columns: 0 });
+  const task = await addTask(f);
+  const id = await prepare(f);
+  await change(f, (ctx) =>
+    ctx.db.patch("courseTaskRecipients", task.recipientIds[0], {
+      feedback: {
+        text: "Feedback",
+        authorId: f.teacherId,
+        forRevision: 1,
+        createdAt: 2,
+        updatedAt: 2,
+      },
+    }),
+  );
+  expect((await state(f)).latest!.status).toBe("ready");
+  await f.teacher.mutation(api.courseTaskGrades.saveDraft, {
+    taskId: task.taskId,
+    studentId: f.studentIds[0],
+    institutionalPoints: 4,
+    comment: "Changed",
+    expectedVersion: 1,
+    expectedSubmissionRevision: 1,
+    operationId: "new-review",
+    expectedGrading: grading,
+  });
+  expect((await state(f)).latest).toMatchObject({
+    _id: id,
+    status: "failed",
+    failure: "GRADEBOOK_PUBLICATION_CHANGED",
+  });
+});
+
+test("changes to configured period percentages or removal of inherited weights invalidate confirmation", async () => {
+  for (const changePeriod of [false, true]) {
+    const f = await setup();
+    const id = await prepare(f);
+    if (changePeriod)
+      await change(f, (ctx) =>
+        ctx.db.patch("academicPeriods", f.periodId, {
+          groups: groups.map((group) => ({ ...group, weightBps: 5000 })),
+          groupsVersion: 1,
+        }),
+      );
+    else
+      await change(f, (ctx) =>
+        ctx.db.patch("schools", f.schoolId, { gradingWeights: undefined }),
+      );
+    expect(
+      await f.teacher.mutation(api.courseGradebookPublications.publish, {
+        publicationId: id,
+      }),
+    ).toBe("failed");
+    expect((await state(f)).published).toBeNull();
+  }
+});
+
+test("permission revocation between review and confirmation prevents publication", async () => {
+  const f = await setup();
+  const id = await prepare(f);
+  await change(f, (ctx) =>
+    ctx.db.patch("classes", f.classId, { teacherId: f.outsiderId }),
+  );
+  await expect(
+    f.teacher.mutation(api.courseGradebookPublications.publish, {
+      publicationId: id,
+    }),
+  ).rejects.toThrow("PERMISSION_DENIED");
+  expect(
+    await f.t.run(({ db }) => db.get("courseGradebookPublications", id)),
+  ).toMatchObject({ status: "ready" });
+});
+
+test("students only see their own official snapshot, including private manual grades after publication", async () => {
+  const f = await setup();
+  const student = f.t.withIdentity({ subject: "student-0" });
+  const query = () =>
+    student.query(api.courseGradebookPublications.getMyGrades, f.args);
+  const id = await prepare(f);
+  expect((await query()).publication).toBeNull();
+  await f.teacher.mutation(api.courseGradebookPublications.publish, {
+    publicationId: id,
+  });
+  const report = await query();
+  expect(report.publication?.total.grade).toBe(5);
+  expect(report.publication?.cells).toHaveLength(2);
+  expect(report.publication).not.toHaveProperty("studentId");
+  expect(report.publication).not.toHaveProperty("createdBy");
+  await expect(
+    f.t
+      .withIdentity({ subject: "outsider" })
+      .query(api.courseGradebookPublications.getMyGrades, f.args),
+  ).rejects.toThrow("PERMISSION_DENIED");
+  await change(f, async ({ db }) => {
+    const row = await db
+      .query("courseGradebookGrades")
+      .withIndex("by_columnId_and_studentId", (q) =>
+        q.eq("columnId", f.columnIds[0]).eq("studentId", f.studentIds[0]),
+      )
+      .unique();
+    await db.patch("courseGradebookGrades", row!._id, { points: 0 });
+  });
+  expect((await query()).publication?.cells[0].points).toBe(20);
+});
+
+test("publication notifies the complete cohort once and enrollment loss hides both grades and notification", async () => {
+  const f = await setup({ students: 17 });
+  const id = await prepare(f);
+  expect(
+    await f.t.run(({ db }) => db.query("systemNotifications").collect()),
+  ).toHaveLength(0);
+  await f.teacher.mutation(api.courseGradebookPublications.publish, {
+    publicationId: id,
+  });
+  await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+  await f.t.mutation(internal.courseGradebookPublications.notifyStudents, {
+    publicationId: id,
+  });
+  const notifications = await f.t.run(({ db }) =>
+    db.query("systemNotifications").collect(),
+  );
+  expect(notifications).toHaveLength(17);
+  expect(new Set(notifications.map((row) => row.recipientId)).size).toBe(17);
+  expect(notifications[0]).toMatchObject({
+    kind: "gradebook_published",
+    classId: f.classId,
+    gradebookGroupId: "first",
+  });
+  await change(f, async ({ db }) => {
+    const enrollment = await db
+      .query("classEnrollments")
+      .withIndex("by_class", (q) =>
+        q.eq("classId", f.classId).eq("studentId", f.studentIds[0]),
+      )
+      .unique();
+    await db.delete("classEnrollments", enrollment!._id);
+  });
+  const student = f.t.withIdentity({ subject: "student-0" });
+  await expect(
+    student.query(api.courseGradebookPublications.getMyGrades, f.args),
+  ).rejects.toThrow("PERMISSION_DENIED");
+  const feed = await student.query(api.systemNotifications.list, {
+    paginationOpts: { numItems: 25, cursor: null },
+  });
+  expect(feed.page).toHaveLength(0);
+});
+
+async function publishCut(
+  f: Fixture,
+  groupId: string,
+  operationId: string,
+  expectedFinalId?: import("./_generated/dataModel").Id<"courseGradebookFinals">,
+) {
+  const publicationId = await f.teacher.mutation(
+    api.courseGradebookPublications.prepare,
+    { classId: f.classId, groupId, operationId },
+  );
+  await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+  await f.teacher.mutation(api.courseGradebookPublications.publish, {
+    publicationId,
+    ...(expectedFinalId ? { expectedFinalId } : {}),
+  });
+  await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+  return publicationId;
+}
+async function addSecondCut(f: Fixture, points = 10) {
+  return f.t.run(async ({ db }) => {
+    const id = await db.insert("courseGradebookColumns", {
+      classId: f.classId,
+      schoolId: f.schoolId,
+      title: "Second cut",
+      category: "assignment",
+      grading,
+      academicPeriodGroup: { periodId: f.periodId, groupId: "second" },
+      version: 0,
+      operationId: "second",
+      createdAt: 1,
+      createdBy: f.teacherId,
+    });
+    for (const studentId of f.studentIds)
+      await db.insert("courseGradebookGrades", {
+        classId: f.classId,
+        columnId: id,
+        studentId,
+        points,
+        version: 1,
+        operationId: "second",
+        updatedAt: 1,
+        updatedBy: f.teacherId,
+      });
+    return id;
+  });
+}
+test("the final grade publishes automatically from actual 35/65 cut weights before the period ends", async () => {
+  const f = await setup({ students: 31 });
+  await addSecondCut(f);
+  await publishCut(f, "first", "first");
+  const student = f.t.withIdentity({ subject: "student-0" });
+  expect(
+    (await student.query(api.courseGradebookPublications.getMyGrades, f.args))
+      .final,
+  ).toBeNull();
+  await publishCut(f, "second", "second");
+  const report = await student.query(
+    api.courseGradebookPublications.getMyGrades,
+    f.args,
+  );
+  expect(report.final).toMatchObject({
+    total: { grade: 3.38, percentage: 67.5 },
+    scaleMax: 5,
+  });
+  const finals = await f.t.run(({ db }) =>
+    db.query("courseGradebookFinals").collect(),
+  );
+  const published = finals.find((row) => row.status === "published")!;
+  expect(published.processedStudents).toBe(31);
+  expect(
+    await f.t.run(({ db }) =>
+      db
+        .query("courseGradebookFinalResults")
+        .withIndex("by_finalId_and_studentId", (q) =>
+          q.eq("finalId", published._id),
+        )
+        .collect(),
+    ),
+  ).toHaveLength(31);
+  const notices = await f.t.run(({ db }) =>
+    db.query("systemNotifications").collect(),
+  );
+  expect(
+    notices.filter((row) => row.kind === "gradebook_final_published"),
+  ).toHaveLength(31);
+  await f.t.mutation(internal.courseGradebookFinals.advance, {
+    finalId: published._id,
+    expectedBatch: published.batch,
+  });
+  await f.t.mutation(internal.courseGradebookFinals.notifyStudents, {
+    finalId: published._id,
+  });
+  expect(
+    await f.t.run(({ db }) => db.query("systemNotifications").collect()),
+  ).toHaveLength(notices.length);
+});
+test("correcting a cut requires explicit final confirmation and preserves both historical results", async () => {
+  const f = await setup();
+  const columnId = await addSecondCut(f);
+  await publishCut(f, "first", "first");
+  await publishCut(f, "second", "second");
+  const oldFinal = (await state(f)).final!;
+  await change(f, async ({ db }) => {
+    const row = await db
+      .query("courseGradebookGrades")
+      .withIndex("by_columnId_and_studentId", (q) =>
+        q.eq("columnId", columnId).eq("studentId", f.studentIds[0]),
+      )
+      .unique();
+    await db.patch("courseGradebookGrades", row!._id, { points: 20 });
+  });
+  const id = await f.teacher.mutation(api.courseGradebookPublications.prepare, {
+    classId: f.classId,
+    groupId: "second",
+    operationId: "correction",
+  });
+  await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+  await expect(
+    f.teacher.mutation(api.courseGradebookPublications.publish, {
+      publicationId: id,
+    }),
+  ).rejects.toThrow("GRADEBOOK_FINAL_CHANGED");
+  await f.teacher.mutation(api.courseGradebookPublications.publish, {
+    publicationId: id,
+    expectedFinalId: oldFinal.id,
+  });
+  await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+  const report = await f.t
+    .withIdentity({ subject: "student-0" })
+    .query(api.courseGradebookPublications.getMyGrades, f.args);
+  expect(report.final?.total.grade).toBe(5);
+  expect((await state(f)).final!.id).not.toBe(oldFinal.id);
+  const historical = await f.t.run(({ db }) =>
+    db
+      .query("courseGradebookFinalResults")
+      .withIndex("by_finalId_and_studentId", (q) =>
+        q.eq("finalId", oldFinal.id).eq("studentId", f.studentIds[0]),
+      )
+      .unique(),
+  );
+  expect(historical?.total?.grade).toBe(3.38);
+});
+test("a student missing from an earlier official cut prevents any partial final publication", async () => {
+  const f = await setup();
+  await addSecondCut(f);
+  const first = await publishCut(f, "first", "first");
+  await f.t.run(async ({ db }) => {
+    const row = await db
+      .query("courseGradebookPublicationResults")
+      .withIndex("by_publicationId_and_studentId", (q) =>
+        q.eq("publicationId", first).eq("studentId", f.studentIds[1]),
+      )
+      .unique();
+    await db.delete("courseGradebookPublicationResults", row!._id);
+  });
+  await publishCut(f, "second", "second");
+  expect((await state(f)).final).toBeNull();
+  const report = await f.t
+    .withIdentity({ subject: "student-0" })
+    .query(api.courseGradebookPublications.getMyGrades, f.args);
+  expect(report.final).toBeNull();
+});
+
+test("the whole period is the implicit 100 percent cut and publishes its final automatically", async () => {
+  const f = await setup({ grouped: false });
+  const id = await prepare(f);
+  await f.teacher.mutation(api.courseGradebookPublications.publish, {
+    publicationId: id,
+  });
+  await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+  const report = await f.t
+    .withIdentity({ subject: "student-0" })
+    .query(api.courseGradebookPublications.getMyGrades, f.args);
+  expect(report.groupId).toBeNull();
+  expect(report.final?.total.grade).toBe(5);
+});
+test("final consolidation uses the configured cut weights at publication and keeps them after later settings edits", async () => {
+  const f = await setup();
+  await addSecondCut(f);
+  await publishCut(f, "first", "first");
+  await change(f, (ctx) =>
+    ctx.db.patch("academicPeriods", f.periodId, {
+      groups: groups.map((g, i) => ({ ...g, weightBps: i ? 8000 : 2000 })),
+      groupsVersion: 1,
+    }),
+  );
+  await publishCut(f, "second", "second");
+  const student = f.t.withIdentity({ subject: "student-0" });
+  expect(
+    (await student.query(api.courseGradebookPublications.getMyGrades, f.args))
+      .final?.total.grade,
+  ).toBe(3);
+  await change(f, (ctx) =>
+    ctx.db.patch("academicPeriods", f.periodId, { groups, groupsVersion: 2 }),
+  );
+  expect(
+    (await student.query(api.courseGradebookPublications.getMyGrades, f.args))
+      .final?.total.grade,
+  ).toBe(3);
+});
+test("final batches checkpoint within a student when the full cohort exceeds the cell budget", async () => {
+  const f = await setup({ students: 31, columns: 0 });
+  const nineGroups = Array.from({ length: 9 }, (_, i) => ({
+    id: `cut-${i}`,
+    name: `Cut ${i}`,
+    endDate:
+      i === 8 ? "2030-06-30" : `2030-01-${String(i + 2).padStart(2, "0")}`,
+    weightBps: i === 8 ? 2000 : 1000,
+  }));
+  await f.t.run(async ({ db }) => {
+    await db.patch("academicPeriods", f.periodId, { groups: nineGroups });
+    for (const group of nineGroups) {
+      const columnId = await db.insert("courseGradebookColumns", {
+        classId: f.classId,
+        schoolId: f.schoolId,
+        title: group.name,
+        category: "assignment",
+        grading,
+        academicPeriodGroup: { periodId: f.periodId, groupId: group.id },
+        version: 0,
+        operationId: group.id,
+        createdAt: 1,
+        createdBy: f.teacherId,
+      });
+      for (const studentId of f.studentIds)
+        await db.insert("courseGradebookGrades", {
+          classId: f.classId,
+          columnId,
+          studentId,
+          points: 20,
+          version: 1,
+          operationId: group.id,
+          updatedAt: 1,
+          updatedBy: f.teacherId,
+        });
+    }
+  });
+  for (const group of nineGroups) await publishCut(f, group.id, group.id);
+  const final = await f.teacher.query(api.courseGradebookFinals.getState, {
+    classId: f.classId,
+  });
+  expect(final.published?.processedStudents).toBe(31);
+  let cursor: string | null = null;
+  const all = [];
+  do {
+    const page: FunctionReturnType<
+      typeof api.courseGradebookFinals.getResults
+    > = await f.teacher.query(api.courseGradebookFinals.getResults, {
+      finalId: final.published!.id,
+      paginationOpts: { cursor, numItems: 25 },
+    });
+    all.push(...page.page);
+    cursor = page.isDone ? null : page.continueCursor;
+  } while (cursor);
+  expect(all).toHaveLength(31);
+  expect(all.every((row) => row.total?.grade === 5)).toBe(true);
+  await expect(
+    f.t
+      .withIdentity({ subject: "student-0" })
+      .query(api.courseGradebookFinals.getResults, {
+        finalId: final.published!.id,
+        paginationOpts: { cursor: null, numItems: 25 },
+      }),
+  ).rejects.toThrow("PERMISSION_DENIED");
+});
+
+test("overview tracks published cuts and real unpublished changes without exposing any data to students", async () => {
+  const f = await setup();
+  await addSecondCut(f);
+  const overview = () =>
+    f.teacher.query(api.courseGradebookPublications.getOverview, f.args);
+  expect(await overview()).toMatchObject({
+    publishedCuts: 0,
+    totalCuts: 2,
+    publishedAt: null,
+    hasUnpublishedChanges: false,
+    finalPublished: null,
+  });
+  await publishCut(f, "first", "first");
+  expect(await overview()).toMatchObject({
+    publishedCuts: 1,
+    totalCuts: 2,
+    hasUnpublishedChanges: false,
+  });
+  await change(f, async ({ db }) => {
+    const row = await db
+      .query("courseGradebookGrades")
+      .withIndex("by_columnId_and_studentId", (q) =>
+        q.eq("columnId", f.columnIds[0]).eq("studentId", f.studentIds[0]),
+      )
+      .unique();
+    await db.patch("courseGradebookGrades", row!._id, {
+      points: 10,
+      version: 2,
+    });
+  });
+  expect((await overview()).hasUnpublishedChanges).toBe(true);
+  await publishCut(f, "first", "corrected");
+  expect((await overview()).hasUnpublishedChanges).toBe(false);
+  await change(f, (ctx) =>
+    ctx.db.patch("schools", f.schoolId, {
+      gradingWeights: [
+        { category: "assignment", weightBps: 9000 },
+        { category: "quiz", weightBps: 1000 },
+      ],
+    }),
+  );
+  expect((await overview()).hasUnpublishedChanges).toBe(true);
+  await expect(
+    f.t
+      .withIdentity({ subject: "student-0" })
+      .query(api.courseGradebookPublications.getOverview, f.args),
+  ).rejects.toThrow("PERMISSION_DENIED");
+});
+test("edits in another cut and feedback-only recipient changes do not mark the current official cut as changed", async () => {
+  const f = await setup();
+  const second = await addSecondCut(f);
+  await publishCut(f, "first", "first");
+  await change(f, async ({ db }) => {
+    const row = await db
+      .query("courseGradebookGrades")
+      .withIndex("by_columnId_and_studentId", (q) =>
+        q.eq("columnId", second).eq("studentId", f.studentIds[0]),
+      )
+      .unique();
+    await db.patch("courseGradebookGrades", row!._id, {
+      points: 1,
+      version: 2,
+    });
+  });
+  expect(
+    (await f.teacher.query(api.courseGradebookPublications.getOverview, f.args))
+      .hasUnpublishedChanges,
+  ).toBe(false);
+  await change(f, (ctx) =>
+    ctx.db.patch("classes", f.classId, {
+      students: [],
+      enrollmentsMigratedAt: undefined,
+    }),
+  );
+  expect(
+    (await f.teacher.query(api.courseGradebookPublications.getOverview, f.args))
+      .hasUnpublishedChanges,
+  ).toBe(true);
+});
+test("backfill restores the small publication index idempotently and never rewrites official results", async () => {
+  const f = await setup();
+  await addSecondCut(f);
+  await publishCut(f, "first", "first");
+  await publishCut(f, "first", "second-version");
+  const latest = (await state(f)).published!;
+  await f.t.run(async ({ db }) => {
+    for (const row of await db.query("courseGradebookCutStates").collect())
+      await db.delete("courseGradebookCutStates", row._id);
+  });
+  for (let i = 0; i < 2; i++) {
+    await f.t.mutation(internal.courseGradebookPublications.backfillCutStates, {
+      cursor: null,
+    });
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+  }
+  expect(
+    (await f.teacher.query(api.courseGradebookPublications.getOverview, f.args))
+      .publishedCuts,
+  ).toBe(1);
+  const cut = await f.t.run(({ db }) =>
+    db
+      .query("courseGradebookCutStates")
+      .withIndex("by_classId_and_groupId", (q) =>
+        q.eq("classId", f.classId).eq("groupId", "first"),
+      )
+      .unique(),
+  );
+  expect(cut?.publicationId).toBe(latest._id);
+  expect((await rows(f, latest._id)).page[0].total.grade).toBe(5);
+});
+test("a transient final failure can retry only the consolidation, with permissions and duplicate protection", async () => {
+  const f = await setup();
+  await addSecondCut(f);
+  await publishCut(f, "first", "first");
+  await publishCut(f, "second", "second");
+  const published = (await state(f)).final!;
+  const failedId = await f.t.run(async ({ db }) => {
+    const old = await db.get("courseGradebookFinals", published.id);
+    const { _id, _creationTime, ...fields } = old!;
+    void _id;
+    void _creationTime;
+    return db.insert("courseGradebookFinals", {
+      ...fields,
+      status: "failed",
+      failure: "GRADEBOOK_PUBLICATION_FAILED",
+      publishedAt: undefined,
+      notificationsComplete: undefined,
+      notificationCursor: undefined,
+    });
+  });
+  await expect(
+    f.t
+      .withIdentity({ subject: "student-0" })
+      .mutation(api.courseGradebookFinals.retry, {
+        classId: f.classId,
+        expectedFinalId: failedId,
+      }),
+  ).rejects.toThrow("PERMISSION_DENIED");
+  const newId = await f.teacher.mutation(api.courseGradebookFinals.retry, {
+    classId: f.classId,
+    expectedFinalId: failedId,
+  });
+  expect(
+    await f.teacher.mutation(api.courseGradebookFinals.retry, {
+      classId: f.classId,
+      expectedFinalId: failedId,
+    }),
+  ).toBe(newId);
+  await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect((await state(f)).final?.id).toBe(newId);
+  expect(
+    (await f.teacher.query(api.courseGradebookPublications.getOverview, f.args))
+      .publishedCuts,
+  ).toBe(2);
+  const notices = await f.t.run(({ db }) =>
+    db.query("systemNotifications").collect(),
+  );
+  expect(
+    notices.filter((row) => row.kind === "gradebook_published"),
+  ).toHaveLength(6);
+});
+
+test("saving the same manual value with a new version does not invent unpublished changes", async () => {
+  const f = await setup();
+  await publishCut(f, "first", "first");
+  await f.teacher.mutation(api.courseGradebookColumns.saveGrade, {
+    columnId: f.columnIds[0],
+    studentId: f.studentIds[0],
+    points: 20,
+    comment: "",
+    expectedVersion: 1,
+    expectedColumnVersion: 0,
+    operationId: "same-grade",
+  });
+  expect(
+    (await f.teacher.query(api.courseGradebookPublications.getOverview, f.args))
+      .hasUnpublishedChanges,
+  ).toBe(false);
+});
+
+test("per-cut metadata is retained for existing courses and cleaned in batches after course deletion", async () => {
+  const f = await setup();
+  const id = await prepare(f);
+  void id;
+  await f.t.mutation(
+    internal.courseGradebookPublications.removeCutStatesByClass,
+    { classId: f.classId },
+  );
+  expect(
+    await f.t.run(({ db }) => db.query("courseGradebookCutStates").collect()),
+  ).toHaveLength(2);
+  await f.t.run(({ db }) => db.delete("classes", f.classId));
+  await f.t.mutation(
+    internal.courseGradebookPublications.removeCutStatesByClass,
+    { classId: f.classId },
+  );
+  expect(
+    await f.t.run(({ db }) => db.query("courseGradebookCutStates").collect()),
+  ).toHaveLength(0);
+});
+
+test("preparing and saving grades retain the public course contract for the real classes query", async () => {
+  const f = await setup();
+  await prepare(f);
+  const course = await f.teacher.query(api.classes.get, { id: f.classId });
+  expect(course?._id).toBe(f.classId);
+  expect(course).not.toHaveProperty("gradebookRosterRevision");
+  await change(f, (ctx) =>
+    ctx.db.patch("classes", f.classId, { name: "Updated Math" }),
+  );
+  expect(
+    (await f.teacher.query(api.classes.get, { id: f.classId }))?.name,
+  ).toBe("Updated Math");
+});

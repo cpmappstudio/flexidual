@@ -6,6 +6,8 @@ import schema from "./schema";
 import { modules } from "./test.setup";
 import { ensureCourseTaskRecipient } from "./model/courseTaskRecipients";
 import {
+  calculatePeriodGradebookTotal,
+  getGradebookPublicationReadiness,
   GRADEBOOK_CELL_BUDGET,
   MAX_GRADEBOOK_ACTIVITIES,
 } from "../lib/gradebook";
@@ -990,4 +992,81 @@ test("enabling groups preserves existing whole-period manual grades in the ungro
       })
     ).activities,
   ).toEqual([]);
+});
+
+test("publication calculations use resolved course inheritance and the actual academic period weights", async () => {
+  const f = await setup();
+  await grantAdmin(f);
+  const contributions = [
+    { category: "assignment", points: 9, maxPoints: 10, assigned: true },
+    { category: "quiz", points: 2, maxPoints: 10, assigned: true },
+  ];
+  const inherited = await f.teacher.query(
+    api.academicSettings.getGradingWeightsForCourse,
+    { classId: f.classId },
+  );
+  const institutional = getGradebookPublicationReadiness(
+    contributions,
+    inherited.weights,
+    policy,
+  );
+  expect(inherited.overridden).toBe(false);
+  expect(institutional.canPublish).toBe(true);
+  expect(institutional.total.grade).toBe(2.4);
+
+  await f.teacher.mutation(api.classes.update, {
+    classId: f.classId,
+    gradingWeights: [
+      { category: "assignment", weightBps: 8000 },
+      { category: "quiz", weightBps: 2000 },
+    ],
+    expectedGradingWeightsVersion: 0,
+    replaceCategories: true,
+  });
+  const personalized = await f.teacher.query(
+    api.academicSettings.getGradingWeightsForCourse,
+    { classId: f.classId },
+  );
+  const own = getGradebookPublicationReadiness(
+    contributions,
+    personalized.weights,
+    policy,
+  );
+  expect(personalized.overridden).toBe(true);
+  expect(own.canPublish).toBe(true);
+  expect(own.total.grade).toBe(3.8);
+
+  await f.teacher.mutation(api.academicSettings.updatePeriod, {
+    id: f.periodId,
+    name: "2027",
+    startDate: "2027-01-01",
+    endDate: "2027-01-10",
+    groups: groups.map((group, index) => ({
+      ...group,
+      weightBps: index === 0 ? 3500 : 6500,
+    })),
+    expectedGroupsVersion: 0,
+  });
+  const resolved = await f.teacher.query(
+    api.academicSettings.getGradingForCourse,
+    { classId: f.classId },
+  );
+  expect(
+    calculatePeriodGradebookTotal(
+      resolved.periodGroups!.groups,
+      [
+        {
+          groupId: "first",
+          grade: institutional.total.grade!,
+          scaleMax: policy.scaleMax,
+        },
+        {
+          groupId: "second",
+          grade: own.total.grade!,
+          scaleMax: policy.scaleMax,
+        },
+      ],
+      resolved,
+    ),
+  ).toEqual({ total: { percentage: 66.2, grade: 3.31 }, missingGroupIds: [] });
 });
