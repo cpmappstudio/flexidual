@@ -49,6 +49,7 @@ export const publicationCell = v.object({
       v.literal("invalid"),
       v.literal("submission_changed"),
       v.literal("quiz_incomplete"),
+      // Retained for stored reviews created before quiz closure stopped blocking cut publication.
       v.literal("quiz_unavailable"),
       v.literal("activity_unavailable"),
     ),

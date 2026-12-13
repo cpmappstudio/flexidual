@@ -37,6 +37,7 @@ test("blocked browser storage preserves the text in the mounted review", () => {
   const { result } = renderHook(() => useTaskFeedbackDraft("task", "student"));
   act(() => result.current.setDraft({ text: "No perder", revision: 1 }));
   expect(result.current.draft?.text).toBe("No perder");
+  act(() => result.current.setDraft(undefined));
 });
 
 test("a damaged saved draft does not break the submission review", () => {

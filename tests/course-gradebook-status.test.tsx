@@ -11,7 +11,10 @@ import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import messages from "@/messages/en.json";
-import { CourseGradebookStatus } from "@/components/teaching/classes/course-gradebook-status";
+import {
+  CourseGradebookStatus,
+  CourseGradebookCutStatus,
+} from "@/components/teaching/classes/course-gradebook-status";
 const mock = vi.hoisted(() => ({
   retry: vi.fn(),
   view: vi.fn(),
@@ -22,6 +25,7 @@ type Overview = FunctionReturnType<
   typeof api.courseGradebookPublications.getOverview
 >;
 const base: Overview = {
+  cuts: [],
   publishedCuts: 1,
   totalCuts: 3,
   publishedAt: null,
@@ -54,9 +58,10 @@ function view(overview: Overview) {
 }
 beforeEach(() => vi.clearAllMocks());
 afterEach(cleanup);
-test("an incomplete period explains progress without an inert final grade button", () => {
-  view(base);
-  expect(screen.getByText("Period · 1 of 3 cuts published")).toBeTruthy();
+test("an incomplete period adds no standalone status row or cut counter", () => {
+  const rendered = view(base);
+  expect(rendered.container.firstChild).toBeNull();
+  expect(screen.queryByText("Period · 1 of 3 cuts published")).toBeNull();
   expect(screen.queryByRole("button", { name: "View final grade" })).toBeNull();
 });
 test("the first consolidation shows progress while the action stays hidden", () => {
@@ -83,11 +88,32 @@ test("the previous official final stays accessible while its correction is being
   fireEvent.click(screen.getByRole("button", { name: "View final grade" }));
   expect(mock.view).toHaveBeenCalledOnce();
 });
-test("actual pending changes and the official publication date have distinct meanings", () => {
-  view({ ...base, publishedAt: 1, hasUnpublishedChanges: true });
-  expect(screen.getByText("Unpublished changes")).toBeTruthy();
-  expect(screen.getByText(/Published Jan/)).toBeTruthy();
-});
+test.each([
+  [
+    null,
+    false,
+    messages.gradebook.workflow.unpublished,
+    "text-muted-foreground",
+  ],
+  [1, false, messages.gradebook.workflow.published, "text-success"],
+  [1, true, messages.gradebook.workflow.changed, "text-primary"],
+])(
+  "cut statuses distinguish publication and unpublished changes (%s, %s)",
+  (publishedAt, hasUnpublishedChanges, label, color) => {
+    render(
+      <NextIntlClientProvider locale="en" messages={messages}>
+        <CourseGradebookCutStatus
+          state={{ groupId: "first", publishedAt, hasUnpublishedChanges }}
+        />
+      </NextIntlClientProvider>,
+    );
+    const status = screen.getByText(label);
+    expect(status.classList.contains(color)).toBe(true);
+    expect(status.classList.contains("text-xs")).toBe(true);
+    expect(status.classList.contains("border")).toBe(false);
+    expect(screen.queryByText(/Published Jan/)).toBeNull();
+  },
+);
 test("a failed consolidation offers an authorized retry rather than asking to republish a cut", async () => {
   view({
     ...base,

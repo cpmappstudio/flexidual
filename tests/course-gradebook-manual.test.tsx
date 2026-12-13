@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -12,13 +13,16 @@ import { NextIntlClientProvider } from "next-intl";
 import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
 import messages from "@/messages/en.json";
+import { hasGradebookGradeDraft } from "@/hooks/use-gradebook-grade-draft";
 import { CourseGradebookColumnDialog } from "@/components/teaching/classes/course-gradebook-column-dialog";
 import {
-  CourseGradebookGradeDialog,
+  CourseGradebookGradeEditor,
   type ManualGradebookColumn,
   type GradebookScore,
-} from "@/components/teaching/classes/course-gradebook-grade-dialog";
+} from "@/components/teaching/classes/course-gradebook-grade-editor";
 
+const auth = vi.hoisted(() => ({ userId: "teacher-a" }));
+vi.mock("@clerk/nextjs", () => ({ useAuth: () => auth }));
 const state = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
@@ -143,6 +147,8 @@ const emptyScore: GradebookScore = {
   needsReview: false,
 };
 beforeEach(() => {
+  sessionStorage.clear();
+  auth.userId = "teacher-a";
   vi.clearAllMocks();
   state.record = undefined;
   state.create.mockResolvedValue(columnId);
@@ -277,135 +283,6 @@ test("an existing grade locks the group, category, maximum and deletion but leav
     expect(button.hasAttribute("disabled")).toBe(true);
 });
 
-test("a manual score saves an actual zero and comment privately, while blank clears the value", async () => {
-  const onClose = vi.fn();
-  const view = render(
-    wrap(
-      <CourseGradebookGradeDialog
-        column={manualColumn}
-        score={emptyScore}
-        studentId={studentId}
-        studentName="Ana"
-        onClose={onClose}
-      />,
-    ),
-  );
-  fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "0" } });
-  fireEvent.change(
-    screen.getByLabelText(new RegExp(messages.gradebook.comment)),
-    {
-      target: { value: "Needs practice" },
-    },
-  );
-  fireEvent.submit(form());
-  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-  expect(state.save.mock.calls[0][0]).toMatchObject({
-    columnId,
-    studentId,
-    points: 0,
-    comment: "Needs practice",
-    expectedVersion: 0,
-    expectedColumnVersion: 0,
-  });
-  view.unmount();
-  render(
-    wrap(
-      <CourseGradebookGradeDialog
-        column={manualColumn}
-        score={{ ...emptyScore, points: 0, version: 1 }}
-        studentId={studentId}
-        studentName="Ana"
-        onClose={onClose}
-      />,
-    ),
-  );
-  fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "" } });
-  fireEvent.submit(form());
-  await waitFor(() => expect(state.save).toHaveBeenCalledTimes(2));
-  expect(state.save.mock.calls[1][0]).toMatchObject({
-    points: null,
-    expectedVersion: 1,
-  });
-});
-
-test("invalid scores never save and a failed save preserves both typed fields", async () => {
-  state.save.mockRejectedValueOnce(new Error("network unavailable"));
-  const onClose = vi.fn();
-  render(
-    wrap(
-      <CourseGradebookGradeDialog
-        column={manualColumn}
-        score={emptyScore}
-        studentId={studentId}
-        studentName="Ana"
-        onClose={onClose}
-      />,
-    ),
-  );
-  fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "21" } });
-  fireEvent.submit(form());
-  expect(state.save).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByRole("spinbutton"), {
-    target: { value: "18.5" },
-  });
-  fireEvent.change(
-    screen.getByLabelText(new RegExp(messages.gradebook.comment)),
-    {
-      target: { value: "Keep this text" },
-    },
-  );
-  fireEvent.submit(form());
-  await screen.findByText(messages.gradebook.manual.saveError);
-  expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe(
-    "18.5",
-  );
-  expect(
-    (
-      screen.getByLabelText(
-        new RegExp(messages.gradebook.comment),
-      ) as HTMLTextAreaElement
-    ).value,
-  ).toBe("Keep this text");
-  expect(onClose).not.toHaveBeenCalled();
-});
-
-test("a concurrent edit cannot overwrite local changes and loading the saved version is explicit", () => {
-  const props = {
-    column: manualColumn,
-    score: emptyScore,
-    studentId,
-    studentName: "Ana",
-    onClose: vi.fn(),
-  };
-  const view = render(wrap(<CourseGradebookGradeDialog {...props} />));
-  fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "12" } });
-  state.record = {
-    column: columnDocument,
-    locked: true,
-    grade: { points: 15, comment: undefined, version: 1 },
-  };
-  view.rerender(wrap(<CourseGradebookGradeDialog {...props} />));
-  expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("12");
-  expect(screen.getByText(messages.gradebook.manual.changed)).toBeTruthy();
-  fireEvent.submit(form());
-  expect(state.save).not.toHaveBeenCalled();
-  fireEvent.click(
-    screen.getByRole("button", { name: messages.grading.loadCurrent }),
-  );
-  expect(screen.getByRole("alertdialog")).toBeTruthy();
-  expect(
-    (screen.getByRole("spinbutton", { hidden: true }) as HTMLInputElement)
-      .value,
-  ).toBe("12");
-  fireEvent.click(
-    screen.getByRole("button", {
-      name: messages.gradebook.manual.discardAction,
-    }),
-  );
-  expect(window.confirm).not.toHaveBeenCalled();
-  expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("15");
-});
-
 test("column fields clearly identify requirements and a clean form closes immediately", () => {
   const onClose = vi.fn();
   render(
@@ -472,46 +349,6 @@ test("closing a changed column uses the app confirmation and preserves edits whe
   expect(window.confirm).not.toHaveBeenCalled();
 });
 
-test("grade fields are optional and Escape offers to keep both local values", () => {
-  const onClose = vi.fn();
-  render(
-    wrap(
-      <CourseGradebookGradeDialog
-        column={manualColumn}
-        score={emptyScore}
-        studentId={studentId}
-        studentName="Ana"
-        onClose={onClose}
-      />,
-    ),
-  );
-  expect(screen.getByRole("spinbutton").hasAttribute("required")).toBe(false);
-  expect(screen.getByRole("textbox").hasAttribute("required")).toBe(false);
-  fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "12" } });
-  fireEvent.change(screen.getByRole("textbox"), {
-    target: { value: "Keep my comment" },
-  });
-  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-  expect(screen.getByRole("alertdialog")).toBeTruthy();
-  fireEvent.click(
-    screen.getByRole("button", { name: messages.gradebook.manual.keepEditing }),
-  );
-  expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("12");
-  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(
-    "Keep my comment",
-  );
-  expect(onClose).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
-  fireEvent.click(
-    screen.getByRole("button", {
-      name: messages.gradebook.manual.discardAction,
-    }),
-  );
-  expect(onClose).toHaveBeenCalledTimes(1);
-  expect(state.save).not.toHaveBeenCalled();
-  expect(window.confirm).not.toHaveBeenCalled();
-});
-
 test("empty column deletion also uses the application dialog and waits for confirmation", async () => {
   state.record = { column: columnDocument, locked: false };
   const onClose = vi.fn();
@@ -540,4 +377,405 @@ test("empty column deletion also uses the application dialog and waits for confi
   await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   expect(state.remove).toHaveBeenCalledWith({ columnId, expectedVersion: 0 });
   expect(window.confirm).not.toHaveBeenCalled();
+});
+
+const inlineGrade = (score = emptyScore, column = manualColumn) =>
+  wrap(
+    <CourseGradebookGradeEditor
+      column={column}
+      score={score}
+      studentId={studentId}
+      studentName="Ana"
+    />,
+  );
+const inlineForm = () => screen.getByRole("spinbutton").closest("form")!;
+
+test("inline grading saves on blur, keeps zero and comments, and waits for subscription confirmation", async () => {
+  const initial = { ...emptyScore, comment: "Existing comment" };
+  const view = render(inlineGrade(initial));
+  const input = screen.getByRole("spinbutton") as HTMLInputElement;
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.change(input, { target: { value: "0" } });
+  expect(state.save).not.toHaveBeenCalled();
+  fireEvent.blur(input);
+  fireEvent.submit(inlineForm());
+  await waitFor(() => expect(state.save).toHaveBeenCalledTimes(1));
+  expect(state.save.mock.calls[0][0]).toMatchObject({
+    columnId,
+    studentId,
+    points: 0,
+    comment: "Existing comment",
+    expectedVersion: 0,
+    expectedColumnVersion: 0,
+  });
+  await waitFor(() => expect(input.getAttribute("aria-busy")).toBe("true"));
+  expect(input.value).toBe("0");
+  expect(input.readOnly).toBe(true);
+  view.rerender(inlineGrade({ ...initial, points: 0, version: 1 }));
+  expect(input.readOnly).toBe(false);
+  fireEvent.change(input, { target: { value: "" } });
+  fireEvent.submit(inlineForm());
+  await waitFor(() => expect(state.save).toHaveBeenCalledTimes(2));
+  expect(state.save.mock.calls[1][0]).toMatchObject({
+    points: null,
+    expectedVersion: 1,
+    comment: "Existing comment",
+  });
+});
+
+test.each([
+  [0, "12", "12.5"],
+  [1, "12.5", "12.55"],
+  [2, "12.55", "12.555"],
+])(
+  "inline grades enforce %s configured decimal places without rounding",
+  async (decimals, valid, invalid) => {
+    render(
+      inlineGrade(emptyScore, {
+        ...manualColumn,
+        decimalPlaces: decimals,
+        grading: { ...grading, decimalPlaces: decimals },
+      }),
+    );
+    const input = screen.getByRole("spinbutton");
+    expect(input.getAttribute("step")).toBe(String(10 ** -decimals));
+    for (const value of [invalid, "-1", "21"]) {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.blur(input);
+      fireEvent.submit(inlineForm());
+      expect(state.save).not.toHaveBeenCalled();
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+      expect(screen.getByRole("alert").textContent).toContain(
+        messages.gradebook.manual.invalidGrade,
+      );
+    }
+    fireEvent.change(input, { target: { value: valid } });
+    fireEvent.submit(inlineForm());
+    await waitFor(() => expect(state.save).toHaveBeenCalledTimes(1));
+    expect(state.save.mock.calls[0][0].points).toBe(Number(valid));
+  },
+);
+
+test("failed inline saves retain the value and retry with the same operation", async () => {
+  state.save.mockRejectedValueOnce(new Error("offline"));
+  render(inlineGrade());
+  const input = screen.getByRole("spinbutton") as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "18.5" } });
+  fireEvent.blur(input);
+  await screen.findByText(messages.gradebook.manual.saveError);
+  expect(input.value).toBe("18.5");
+  expect(input.readOnly).toBe(false);
+  fireEvent.submit(inlineForm());
+  await waitFor(() => expect(state.save).toHaveBeenCalledTimes(2));
+  expect(state.save.mock.calls[1][0]).toEqual(state.save.mock.calls[0][0]);
+});
+
+test("inline grades refresh server values until edited, then reject concurrent grade and column changes", async () => {
+  const view = render(inlineGrade());
+  const latest = {
+    ...emptyScore,
+    points: 15,
+    version: 1,
+    comment: "Saved elsewhere",
+  };
+  view.rerender(inlineGrade(latest));
+  const input = screen.getByRole("spinbutton") as HTMLInputElement;
+  expect(input.value).toBe("15");
+  fireEvent.change(input, { target: { value: "12" } });
+  view.rerender(inlineGrade({ ...latest, points: 17, version: 2 }));
+  expect(input.value).toBe("12");
+  expect(screen.getByText(messages.gradebook.manual.changed)).toBeTruthy();
+  fireEvent.blur(input);
+  expect(state.save).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.grading.loadCurrent }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: messages.gradebook.manual.discardAction,
+    }),
+  );
+  expect(input.value).toBe("17");
+  fireEvent.change(input, { target: { value: "13" } });
+  view.rerender(
+    inlineGrade(
+      { ...latest, points: 17, version: 2 },
+      { ...manualColumn, version: 1 },
+    ),
+  );
+  fireEvent.submit(inlineForm());
+  expect(state.save).not.toHaveBeenCalled();
+  expect(input.value).toBe("13");
+});
+
+test("returning an inline grade to its original value avoids a save and allows server refreshes", () => {
+  const initial = { ...emptyScore, points: 10 };
+  const view = render(inlineGrade(initial));
+  const input = screen.getByRole("spinbutton") as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "11" } });
+  fireEvent.change(input, { target: { value: "10" } });
+  fireEvent.blur(input);
+  expect(state.save).not.toHaveBeenCalled();
+  view.rerender(inlineGrade({ ...initial, points: 14, version: 1 }));
+  expect(input.value).toBe("14");
+});
+
+test.each(["12", "0", ""])(
+  "failed manual edits survive leaving the course and retry unchanged: %s",
+  async (points) => {
+    const initial = {
+      ...emptyScore,
+      points: 10,
+      version: 2,
+      comment: "Keep this comment",
+    };
+    state.save.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(3);
+    const view = render(inlineGrade(initial));
+    fireEvent.change(screen.getByRole("spinbutton"), {
+      target: { value: points },
+    });
+    fireEvent.blur(screen.getByRole("spinbutton"));
+    await screen.findByText(messages.gradebook.manual.saveError);
+    const request = state.save.mock.calls[0][0];
+    view.unmount();
+    const reopened = render(inlineGrade(initial));
+    expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe(
+      points,
+    );
+    fireEvent.submit(inlineForm());
+    await waitFor(() => expect(state.save).toHaveBeenCalledTimes(2));
+    expect(state.save.mock.calls[1][0]).toEqual(request);
+    await waitFor(() => expect(sessionStorage.length).toBe(0));
+    reopened.rerender(
+      inlineGrade({
+        ...initial,
+        points: points === "" ? null : Number(points),
+        version: 3,
+      }),
+    );
+    expect((screen.getByRole("spinbutton") as HTMLInputElement).readOnly).toBe(
+      false,
+    );
+  },
+);
+
+test("restored manual edits retain version checks and can be explicitly discarded", () => {
+  const initial = { ...emptyScore, points: 10, version: 2 };
+  const view = render(inlineGrade(initial));
+  fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "12" } });
+  view.unmount();
+  render(inlineGrade({ ...initial, points: 13, version: 3 }));
+  expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("12");
+  expect(screen.getByText(messages.gradebook.manual.changed)).toBeTruthy();
+  fireEvent.submit(inlineForm());
+  expect(state.save).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.grading.loadCurrent }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: messages.gradebook.manual.discardAction,
+    }),
+  );
+  expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("13");
+  expect(sessionStorage.length).toBe(0);
+});
+
+test.each([false, true])(
+  "manual drafts survive storage failure and clear after retry; reads blocked: %s",
+  async (blockedReads) => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    });
+    state.save.mockRejectedValueOnce(new Error("offline"));
+    const initial = { ...emptyScore, points: 10, version: 2 };
+    const view = render(inlineGrade(initial));
+    fireEvent.change(screen.getByRole("spinbutton"), {
+      target: { value: "12" },
+    });
+    fireEvent.blur(screen.getByRole("spinbutton"));
+    await screen.findByText(messages.gradebook.manual.saveError);
+    const request = state.save.mock.calls[0][0];
+    expect(sessionStorage.length).toBe(0);
+    if (blockedReads) {
+      vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+        throw new DOMException("Storage blocked", "SecurityError");
+      });
+      vi.spyOn(Storage.prototype, "length", "get").mockImplementation(() => {
+        throw new DOMException("Storage blocked", "SecurityError");
+      });
+    }
+    view.unmount();
+    const hasDraft = () =>
+      hasGradebookGradeDraft(
+        "teacher-a",
+        new Set([columnId]),
+        new Set([studentId]),
+      );
+    expect(hasDraft()).toBe(true);
+    const reopened = render(inlineGrade(initial));
+    expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe(
+      "12",
+    );
+    fireEvent.submit(inlineForm());
+    await waitFor(() => expect(state.save).toHaveBeenCalledTimes(2));
+    expect(state.save.mock.calls[1][0]).toEqual(request);
+    await waitFor(() => expect(hasDraft()).toBe(false));
+    reopened.rerender(inlineGrade({ ...initial, points: 12, version: 3 }));
+    expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe(
+      "12",
+    );
+  },
+);
+
+test("restored edits keep their original column configuration", () => {
+  const view = render(inlineGrade());
+  fireEvent.change(screen.getByRole("spinbutton"), {
+    target: { value: "12.5" },
+  });
+  view.unmount();
+  render(
+    inlineGrade(emptyScore, {
+      ...manualColumn,
+      version: 1,
+      maxPoints: 10,
+      decimalPlaces: 0,
+    }),
+  );
+  const input = screen.getByRole("spinbutton") as HTMLInputElement;
+  expect(input.value).toBe("12.5");
+  expect(input.max).toBe("20");
+  expect(screen.getByText(messages.gradebook.manual.changed)).toBeTruthy();
+  fireEvent.submit(inlineForm());
+  expect(state.save).not.toHaveBeenCalled();
+});
+
+test("manual drafts are isolated by staff account, column and student", () => {
+  const initial = { ...emptyScore, points: 10 };
+  const view = render(inlineGrade(initial));
+  fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "12" } });
+  view.unmount();
+  auth.userId = "teacher-b";
+  const other = render(inlineGrade(initial));
+  expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("10");
+  other.unmount();
+  auth.userId = "teacher-a";
+  const column = render(
+    inlineGrade(initial, {
+      ...manualColumn,
+      id: "another-column" as Id<"courseGradebookColumns">,
+    }),
+  );
+  expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("10");
+  column.unmount();
+  const student = render(
+    wrap(
+      <CourseGradebookGradeEditor
+        column={manualColumn}
+        score={initial}
+        studentId={"another-student" as Id<"users">}
+        studentName="Other"
+      />,
+    ),
+  );
+  expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("10");
+  student.unmount();
+  render(inlineGrade(initial));
+  expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("12");
+});
+
+test("a late save cannot erase a newer edit made after reopening", async () => {
+  let finish!: (version: number) => void;
+  state.save.mockImplementationOnce(
+    () =>
+      new Promise<number>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const initial = { ...emptyScore, points: 10, version: 2 };
+  const view = render(inlineGrade(initial));
+  fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "12" } });
+  fireEvent.blur(screen.getByRole("spinbutton"));
+  view.unmount();
+  const reopened = render(inlineGrade(initial));
+  fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "15" } });
+  await act(async () => {
+    finish(3);
+  });
+  reopened.unmount();
+  render(inlineGrade({ ...initial, points: 12, version: 3 }));
+  expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("15");
+  expect(screen.getByText(messages.gradebook.manual.changed)).toBeTruthy();
+});
+
+test("a restored edit already acknowledged by the server is cleared without another save", async () => {
+  const initial = { ...emptyScore, points: 10, version: 2 };
+  const view = render(inlineGrade(initial));
+  fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "12" } });
+  view.unmount();
+  render(inlineGrade({ ...initial, points: 12, version: 3 }));
+  await waitFor(() => expect(sessionStorage.length).toBe(0));
+  expect(screen.queryByText(messages.gradebook.manual.changed)).toBeNull();
+  fireEvent.blur(screen.getByRole("spinbutton"));
+  expect(state.save).not.toHaveBeenCalled();
+});
+
+test("invalid persisted draft data is ignored safely", () => {
+  sessionStorage.setItem(
+    `flexidual:gradebook-grade:teacher-a:${columnId}:${studentId}`,
+    JSON.stringify({ points: "12", score: null }),
+  );
+  render(inlineGrade({ ...emptyScore, points: 10 }));
+  expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("10");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("publication draft checks ignore other staff, columns and removed students", () => {
+  const view = render(inlineGrade({ ...emptyScore, points: 10 }));
+  fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "12" } });
+  view.unmount();
+  expect(
+    hasGradebookGradeDraft(
+      "teacher-a",
+      new Set([columnId]),
+      new Set([studentId]),
+    ),
+  ).toBe(true);
+  expect(
+    hasGradebookGradeDraft(
+      "teacher-b",
+      new Set([columnId]),
+      new Set([studentId]),
+    ),
+  ).toBe(false);
+  expect(
+    hasGradebookGradeDraft(
+      "teacher-a",
+      new Set(["other"]),
+      new Set([studentId]),
+    ),
+  ).toBe(false);
+  expect(
+    hasGradebookGradeDraft(
+      "teacher-a",
+      new Set([columnId]),
+      new Set(["other"]),
+    ),
+  ).toBe(false);
+});
+
+test("returning to the old value after a concurrent save still requires reviewing the current grade", () => {
+  const initial = { ...emptyScore, points: 10, version: 2 };
+  const view = render(inlineGrade(initial));
+  fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "12" } });
+  view.rerender(inlineGrade({ ...initial, points: 14, version: 3 }));
+  fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "10" } });
+  expect(screen.getByText(messages.gradebook.manual.changed)).toBeTruthy();
+  fireEvent.submit(inlineForm());
+  expect(state.save).not.toHaveBeenCalled();
+  view.unmount();
+  render(inlineGrade({ ...initial, points: 14, version: 3 }));
+  expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("10");
+  expect(screen.getByText(messages.gradebook.manual.changed)).toBeTruthy();
 });

@@ -1,7 +1,11 @@
 "use client";
 
 import { useAuth } from "@clerk/nextjs";
-import { useSessionDraft } from "./use-session-draft";
+import {
+  readSessionDraft,
+  sessionDraftKeys,
+  useSessionDraft,
+} from "./use-session-draft";
 import { isValidGradingPolicy, type GradingConfiguration } from "@/lib/grading";
 
 export type TaskGradeDraft = {
@@ -53,7 +57,8 @@ function decode(value: unknown): TaskGradeDraft | undefined {
     typeof snapshot.scaleMax === "number" &&
     "decimalPlaces" in snapshot &&
     typeof snapshot.decimalPlaces === "number" &&
-    (passingPercentage === undefined || typeof passingPercentage === "number") &&
+    (passingPercentage === undefined ||
+      typeof passingPercentage === "number") &&
     isValidGradingPolicy({
       defaultMaxPoints: snapshot.maxPoints,
       scaleMax: snapshot.scaleMax,
@@ -92,21 +97,17 @@ export function hasUnloadedTaskGradeDraft(
 ) {
   if (!userId) return false;
   const prefix = taskDraftPrefix(userId, taskId);
-  try {
-    for (let i = 0; i < sessionStorage.length; i++) {
-      const key = sessionStorage.key(i);
-      if (
-        !key?.startsWith(prefix) ||
-        loadedStudentIds.has(key.slice(prefix.length))
-      ) continue;
-      try {
-        if (decode(JSON.parse(sessionStorage.getItem(key) ?? "null"))) return true;
-      } catch {
-        // An unreadable entry does not represent a recoverable draft.
-      }
+  for (const key of sessionDraftKeys()) {
+    if (
+      !key.startsWith(prefix) ||
+      loadedStudentIds.has(key.slice(prefix.length))
+    )
+      continue;
+    try {
+      if (decode(JSON.parse(readSessionDraft(key) ?? "null"))) return true;
+    } catch {
+      // An unreadable entry does not represent a recoverable draft.
     }
-  } catch {
-    // The visible editors still guard in-memory drafts when storage is unavailable.
   }
   return false;
 }

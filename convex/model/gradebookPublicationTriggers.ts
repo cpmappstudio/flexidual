@@ -106,7 +106,6 @@ export function registerGradebookPublicationTriggers(
               isDraft: row.isDraft,
               releasedAt: row.releasedAt,
               dueAt: row.dueAt,
-              quiz: row.quiz,
             }
           : {}),
       });
@@ -131,7 +130,6 @@ export function registerGradebookPublicationTriggers(
       submissionRevision: row.submissionRevision,
       submittedAt: row.submittedAt,
       quizAttempt: row.quizAttempt,
-      quizAccess: row.quizAccess,
     });
     if (oldDoc && newDoc && compareValues(fields(oldDoc), fields(newDoc)) === 0)
       return;

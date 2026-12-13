@@ -1,3 +1,12 @@
+import { getGradebookEntries } from "./gradebookColumns";
+import {
+  getGradingCategories,
+  isValidGradingWeights,
+} from "../../lib/grading-weights";
+import {
+  getGradebookPublicationReadiness,
+  MAX_GRADEBOOK_ACTIVITIES,
+} from "../../lib/gradebook";
 import { compareValues, ConvexError, type Infer } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
@@ -9,17 +18,13 @@ import {
   projectGrade,
 } from "./grading";
 import { getCourseGradingWeights } from "./gradingWeights";
-import { isValidGradingWeights } from "../../lib/grading-weights";
 import { isValidGradingPolicy, isValidPoints } from "../../lib/grading";
 import { isValidAcademicPeriodGroups } from "../../lib/academic-period-groups";
-import {
-  areQuizResultsAvailable,
-  quizTaskForRecipient,
-} from "../../lib/course-quizzes";
 import { isValidQuizGrade, listQuizQuestions } from "./courseQuizzes";
 import type {
   publicationActivity,
   publicationCell,
+  publicationContext,
 } from "./gradebookPublicationFields";
 
 export async function getPublicationContext(
@@ -135,6 +140,34 @@ export async function readPublicationCell(
       )
       .unique(),
   ]);
+  return projectTaskGradebookCell(ctx, { activity, task, recipient, grade });
+}
+
+export async function projectTaskGradebookCell(
+  ctx: QueryCtx,
+  {
+    activity,
+    task,
+    recipient,
+    grade,
+    questions,
+  }: {
+    questions?: Map<Id<"courseTasks">, Promise<Doc<"courseQuizQuestions">[]>>;
+    activity: Pick<
+      Extract<Infer<typeof publicationActivity>, { source: "task" }>,
+      "id" | "grading" | "quiz"
+    >;
+    task: Doc<"courseTasks"> | null;
+    recipient: Doc<"courseTaskRecipients"> | null;
+    grade: Doc<"courseTaskGrades"> | null;
+  },
+): Promise<Infer<typeof publicationCell>> {
+  const base = {
+    activityId: activity.id,
+    assigned: true,
+    points: null,
+    version: 0,
+  };
   if (!recipient) return { ...base, assigned: false };
   const result = grade?.draft ?? grade?.published;
   const cell = {
@@ -154,15 +187,18 @@ export async function readPublicationCell(
   if (!isValidTaskGrade(result, activity.grading))
     return { ...cell, issue: "invalid" };
   if (activity.quiz) {
-    if (!areQuizResultsAvailable(quizTaskForRecipient(task, recipient)))
-      return { ...cell, issue: "quiz_unavailable" };
+    let quizQuestions = questions?.get(task._id);
+    if (!quizQuestions) {
+      quizQuestions = listQuizQuestions(ctx, task._id);
+      questions?.set(task._id, quizQuestions);
+    }
     if (
       !(await isValidQuizGrade(
         ctx,
         task,
         recipient,
         result,
-        await listQuizQuestions(ctx, task._id),
+        await quizQuestions,
       ))
     )
       return { ...cell, issue: "quiz_incomplete" };
@@ -224,4 +260,70 @@ export async function nextStudent(
     legacyOffset: offset + 1,
     isDone: offset + 1 >= roster.length,
   };
+}
+
+export async function getPublicationActivities(
+  ctx: QueryCtx,
+  course: Doc<"classes">,
+  groupId: string | null,
+  weights: Infer<typeof publicationContext>["weights"],
+) {
+  const { tasks, columns } = await getGradebookEntries(
+    ctx,
+    course._id,
+    groupId ?? undefined,
+  );
+  if (tasks.length + columns.length > MAX_GRADEBOOK_ACTIVITIES)
+    throw new ConvexError("GRADEBOOK_COLUMN_LIMIT");
+  if (tasks.length + columns.length === 0)
+    throw new ConvexError("GRADEBOOK_PUBLICATION_EMPTY");
+  const names = new Map(
+    getGradingCategories(weights).map((row) => [row.category, row.name]),
+  );
+  const activities: Infer<typeof publicationActivity>[] = [
+    ...tasks.map((task) => ({
+      id: task._id,
+      source: "task" as const,
+      quiz: task.kind === "quiz",
+      title: task.title,
+      startAt: task.availableAt ?? task.releasedAt ?? task._creationTime,
+      dueAt: task.dueAt,
+      category: task.gradingCategory,
+      categoryName: task.gradingCategory
+        ? names.get(task.gradingCategory)
+        : undefined,
+      grading: task.grading!,
+    })),
+    ...columns.map((column) => ({
+      id: column._id,
+      source: "manual" as const,
+      title: column.title,
+      startAt: column.createdAt,
+      category: column.category,
+      categoryName: names.get(column.category),
+      grading: column.grading,
+    })),
+  ];
+  activities.sort((a, b) => a.startAt - b.startAt || a.id.localeCompare(b.id));
+  return activities;
+}
+
+export function publicationReadiness(
+  activities: Infer<typeof publicationActivity>[],
+  cells: Infer<typeof publicationCell>[],
+  context: Infer<typeof publicationContext>,
+) {
+  return getGradebookPublicationReadiness(
+    cells.map((cell, index) => ({
+      assigned: cell.assigned,
+      points: cell.issue ? null : (cell.institutionalPoints ?? cell.points),
+      maxPoints:
+        cell.institutionalPoints === undefined
+          ? activities[index].grading.maxPoints
+          : activities[index].grading.scaleMax,
+      category: activities[index].category,
+    })),
+    context.weights,
+    context.policy,
+  );
 }

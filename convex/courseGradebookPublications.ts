@@ -2,11 +2,11 @@ import {
   paginationOptsValidator,
   paginationResultValidator,
 } from "convex/server";
-import { ConvexError, v, type Infer } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
 import { mutation, internalMutation } from "./functions";
 import { internal } from "./_generated/api";
-import type { Doc, Id } from "./_generated/dataModel";
+import type { Id } from "./_generated/dataModel";
 import { getCurrentUserOrThrow } from "./users";
 import { requireTaskManager } from "./model/courseTaskAccess";
 import { isStudentEnrolled } from "./model/enrollments";
@@ -24,9 +24,10 @@ import {
   finalTotal,
   summarizeFinal,
 } from "./model/gradebookFinalFields";
-import { getGradebookEntries } from "./model/gradebookColumns";
 import {
   getPublicationContext,
+  getPublicationActivities,
+  publicationReadiness,
   publicationContextMatches,
   readPublicationCell,
   latestPublished,
@@ -40,13 +41,9 @@ import {
   gradebookPublicationStatus,
   publicationContext,
 } from "./model/gradebookPublicationFields";
-import { getGradingCategories } from "../lib/grading-weights";
-import {
-  getGradebookPublicationReadiness,
-  GRADEBOOK_CELL_BUDGET,
-  GRADEBOOK_PAGE_SIZE,
-  MAX_GRADEBOOK_ACTIVITIES,
-} from "../lib/gradebook";
+import { getCourseGradebookReport } from "./courseGradebook";
+import { gradebookResponseValidator } from "./model/gradebook";
+import { GRADEBOOK_CELL_BUDGET, GRADEBOOK_PAGE_SIZE } from "../lib/gradebook";
 
 const groupArgs = {
   classId: v.id("classes"),
@@ -104,47 +101,11 @@ export const prepare = mutation({
     if (await activePublication(ctx, classId))
       throw new ConvexError("GRADEBOOK_PUBLICATION_IN_PROGRESS");
     const configuration = await getPublicationContext(ctx, course, groupId);
-    const { tasks, columns } = await getGradebookEntries(
+    const activities = await getPublicationActivities(
       ctx,
-      classId,
-      groupId ?? undefined,
-    );
-    if (tasks.length + columns.length > MAX_GRADEBOOK_ACTIVITIES)
-      throw new ConvexError("GRADEBOOK_COLUMN_LIMIT");
-    if (tasks.length + columns.length === 0)
-      throw new ConvexError("GRADEBOOK_PUBLICATION_EMPTY");
-    const names = new Map(
-      getGradingCategories(configuration.context.weights).map((row) => [
-        row.category,
-        row.name,
-      ]),
-    );
-    const activities: Infer<typeof publicationActivity>[] = [
-      ...tasks.map((task) => ({
-        id: task._id,
-        source: "task" as const,
-        quiz: task.kind === "quiz",
-        title: task.title,
-        startAt: task.availableAt ?? task.releasedAt ?? task._creationTime,
-        dueAt: task.dueAt,
-        category: task.gradingCategory,
-        categoryName: task.gradingCategory
-          ? names.get(task.gradingCategory)
-          : undefined,
-        grading: task.grading!,
-      })),
-      ...columns.map((column) => ({
-        id: column._id,
-        source: "manual" as const,
-        title: column.title,
-        startAt: column.createdAt,
-        category: column.category,
-        categoryName: names.get(column.category),
-        grading: column.grading,
-      })),
-    ];
-    activities.sort(
-      (a, b) => a.startAt - b.startAt || a.id.localeCompare(b.id),
+      course,
+      groupId,
+      configuration.context.weights,
     );
     const previous = await latestPublished(ctx, classId, groupId);
     const cutState = await ensureCutState(ctx, classId, groupId);
@@ -186,6 +147,33 @@ export const prepare = mutation({
       { publicationId, expectedBatch: 0 },
     );
     return publicationId;
+  },
+});
+
+export const getReadiness = query({
+  args: { ...groupArgs, studentIds: v.array(v.id("users")) },
+  returns: gradebookResponseValidator,
+  handler: async (ctx, { classId, groupId, studentIds }) => {
+    const user = await getCurrentUserOrThrow(ctx);
+    const course = await requireTaskManager(ctx, classId, user._id);
+    await getPublicationContext(ctx, course, groupId);
+    if (new Set(studentIds).size !== studentIds.length)
+      throw new ConvexError("INVALID_GRADEBOOK_PAGE");
+    const report = await getCourseGradebookReport(ctx, {
+      classId,
+      groupId,
+      studentIds,
+      pageIndex: 0,
+      now: 0,
+    });
+    if (report.tooManyActivities)
+      throw new ConvexError("GRADEBOOK_COLUMN_LIMIT");
+    if (report.hasNext) throw new ConvexError("INVALID_GRADEBOOK_PAGE");
+    if (report.rows.length !== studentIds.length)
+      throw new ConvexError("INVALID_STUDENT");
+    if (!report.activities.length)
+      throw new ConvexError("GRADEBOOK_PUBLICATION_EMPTY");
+    return report;
   },
 });
 
@@ -478,25 +466,6 @@ export const cancel = mutation({
   },
 });
 
-function readiness(
-  publication: Doc<"courseGradebookPublications">,
-  cells: Infer<typeof publicationCell>[],
-) {
-  return getGradebookPublicationReadiness(
-    cells.map((cell, index) => ({
-      assigned: cell.assigned,
-      points: cell.issue ? null : (cell.institutionalPoints ?? cell.points),
-      maxPoints:
-        cell.institutionalPoints === undefined
-          ? publication.activities[index].grading.maxPoints
-          : publication.activities[index].grading.scaleMax,
-      category: publication.activities[index].category,
-    })),
-    publication.context.weights,
-    publication.context.policy,
-  );
-}
-
 export const processBatch = internalMutation({
   args: batchArgs,
   returns: v.null(),
@@ -572,7 +541,11 @@ export const processBatch = internalMutation({
           break;
       }
       const complete = cells.length === publication.activities.length;
-      const result = readiness(publication, cells);
+      const result = publicationReadiness(
+        publication.activities,
+        cells,
+        publication.context,
+      );
       const fields = {
         publicationId,
         studentId: student._id,
@@ -706,6 +679,13 @@ export const removeUnpublished = internalMutation({
 export const getOverview = query({
   args: groupArgs,
   returns: v.object({
+    cuts: v.array(
+      v.object({
+        groupId: v.union(v.string(), v.null()),
+        publishedAt: v.union(v.number(), v.null()),
+        hasUnpublishedChanges: v.boolean(),
+      }),
+    ),
     publishedCuts: v.number(),
     totalCuts: v.number(),
     publishedAt: v.union(v.number(), v.null()),
@@ -738,8 +718,28 @@ export const getOverview = query({
         ),
       )
     ).filter((row): row is NonNullable<typeof row> => row !== null);
-    const current = states.find((row) => row.groupId === groupId);
+    const rosterRevision =
+      states.find((row) => row.groupId === null)?.rosterRevision ?? 0;
+    const cuts = await Promise.all(
+      [...new Set([...groupIds, groupId])].map(async (id) => {
+        const official =
+          id === groupId ? published : await latestPublished(ctx, classId, id);
+        const current = states.find((row) => row.groupId === id);
+        return {
+          groupId: id,
+          publishedAt: official?.publishedAt ?? null,
+          hasUnpublishedChanges: Boolean(
+            official &&
+              ((official.sourceRevision ?? 0) !==
+                (current?.sourceRevision ?? 0) ||
+                (official.rosterRevision ?? 0) !== rosterRevision ||
+                !(await publicationContextMatches(ctx, course, official))),
+          ),
+        };
+      }),
+    );
     return {
+      cuts,
       publishedCuts: states.filter(
         (row) =>
           row.publicationId &&
@@ -748,14 +748,8 @@ export const getOverview = query({
       ).length,
       totalCuts: groupIds.size,
       publishedAt: published?.publishedAt ?? null,
-      hasUnpublishedChanges: Boolean(
-        published &&
-          ((published.sourceRevision ?? 0) !== (current?.sourceRevision ?? 0) ||
-            (published.rosterRevision ?? 0) !==
-              (states.find((row) => row.groupId === null)?.rosterRevision ??
-                0) ||
-            !(await publicationContextMatches(ctx, course, published))),
-      ),
+      hasUnpublishedChanges: cuts.find((cut) => cut.groupId === groupId)!
+        .hasUnpublishedChanges,
       final: final ? summarizeFinal(final) : null,
       finalPublished: finalPublished ? summarizeFinal(finalPublished) : null,
     };

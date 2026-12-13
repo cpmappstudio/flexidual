@@ -1,9 +1,10 @@
 {
   "gradebook": {
     "manual": {
+      "unsavedDrafts": "Há notas não salvas em outras páginas. Salve ou descarte as edições antes de publicar.",
+      "pendingChanges": "Corrija as notas inválidas e aguarde o salvamento das alterações antes de continuar.",
       "pending": "Nota pendente",
       "noComment": "Sem comentário",
-      "provisionalHint": "Notas pendentes não são zero. Categorias sem notas são excluídas e os pesos disponíveis são redistribuídos.",
       "create": "Adicionar nota",
       "edit": "Editar nota",
       "name": "Nome",
@@ -46,13 +47,13 @@
     "notAssigned": "Não atribuída a este estudante",
     "needsReview": "Requer revisão",
     "provisional": "Provisório",
-    "provisionalHint": "Usa apenas notas publicadas. As pendentes não são zero; categorias sem notas publicadas são excluídas e os pesos disponíveis são redistribuídos.",
+    "provisionalHint": "Usa as últimas revisões salvas. As notas pendentes não são zero; as categorias sem notas são excluídas e os pesos disponíveis são redistribuídos.",
     "noActivities": "Não há atividades avaliáveis neste agrupador.",
     "tooManyActivities": "Esta visualização aceita até {max} atividades avaliáveis por agrupador. Nenhum total parcial é exibido.",
     "totalUnavailable": {
-      "empty": "Sem notas publicadas que contribuam para o total",
+      "empty": "Sem notas que contribuam para o total",
       "weights": "Os pesos das categorias não estão configurados",
-      "uncategorized": "Há uma nota publicada sem categoria de avaliação configurada",
+      "uncategorized": "Uma nota não tem categoria de avaliação configurada",
       "invalid": "Os dados de avaliação não podem ser agregados com segurança"
     },
     "teacher": {
@@ -65,6 +66,11 @@
       "final": "Nota final do período"
     },
     "publication": {
+      "missingGrades": "{count, plural, one {Falta # nota.} other {Faltam # notas.}}",
+      "otherBlockers": "Revise as notas e os pesos das categorias.",
+      "confirmTitle": "Publicar · {group}",
+      "notifyStudents": "Os estudantes serão notificados.",
+      "notYetAvailable": "As atividades ainda não estão disponíveis.",
       "open": "Publicar corte",
       "publish": "Publicar corte",
       "publishedAt": "Publicado em {date}",
@@ -90,7 +96,6 @@
       "update": "Atualizar corte",
       "updateFinal": "Atualizar corte e nota final",
       "reviewTitle": "Revisar notas · {group}",
-      "reviewChanges": "Revisar alterações",
       "reviewImpact": "Revisar impacto atualizado",
       "checking": "Verificando as notas de todo o curso…",
       "refresh": "Verificar notas novamente",
@@ -118,6 +123,7 @@
       "retryFinal": "Tentar cálculo novamente",
       "resolveFinal": "Revisar corte afetado"
     },
+    "notYetAvailable": "Ainda não disponível",
     "notAssignedShort": "Não atribuída"
   },
   "courseQuizzes": {

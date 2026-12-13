@@ -20,12 +20,7 @@ const mock = vi.hoisted(() => ({
   prepare: vi.fn(),
   publish: vi.fn(),
   cancel: vi.fn(),
-  review: vi.fn(() => true),
   group: vi.fn(),
-  loadMore: vi.fn(),
-  results: [] as FunctionReturnType<
-    typeof api.courseGradebookPublications.getResults
-  >["page"],
 }));
 vi.mock("convex/react", () => ({
   useQuery: () => mock.state,
@@ -35,11 +30,6 @@ vi.mock("convex/react", () => ({
       : getFunctionName(ref).endsWith(":publish")
         ? mock.publish
         : mock.cancel,
-  usePaginatedQuery: () => ({
-    results: mock.results,
-    status: "CanLoadMore",
-    loadMore: mock.loadMore,
-  }),
 }));
 const classId = "course" as Id<"classes">;
 const publication = {
@@ -83,7 +73,6 @@ function element(onClose = vi.fn()) {
         groupId="first"
         groupName="First"
         onClose={onClose}
-        onReview={mock.review}
         onGroupChange={mock.group}
       />
     </NextIntlClientProvider>
@@ -107,10 +96,8 @@ beforeEach(() => {
     final: null,
     reviewValid: false,
   };
-  mock.results = [];
   mock.prepare.mockResolvedValue(publication._id);
   mock.publish.mockResolvedValue("published");
-  mock.review.mockReturnValue(true);
 });
 afterEach(cleanup);
 test("opening automatically checks grades once and never publishes without the final action", async () => {
@@ -133,7 +120,7 @@ test("one explicit action publishes the reviewed cut without opening a second di
   expect(mock.publish).not.toHaveBeenCalled();
   expect(
     screen.getByText(
-      "Publish First for all 30 students, including their activity grades.",
+      /Publish First for all 30 students, including their activity grades/,
     ),
   ).toBeTruthy();
   fireEvent.click(screen.getAllByRole("button", { name: "Publish cut" })[0]);
@@ -146,7 +133,7 @@ test("one explicit action publishes the reviewed cut without opening a second di
   expect(close).toHaveBeenCalled();
   expect(screen.queryByRole("alertdialog")).toBeNull();
 });
-test("blocked reviews link directly to the pending student's activity and offer no publication action", async () => {
+test("a cut that becomes blocked shows a concise status without the old matrix", async () => {
   mock.state = {
     latest: { ...publication, status: "blocked", blockedStudents: 1 },
     active: null,
@@ -154,48 +141,14 @@ test("blocked reviews link directly to the pending student's activity and offer 
     final: null,
     reviewValid: false,
   };
-  const cell = {
-    activityId: publication.activities[0].id,
-    assigned: true,
-    points: null,
-    version: 0,
-    issue: "pending" as const,
-  };
-  mock.results = [
-    {
-      _id: "row" as Id<"courseGradebookPublicationResults">,
-      _creationTime: 1,
-      publicationId: publication._id,
-      studentId: "ana" as Id<"users">,
-      studentName: "Ana",
-      complete: true,
-      canPublish: false,
-      total: {
-        percentage: null,
-        grade: null,
-        provisional: true,
-        reason: "empty",
-      },
-      cells: [cell],
-    },
-  ];
   render(element());
-  await waitFor(() =>
-    expect(
-      screen.getByRole("button", { name: "Attendance: Grade pending" }),
-    ).toBeTruthy(),
-  );
+  expect(screen.queryByRole("table")).toBeNull();
   expect(screen.queryByRole("button", { name: "Publish cut" })).toBeNull();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Attendance: Grade pending" }),
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toContain(
+      "1 student requires attention",
+    ),
   );
-  expect(mock.review).toHaveBeenCalledWith({
-    activity: publication.activities[0],
-    cell,
-    studentId: "ana",
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Show more students" }));
-  expect(mock.loadMore).toHaveBeenCalledWith(25);
 });
 test("changed data keeps the review open with an actionable error", async () => {
   ready();

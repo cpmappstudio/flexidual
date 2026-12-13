@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { gradingWeightsValidator } from "./gradingWeights";
 import {
   gradingPolicyValidator,
   gradingConfigurationValidator,
@@ -28,6 +29,31 @@ export const gradebookTotalValidator = v.object({
   ),
 });
 
+export const gradebookScoreValidator = v.object({
+  points: v.union(v.number(), v.null()),
+  comment: v.optional(v.string()),
+  assigned: v.boolean(),
+  hasDraft: v.boolean(),
+  needsReview: v.boolean(),
+  issue: v.optional(v.string()),
+  availableAt: v.optional(v.number()),
+  version: v.optional(v.number()),
+});
+
+export const gradebookCellRequest = v.object({
+  studentId: v.id("users"),
+  activityId: v.union(v.id("courseTasks"), v.id("courseGradebookColumns")),
+});
+export const gradebookCellValidator = gradebookCellRequest.extend({
+  score: gradebookScoreValidator,
+  contribution: v.object({
+    category: v.optional(v.string()),
+    points: v.union(v.number(), v.null()),
+    maxPoints: v.number(),
+    assigned: v.boolean(),
+  }),
+});
+
 export const gradebookResponseValidator = v.object({
   groups: v.array(v.object({ id: v.string(), name: v.string() })),
   groupId: v.union(v.string(), v.null()),
@@ -35,13 +61,16 @@ export const gradebookResponseValidator = v.object({
   ungroupedAvailable: v.boolean(),
   timeZone: v.string(),
   policy: gradingPolicyValidator,
-  manualPreview: v.optional(v.literal(true)),
+  weights: v.union(gradingWeightsValidator, v.null()),
+  cellBatches: v.array(v.array(gradebookCellRequest)),
+  cells: v.array(gradebookCellValidator),
   activities: v.array(
     v.union(
       v.object({
         ...activityFields,
         id: v.id("courseTasks"),
         quiz: v.boolean(),
+        released: v.boolean(),
       }),
       v.object({
         ...activityFields,
@@ -56,18 +85,7 @@ export const gradebookResponseValidator = v.object({
   rows: v.array(
     v.object({
       studentId: v.id("users"),
-      scores: v.record(
-        v.string(),
-        v.object({
-          points: v.union(v.number(), v.null()),
-          comment: v.optional(v.string()),
-          assigned: v.boolean(),
-          hasDraft: v.boolean(),
-          needsReview: v.boolean(),
-          availableAt: v.optional(v.number()),
-          version: v.optional(v.number()),
-        }),
-      ),
+      scores: v.record(v.string(), gradebookScoreValidator),
       total: gradebookTotalValidator,
     }),
   ),

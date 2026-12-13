@@ -1,9 +1,10 @@
 {
   "gradebook": {
     "manual": {
+      "unsavedDrafts": "Some grades on other pages have unsaved edits. Save or discard them before publishing.",
+      "pendingChanges": "Correct invalid grades and wait for changes to save before continuing.",
       "pending": "Pending grade",
       "noComment": "No comment",
-      "provisionalHint": "Pending grades are not zero. Categories without contributing grades are excluded and the available weights are redistributed.",
       "create": "Add grade",
       "edit": "Edit grade",
       "name": "Name",
@@ -46,13 +47,13 @@
     "notAssigned": "Not assigned to this student",
     "needsReview": "Needs review",
     "provisional": "Provisional",
-    "provisionalHint": "Uses published grades only. Missing grades are not zero; categories with no published grades are excluded and the available weights are redistributed.",
+    "provisionalHint": "Uses the latest saved reviews. Pending grades are not zero; categories without contributing grades are excluded and the available weights are redistributed.",
     "noActivities": "There are no gradable activities in this group.",
     "tooManyActivities": "This view supports up to {max} gradable activities per group. No partial total is shown.",
     "totalUnavailable": {
-      "empty": "No contributing published grades",
+      "empty": "No contributing grades",
       "weights": "Evaluation category weights are not configured",
-      "uncategorized": "A published grade has no configured evaluation category",
+      "uncategorized": "A grade has no configured evaluation category",
       "invalid": "The grading data cannot be aggregated safely"
     },
     "teacher": {
@@ -65,6 +66,11 @@
       "final": "Final grade"
     },
     "publication": {
+      "notYetAvailable": "Activities are not available yet.",
+      "missingGrades": "{count, plural, one {# grade remaining.} other {# grades remaining.}}",
+      "otherBlockers": "Review grades and category weights.",
+      "confirmTitle": "Publish · {group}",
+      "notifyStudents": "Students will be notified.",
       "open": "Publish cut",
       "publish": "Publish cut",
       "publishedAt": "Published {date}",
@@ -90,7 +96,6 @@
       "update": "Update cut",
       "updateFinal": "Update cut and final grade",
       "reviewTitle": "Review grades · {group}",
-      "reviewChanges": "Review changes",
       "reviewImpact": "Review updated impact",
       "checking": "Checking grades for the entire course…",
       "refresh": "Check grades again",
@@ -107,7 +112,6 @@
       "changed": "Unpublished changes",
       "published": "Published",
       "unpublished": "Not published",
-      "periodProgress": "Period · {published} of {total} cuts published",
       "updatingFinal": "Updating final grade…",
       "calculatingFinal": "Calculating final grade…",
       "viewFinal": "View final grade",
@@ -118,6 +122,7 @@
       "retryFinal": "Retry calculation",
       "resolveFinal": "Review affected cut"
     },
+    "notYetAvailable": "Not yet available",
     "notAssignedShort": "Not assigned"
   },
   "courseQuizzes": {

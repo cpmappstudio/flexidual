@@ -3,6 +3,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -28,13 +29,34 @@ type ReviewProps = {
   onClose: () => void;
 };
 
+const auth = vi.hoisted(() => ({ userId: "teacher-a" }));
+vi.mock("@clerk/nextjs", () => ({ useAuth: () => auth }));
 const state = vi.hoisted(() => ({
   students: [] as Student[] | undefined,
   reports: {} as Record<string, Report | undefined>,
   queries: vi.fn(),
+  readiness: null as
+    | {
+        studentId: Id<"users">;
+        canPublish: boolean;
+        issues: { activityId: string; issue?: string }[];
+      }[]
+    | Error
+    | undefined
+    | null,
+  overview: undefined as
+    | FunctionReturnType<typeof api.courseGradebookPublications.getOverview>
+    | undefined,
   reviews: vi.fn(),
   columns: vi.fn(),
-  manualReviews: vi.fn(),
+  saveGrade: vi.fn(),
+  warning: vi.fn(),
+}));
+vi.mock("sonner", () => ({ toast: { warning: state.warning } }));
+vi.mock("@/components/teaching/classes/course-gradebook-publication", () => ({
+  CourseGradebookPublication: () => (
+    <div role="dialog" aria-label="Publish confirmation" />
+  ),
 }));
 vi.mock("@/components/teaching/classes/course-gradebook-column-dialog", () => ({
   CourseGradebookColumnDialog: (props: {
@@ -43,15 +65,6 @@ vi.mock("@/components/teaching/classes/course-gradebook-column-dialog", () => ({
   }) => {
     state.columns(props);
     return <div role="dialog" aria-label="Manual column" />;
-  },
-}));
-vi.mock("@/components/teaching/classes/course-gradebook-grade-dialog", () => ({
-  CourseGradebookGradeDialog: (props: {
-    studentId: Id<"users">;
-    column: { id: Id<"courseGradebookColumns"> };
-  }) => {
-    state.manualReviews(props);
-    return <div role="dialog" aria-label="Manual grade" />;
   },
 }));
 vi.mock("@/components/teaching/classes/course-task-detail", () => ({
@@ -65,25 +78,71 @@ vi.mock("@/components/teaching/classes/course-task-detail", () => ({
     );
   },
 }));
+vi.mock("@/hooks/use-gradebook-readiness", () => ({
+  useGradebookReadiness: (args: {
+    studentIds: Id<"users">[];
+    classId: Id<"classes">;
+    groupId: string | null;
+    activityCount: number;
+    enabled: boolean;
+  }) => {
+    const size = Math.max(
+      1,
+      Math.min(25, Math.floor(200 / Math.max(1, args.activityCount))),
+    );
+    if (args.enabled)
+      for (let offset = 0; offset < args.studentIds.length; offset += size)
+        state.queries("courseGradebookPublications:getReadiness", {
+          ...args,
+          studentIds: [...args.studentIds].sort().slice(offset, offset + size),
+        });
+    const result =
+      state.readiness === null
+        ? args.studentIds.map((studentId) => ({
+            studentId,
+            canPublish: true,
+            issues: [],
+          }))
+        : state.readiness;
+    const rows = Array.isArray(result) ? result : [];
+    return {
+      rows,
+      error: result instanceof Error ? result : undefined,
+      loading: result === undefined,
+      ready:
+        args.enabled &&
+        result !== undefined &&
+        !(result instanceof Error) &&
+        rows.length > 0 &&
+        rows.every((r) => r.canPublish),
+    };
+  },
+}));
 vi.mock("convex/react", () => ({
-  useMutation: () => vi.fn(),
+  useQueries: () => ({}),
+  useMutation: (reference: Parameters<typeof getFunctionName>[0]) =>
+    getFunctionName(reference) === "courseGradebookColumns:saveGrade"
+      ? state.saveGrade
+      : vi.fn(),
   useQuery: (
     reference: Parameters<typeof getFunctionName>[0],
     args: unknown,
   ) => {
     const name = getFunctionName(reference);
     state.queries(name, args);
-    if (name === "courseGradebookPublications:getOverview")
-      return args === "skip"
-        ? undefined
-        : {
-            publishedCuts: 0,
-            totalCuts: 2,
-            publishedAt: null,
-            hasUnpublishedChanges: false,
-            final: null,
-            finalPublished: null,
-          };
+    if (name === "courseGradebookColumns:get" && args === "skip")
+      return undefined;
+    if (name === "courseGradebookPublications:getOverview") {
+      if (args === "skip" || !state.overview) return undefined;
+      const current = state.overview.cuts.find(
+        (cut) => cut.groupId === (args as { groupId: string | null }).groupId,
+      );
+      return {
+        ...state.overview,
+        publishedAt: current?.publishedAt ?? null,
+        hasUnpublishedChanges: current?.hasUnpublishedChanges ?? false,
+      };
+    }
     if (name === "classes:getStudents") return state.students;
     if (name === "courseGradebook:get") {
       if (args === "skip") return undefined;
@@ -108,6 +167,12 @@ vi.mock("convex/react", () => ({
   },
 }));
 
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { gradebookEditsSaved } from "@/components/teaching/classes/course-gradebook-edits";
+import { useRef, useState } from "react";
+import NextLink from "next/link";
+import { RouterContext } from "next/dist/shared/lib/router-context.shared-runtime";
+import type { NextRouter } from "next/router";
 import { CourseGradebook } from "@/components/teaching/classes/course-gradebook";
 
 const classId = "course" as Id<"classes">;
@@ -149,6 +214,8 @@ function studentRecord(_id: Id<"users">, fullName: string): Student {
 }
 
 beforeEach(() => {
+  sessionStorage.clear();
+  auth.userId = "teacher-a";
   state.students = [studentRecord(zoeId, "Zoe"), studentRecord(anaId, "Ana")];
   const pending = {
     points: null,
@@ -166,11 +233,15 @@ beforeEach(() => {
     ungroupedAvailable: true,
     timeZone: "America/Bogota",
     policy: { ...DEFAULT_GRADING_POLICY, scaleMax: 5 },
+    weights: [{ category: "assignment", weightBps: 10000 }],
+    cells: [],
+    cellBatches: [],
     activities: [
       {
         id: assignmentId,
         title: "Fractions",
         quiz: false,
+        released: true,
         category: "assignment",
         startAt: Date.UTC(2027, 0, 1, 12),
         dueAt: Date.UTC(2027, 0, 3, 2),
@@ -181,6 +252,7 @@ beforeEach(() => {
         id: quizId,
         title: "Decimals quiz",
         quiz: true,
+        released: true,
         category: "quiz",
         startAt: Date.UTC(2027, 0, 2, 12),
         dueAt: Date.UTC(2027, 0, 4, 22),
@@ -233,10 +305,25 @@ beforeEach(() => {
     second: { ...noActivities, groupId: "second" },
     ungrouped: { ...noActivities, groupId: null },
   };
+  state.readiness = null;
+  state.overview = {
+    cuts: [
+      { groupId: "first", publishedAt: null, hasUnpublishedChanges: false },
+      { groupId: "second", publishedAt: null, hasUnpublishedChanges: false },
+      { groupId: null, publishedAt: null, hasUnpublishedChanges: false },
+    ],
+    publishedCuts: 0,
+    totalCuts: 2,
+    publishedAt: null,
+    hasUnpublishedChanges: false,
+    final: null,
+    finalPublished: null,
+  };
   state.queries.mockClear();
   state.reviews.mockClear();
   state.columns.mockClear();
-  state.manualReviews.mockClear();
+  state.saveGrade.mockReset();
+  state.warning.mockClear();
 });
 afterEach(cleanup);
 
@@ -257,18 +344,16 @@ test("the shared table groups the total and activity columns beneath two native 
     table
       .getByRole("columnheader", { name: /^Fractions/ })
       .getAttribute("colspan"),
-  ).toBe("2");
+  ).toBe("1");
   expect(table.getByRole("columnheader", { name: "Score" })).toBeTruthy();
   expect(table.getByRole("columnheader", { name: "Grade (/5)" })).toBeTruthy();
   expect(table.getByRole("columnheader", { name: "/100" })).toBeTruthy();
   expect(table.getByRole("columnheader", { name: "/10" })).toBeTruthy();
-  expect(table.getAllByRole("columnheader", { name: "Comment" })).toHaveLength(
-    2,
-  );
+  expect(table.queryByRole("columnheader", { name: "Comment" })).toBeNull();
   expect(
     studentRows().map((row) => within(row).getAllByRole("cell")[0].textContent),
   ).toEqual(["Ana", "Zoe"]);
-  expect(within(studentRows()[0]).getAllByRole("cell")).toHaveLength(7);
+  expect(within(studentRows()[0]).getAllByRole("cell")).toHaveLength(5);
   expect(within(studentRows()[0]).getByText("40%")).toBeTruthy();
   expect(within(studentRows()[0]).getByText("2")).toBeTruthy();
   expect(screen.queryByRole("textbox")).toBeNull();
@@ -278,6 +363,7 @@ test("the shared table groups the total and activity columns beneath two native 
       "classes:getStudents",
       "courseGradebook:get",
       "courseGradebookPublications:getOverview",
+      "courseGradebookPublications:getReadiness",
     ]),
   );
   expect(state.reviews).not.toHaveBeenCalled();
@@ -348,7 +434,7 @@ test("an empty roster retains activity headers and the shared empty state", () =
   state.students = [];
   render(gradebook());
   const empty = screen.getByRole("cell", { name: messages.class.noStudents });
-  expect(empty.getAttribute("colspan")).toBe("7");
+  expect(empty.getAttribute("colspan")).toBe("5");
   expect(screen.getByRole("columnheader", { name: /^Fractions/ })).toBeTruthy();
 });
 
@@ -410,14 +496,88 @@ test("a real zero remains clickable, while an unassigned activity has no review 
   ).toBeTruthy();
 });
 
-test("published comments open separately from the score review", async () => {
+test("comments are absent from the table and remain accessible through the activity review", () => {
   render(gradebook());
+  expect(screen.queryByText("Published feedback")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Comment for Ana · Fractions" }),
+  ).toBeNull();
   fireEvent.click(
-    screen.getByRole("button", { name: "Comment for Ana · Fractions" }),
+    screen.getByRole("button", { name: "Review Fractions for Ana" }),
   );
-  expect(await screen.findByText("Published feedback")).toBeTruthy();
-  expect(state.reviews).not.toHaveBeenCalled();
+  expect(screen.getByRole("dialog", { name: "Activity review" })).toBeTruthy();
 });
+
+test("unreleased activities explain availability instead of assignment or grading configuration", () => {
+  const report = state.reports.first!;
+  report.activities = report.activities.map((activity) => ({
+    ...activity,
+    released: false,
+  }));
+  for (const row of report.rows) {
+    for (const score of Object.values(row.scores)) score.assigned = false;
+    row.total = emptyTotal;
+  }
+  state.readiness = report.rows.map(({ studentId }) => ({
+    studentId,
+    canPublish: false,
+    issues: [],
+  }));
+  render(gradebook());
+  expect(screen.getAllByText(messages.gradebook.notYetAvailable)).toHaveLength(
+    4,
+  );
+  expect(
+    screen.getByText(messages.gradebook.publication.notYetAvailable),
+  ).toBeTruthy();
+  expect(screen.queryByText(messages.gradebook.notAssignedShort)).toBeNull();
+  expect(
+    screen.queryByText(messages.gradebook.publication.otherBlockers),
+  ).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Review .+ for / })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Publish cut" })).toBeNull();
+});
+
+test("a scheduled activity does not mask grading blockers in released activities", () => {
+  const report = state.reports.first!;
+  report.activities[1] = { ...report.activities[1], released: false };
+  state.readiness = report.rows.map(({ studentId }) => ({
+    studentId,
+    canPublish: false,
+    issues: [],
+  }));
+  render(gradebook());
+  expect(
+    screen.getByText(messages.gradebook.publication.otherBlockers),
+  ).toBeTruthy();
+  expect(
+    screen.queryByText(messages.gradebook.publication.notYetAvailable),
+  ).toBeNull();
+});
+
+test.each([false, true])(
+  "pending %s activities have a visible review button",
+  (quiz) => {
+    state.reports.first!.activities[0].quiz = quiz;
+    render(gradebook());
+    const pending = screen.getByRole("button", {
+      name: "Review Fractions for Zoe",
+    });
+    expect(pending.textContent).toBe("Pending");
+    expect(pending.getAttribute("data-variant")).toBe("link");
+    expect(pending.getAttribute("data-size")).toBe("sm");
+    expect(pending.classList.contains("w-auto")).toBe(true);
+    expect(pending.querySelector("svg")).toBeNull();
+    expect(pending.classList.contains("cursor-pointer")).toBe(true);
+    expect(screen.queryByText("Pending grade")).toBeNull();
+    fireEvent.click(pending);
+    expect(state.reviews.mock.lastCall?.[0]).toMatchObject({
+      taskId: assignmentId,
+      studentId: zoeId,
+      quiz,
+    });
+  },
+);
 
 test("server updates refresh visible scores and totals without remounting the gradebook", () => {
   const view = render(gradebook());
@@ -448,7 +608,7 @@ test("server updates refresh visible scores and totals without remounting the gr
 test("group selection requests its own matrix and resets student pagination", () => {
   render(gradebook());
   fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
-  fireEvent.click(screen.getByRole("option", { name: "Second term" }));
+  fireEvent.click(screen.getByRole("option", { name: /^Second term/ }));
   expect(state.queries).toHaveBeenCalledWith(
     "courseGradebook:get",
     expect.objectContaining({ groupId: "second", pageIndex: 0 }),
@@ -496,6 +656,7 @@ test("the existing server pagination requests only the visible student matrix", 
       "classes:getStudents",
       "courseGradebook:get",
       "courseGradebookPublications:getOverview",
+      "courseGradebookPublications:getReadiness",
     ]),
   );
 });
@@ -503,7 +664,7 @@ test("the existing server pagination requests only the visible student matrix", 
 test("plus opens the column form with the group currently displayed", () => {
   render(gradebook());
   fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
-  fireEvent.click(screen.getByRole("option", { name: "Second term" }));
+  fireEvent.click(screen.getByRole("option", { name: /^Second term/ }));
   fireEvent.click(screen.getByRole("button", { name: messages.gradebook.add }));
   expect(screen.getByRole("dialog", { name: "Manual column" })).toBeTruthy();
   expect(state.columns.mock.lastCall?.[0]).toMatchObject({
@@ -512,9 +673,8 @@ test("plus opens the column form with the group currently displayed", () => {
   });
 });
 
-test("a custom manual column renders its name and opens the grade editor instead of a task review", () => {
+function addManualColumn(points: number | null = null) {
   const id = "manual-note" as Id<"courseGradebookColumns">;
-  state.reports.first!.manualPreview = true;
   state.reports.first!.activities.push({
     id,
     manual: true,
@@ -530,21 +690,562 @@ test("a custom manual column renders its name and opens the grade editor instead
   });
   for (const row of state.reports.first!.rows)
     row.scores[id] = {
-      points: null,
+      points,
       version: 0,
       assigned: true,
       hasDraft: false,
       needsReview: false,
     };
+  return id;
+}
+
+test("a custom manual column renders an inline input for each student without comment columns", () => {
+  const id = addManualColumn();
+  state.readiness = [
+    {
+      studentId: anaId,
+      canPublish: false,
+      issues: [{ activityId: id, issue: "pending" }],
+    },
+    { studentId: zoeId, canPublish: true, issues: [] },
+  ];
   render(gradebook());
+  expect(
+    screen.getByRole("table").querySelector("tbody [class*='bg-warning/']"),
+  ).toBeNull();
   expect(screen.getByText("Participation category")).toBeTruthy();
-  fireEvent.click(
-    screen.getByRole("button", { name: /Review Participation.*Ana/ }),
-  );
-  expect(screen.getByRole("dialog", { name: "Manual grade" })).toBeTruthy();
-  expect(state.manualReviews.mock.lastCall?.[0]).toMatchObject({
-    studentId: anaId,
-    column: { id, maxPoints: 20 },
-  });
+  const input = screen.getByRole("spinbutton", { name: /Participation · Ana/ });
+  expect(input.getAttribute("max")).toBe("20");
+  expect(input.getAttribute("step")).toBe("0.01");
+  expect(screen.getAllByRole("spinbutton")).toHaveLength(2);
+  expect(screen.queryByRole("columnheader", { name: "Comment" })).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
   expect(state.reviews).not.toHaveBeenCalled();
+});
+
+test("publication stays hidden while checking, on errors, or until its official state is known", () => {
+  state.readiness = undefined;
+  const view = render(gradebook());
+  const publish = () =>
+    screen.queryByRole("button", { name: messages.gradebook.publication.open });
+  expect(publish()).toBeNull();
+  expect(
+    screen.getByText(messages.gradebook.publication.checking),
+  ).toBeTruthy();
+  state.readiness = new Error("offline");
+  view.rerender(gradebook());
+  expect(publish()).toBeNull();
+  expect(
+    screen.queryByText(messages.gradebook.publication.checking),
+  ).toBeNull();
+  const overview = state.overview;
+  state.readiness = null;
+  state.overview = undefined;
+  view.rerender(gradebook());
+  expect(publish()).toBeNull();
+  state.overview = overview;
+  view.rerender(gradebook());
+  expect(publish()).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("missing grades show only their count and publication appears automatically when all are valid", () => {
+  state.readiness = [
+    { studentId: anaId, canPublish: true, issues: [] },
+    {
+      studentId: zoeId,
+      canPublish: false,
+      issues: [{ activityId: assignmentId, issue: "pending" }],
+    },
+  ];
+  const view = render(gradebook());
+  expect(screen.getByText("1 grade remaining.")).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: messages.gradebook.publication.open }),
+  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "View pending" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
+  expect(studentRows()).toHaveLength(2);
+  const requests = state.queries.mock.calls.filter(
+    ([name]) => name === "courseGradebook:get",
+  );
+  expect(
+    requests.every(
+      ([, args]) =>
+        Array.isArray(args.studentIds) && args.studentIds.length === 2,
+    ),
+  ).toBe(true);
+  state.readiness = null;
+  view.rerender(gradebook());
+  expect(screen.queryByText("1 grade remaining.")).toBeNull();
+  expect(
+    (
+      screen.getByRole("button", {
+        name: messages.gradebook.publication.open,
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(false);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test.each(["quiz_incomplete", "submission_changed", "invalid"] as const)(
+  "invalid or unreviewed grades still hide publication: %s",
+  (issue) => {
+    state.readiness = [
+      {
+        studentId: anaId,
+        canPublish: false,
+        issues: [{ activityId: quizId, issue }],
+      },
+      { studentId: zoeId, canPublish: true, issues: [] },
+    ];
+    render(gradebook());
+    expect(
+      screen.queryByRole("button", {
+        name: messages.gradebook.publication.open,
+      }),
+    ).toBeNull();
+    expect(
+      screen.getByText(
+        issue === "invalid"
+          ? messages.gradebook.publication.otherBlockers
+          : "1 grade remaining.",
+      ),
+    ).toBeTruthy();
+  },
+);
+
+test("readiness includes students beyond the visible page without filtering the roster", () => {
+  const roster = Array.from({ length: 31 }, (_, index) =>
+    studentRecord(
+      `id-${index}` as Id<"users">,
+      `Student ${String(index).padStart(2, "0")}`,
+    ),
+  );
+  state.students = roster;
+  state.reports.first!.rows = roster.map((student) => ({
+    studentId: student._id,
+    total: emptyTotal,
+    scores: {
+      [assignmentId]: {
+        points: null,
+        assigned: true,
+        hasDraft: false,
+        needsReview: false,
+      },
+    },
+  }));
+  state.readiness = roster.map((student, index) => ({
+    studentId: student._id,
+    canPublish: index !== 30,
+    issues:
+      index === 30 ? [{ activityId: assignmentId, issue: "pending" }] : [],
+  }));
+  const view = render(gradebook());
+  expect(screen.queryByText("Student 30")).toBeNull();
+  expect(screen.getByText("1 grade remaining.")).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: messages.gradebook.publication.open }),
+  ).toBeNull();
+  expect(studentRows()).toHaveLength(25);
+  state.readiness = null;
+  view.rerender(gradebook());
+  expect(
+    screen.getByRole("button", { name: messages.gradebook.publication.open }),
+  ).toBeTruthy();
+});
+
+test("a published cut has no action until saved corrections are complete and valid", () => {
+  state.overview!.cuts[0] = {
+    groupId: "first",
+    publishedAt: 1,
+    hasUnpublishedChanges: false,
+  };
+  const view = render(gradebook());
+  expect(
+    screen.queryByRole("button", { name: messages.gradebook.publication.open }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("button", {
+      name: messages.gradebook.publication.update,
+    }),
+  ).toBeNull();
+  state.overview!.cuts[0].hasUnpublishedChanges = true;
+  state.readiness = [
+    {
+      studentId: anaId,
+      canPublish: false,
+      issues: [{ activityId: assignmentId, issue: "pending" }],
+    },
+    { studentId: zoeId, canPublish: true, issues: [] },
+  ];
+  view.rerender(gradebook());
+  expect(
+    screen.queryByRole("button", {
+      name: messages.gradebook.publication.update,
+    }),
+  ).toBeNull();
+  state.readiness = null;
+  view.rerender(gradebook());
+  expect(
+    screen.getByRole("button", { name: messages.gradebook.publication.update }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  state.overview!.cuts[0].hasUnpublishedChanges = false;
+  view.rerender(gradebook());
+  expect(
+    screen.queryByRole("button", {
+      name: messages.gradebook.publication.update,
+    }),
+  ).toBeNull();
+});
+
+test("cut publication statuses live inside the selector and preserve the publication action hierarchy", () => {
+  state.overview!.cuts[0] = {
+    groupId: "first",
+    publishedAt: 1,
+    hasUnpublishedChanges: true,
+  };
+  state.overview!.cuts[1] = {
+    groupId: "second",
+    publishedAt: 2,
+    hasUnpublishedChanges: false,
+  };
+  render(gradebook());
+  expect(
+    screen
+      .getByRole("heading", { name: messages.gradebook.teacher.title })
+      .classList.contains("sr-only"),
+  ).toBe(true);
+  expect(
+    within(screen.getByRole("combobox")).getByText(
+      messages.gradebook.workflow.changed,
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText(/cuts published/)).toBeNull();
+  expect(screen.queryByText(/Published Jan/)).toBeNull();
+  expect(
+    screen
+      .getByRole("button", { name: messages.gradebook.add })
+      .getAttribute("data-variant"),
+  ).toBe("outline");
+  expect(
+    screen
+      .getByRole("button", {
+        name: messages.gradebook.publication.update,
+      })
+      .getAttribute("data-variant"),
+  ).toBe("default");
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+  expect(
+    within(screen.getByRole("option", { name: /^First term/ })).getByText(
+      messages.gradebook.workflow.changed,
+    ),
+  ).toBeTruthy();
+  const second = screen.getByRole("option", { name: /^Second term/ });
+  expect(second.classList.contains("focus:bg-muted")).toBe(true);
+  expect(second.classList.contains("focus:bg-accent")).toBe(false);
+  expect(
+    within(second).getByText(messages.gradebook.workflow.published),
+  ).toBeTruthy();
+  fireEvent.click(second);
+  expect(
+    within(screen.getByRole("combobox")).getByText(
+      messages.gradebook.workflow.published,
+    ),
+  ).toBeTruthy();
+});
+
+test("invalid inline edits block publication, cut changes and sorting without losing the value", () => {
+  addManualColumn(10);
+  render(gradebook());
+  const input = screen.getAllByRole("spinbutton")[0] as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "999" } });
+  const publish = screen.getByRole("button", {
+    name: messages.gradebook.publication.open,
+  });
+  fireEvent.blur(input, { relatedTarget: publish });
+  fireEvent.click(publish);
+  expect(
+    screen.queryByRole("dialog", { name: "Publish confirmation" }),
+  ).toBeNull();
+  expect(state.warning).toHaveBeenCalledWith(
+    messages.gradebook.manual.pendingChanges,
+  );
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+  fireEvent.click(screen.getByRole("option", { name: /^Second term/ }));
+  expect(screen.getByRole("combobox").textContent).toContain("First term");
+  fireEvent.click(screen.getByRole("button", { name: "Student" }));
+  expect(studentRows()[0].textContent).toContain("Ana");
+  expect(input.value).toBe("999");
+  expect(state.saveGrade).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "10" } });
+  fireEvent.click(publish);
+  expect(
+    screen.getByRole("dialog", { name: "Publish confirmation" }),
+  ).toBeTruthy();
+});
+
+test("pagination cannot discard an invalid inline grade", () => {
+  addManualColumn(10);
+  state.reports.first!.pageSize = 1;
+  render(gradebook());
+  const input = screen.getByRole("spinbutton") as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "999" } });
+  fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
+  expect(input.value).toBe("999");
+  expect(studentRows()[0].textContent).toContain("Ana");
+});
+
+test("a failed save keeps the edit and blocks publication until the saved value is restored", async () => {
+  addManualColumn(10);
+  state.saveGrade.mockRejectedValueOnce(new Error("network failure"));
+  render(gradebook());
+  const input = screen.getAllByRole("spinbutton")[0] as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "12" } });
+  fireEvent.blur(input);
+  await waitFor(() =>
+    expect(screen.getByText(messages.gradebook.manual.saveError)).toBeTruthy(),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.gradebook.publication.open }),
+  );
+  expect(
+    screen.queryByRole("dialog", { name: "Publish confirmation" }),
+  ).toBeNull();
+  expect(input.value).toBe("12");
+});
+
+test("publication waits for the save and its subscription before using the corrected grade", async () => {
+  const id = addManualColumn(10);
+  let finish!: (version: number) => void;
+  state.saveGrade.mockImplementationOnce(
+    () =>
+      new Promise<number>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const view = render(gradebook());
+  const input = screen.getAllByRole("spinbutton")[0] as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "12" } });
+  fireEvent.blur(input);
+  const publish = screen.getByRole("button", {
+    name: messages.gradebook.publication.open,
+  });
+  fireEvent.click(publish);
+  expect(
+    screen.queryByRole("dialog", { name: "Publish confirmation" }),
+  ).toBeNull();
+  finish(1);
+  await waitFor(() => expect(input.readOnly).toBe(true));
+  fireEvent.click(publish);
+  expect(
+    screen.queryByRole("dialog", { name: "Publish confirmation" }),
+  ).toBeNull();
+  for (const row of state.reports.first!.rows)
+    row.scores[id] = { ...row.scores[id], points: 12, version: 1 };
+  view.rerender(gradebook());
+  await waitFor(() => expect(input.readOnly).toBe(false));
+  fireEvent.click(publish);
+  expect(
+    screen.getByRole("dialog", { name: "Publish confirmation" }),
+  ).toBeTruthy();
+});
+
+test("course tab changes preserve failed inline saves until the grade is resolved", async () => {
+  addManualColumn(10);
+  state.saveGrade.mockRejectedValue(new Error("offline"));
+  function CourseTabs() {
+    const [tab, setTab] = useState("gradebook");
+    const root = useRef<HTMLDivElement>(null);
+    return (
+      <div ref={root}>
+        <Tabs
+          value={tab}
+          onValueChange={(next) => {
+            if (
+              tab === "gradebook" &&
+              !gradebookEditsSaved(
+                root.current,
+                messages.gradebook.manual.pendingChanges,
+              )
+            )
+              return;
+            setTab(next);
+          }}
+        >
+          <TabsList>
+            <TabsTrigger value="gradebook">Grades tab</TabsTrigger>
+            <TabsTrigger value="other">Activities tab</TabsTrigger>
+          </TabsList>
+          <TabsContent value="gradebook">{gradebook()}</TabsContent>
+          <TabsContent value="other">Activities</TabsContent>
+        </Tabs>
+      </div>
+    );
+  }
+  render(<CourseTabs />);
+  const input = screen.getAllByRole("spinbutton")[0] as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "12" } });
+  fireEvent.blur(input);
+  await waitFor(() =>
+    expect(screen.getByText(messages.gradebook.manual.saveError)).toBeTruthy(),
+  );
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Activities tab" }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  expect(input.value).toBe("12");
+  expect(
+    screen.getByRole("tab", { name: "Grades tab" }).getAttribute("data-state"),
+  ).toBe("active");
+  fireEvent.change(input, { target: { value: "10" } });
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Activities tab" }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  expect(screen.queryByRole("spinbutton")).toBeNull();
+});
+
+test.each([false, true])(
+  "publication detects an off-page edit with blocked storage: %s",
+  async (blockedStorage) => {
+    if (blockedStorage)
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new DOMException("Storage full", "QuotaExceededError");
+      });
+    addManualColumn(10);
+    state.reports.first!.pageSize = 1;
+    state.saveGrade.mockRejectedValue(new Error("offline"));
+    const view = render(gradebook());
+    fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
+    fireEvent.change(screen.getByRole("spinbutton"), {
+      target: { value: "12" },
+    });
+    fireEvent.blur(screen.getByRole("spinbutton"));
+    await screen.findByText(messages.gradebook.manual.saveError);
+    view.unmount();
+    render(gradebook());
+    expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe(
+      "10",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: messages.gradebook.publication.open }),
+    );
+    expect(
+      screen.queryByRole("dialog", { name: "Publish confirmation" }),
+    ).toBeNull();
+    expect(state.warning).toHaveBeenCalledWith(
+      messages.gradebook.manual.unsavedDrafts,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
+    expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe(
+      "12",
+    );
+    fireEvent.change(screen.getByRole("spinbutton"), {
+      target: { value: "10" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: messages.gradebook.publication.open }),
+    );
+    expect(
+      screen.getByRole("dialog", { name: "Publish confirmation" }),
+    ).toBeTruthy();
+  },
+);
+
+test.each([false, true])(
+  "an internal course link restores failed edits with blocked storage: %s",
+  async (blockedStorage) => {
+    if (blockedStorage)
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new DOMException("Storage full", "QuotaExceededError");
+      });
+    addManualColumn(10);
+    state.saveGrade.mockRejectedValue(new Error("offline"));
+    function CourseRoute() {
+      const [course, setCourse] = useState(true);
+      const router = {
+        pathname: "/course",
+        route: "/course",
+        query: {},
+        asPath: "/course",
+        basePath: "",
+        isReady: true,
+        isFallback: false,
+        isPreview: false,
+        isLocaleDomain: false,
+        push: async () => {
+          setCourse(false);
+          return true;
+        },
+        replace: async () => true,
+        prefetch: async () => {},
+        back: () => {},
+        forward: () => {},
+        reload: () => {},
+        beforePopState: () => {},
+        events: { on: () => {}, off: () => {}, emit: () => {} },
+      } as NextRouter;
+      return (
+        <RouterContext.Provider value={router}>
+          {course ? (
+            <>
+              <NextLink href="/classes" prefetch={false}>
+                Courses
+              </NextLink>
+              {gradebook()}
+            </>
+          ) : (
+            <button onClick={() => setCourse(true)}>Return to course</button>
+          )}
+        </RouterContext.Provider>
+      );
+    }
+    render(<CourseRoute />);
+    const input = screen.getAllByRole("spinbutton")[0] as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "12" } });
+    fireEvent.blur(input);
+    await screen.findByText(messages.gradebook.manual.saveError);
+    fireEvent.click(screen.getByRole("link", { name: "Courses" }));
+    expect(screen.queryByRole("spinbutton")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Return to course" }));
+    expect(
+      (screen.getAllByRole("spinbutton")[0] as HTMLInputElement).value,
+    ).toBe("12");
+    fireEvent.click(
+      screen.getByRole("button", { name: messages.gradebook.publication.open }),
+    );
+    expect(
+      screen.queryByRole("dialog", { name: "Publish confirmation" }),
+    ).toBeNull();
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], {
+      target: { value: "10" },
+    });
+  },
+);
+
+test("switching staff accounts cannot carry another actor's in-flight cell value", async () => {
+  addManualColumn(10);
+  let finish!: (version: number) => void;
+  state.saveGrade.mockImplementationOnce(
+    () =>
+      new Promise<number>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const view = render(gradebook());
+  fireEvent.change(screen.getAllByRole("spinbutton")[0], {
+    target: { value: "12" },
+  });
+  fireEvent.blur(screen.getAllByRole("spinbutton")[0]);
+  auth.userId = "teacher-b";
+  view.rerender(gradebook());
+  const input = screen.getAllByRole("spinbutton")[0] as HTMLInputElement;
+  expect(input.value).toBe("10");
+  expect(input.readOnly).toBe(false);
+  finish(1);
+  await waitFor(() => expect(input.value).toBe("10"));
 });

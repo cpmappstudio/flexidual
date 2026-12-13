@@ -1,13 +1,16 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
+import { useTaskGradeDraft } from "@/hooks/use-task-grade-draft";
 
 const rows = vi.hoisted(() =>
   Array.from({ length: 30 }, (_, index) => ({
@@ -420,68 +423,87 @@ test.each([false, true])(
   },
 );
 
-test("bulk publication uses all server drafts and blocks when a visible grade is invalid", async () => {
-  detailState.task.grading = { maxPoints: 20, scaleMax: 100, decimalPlaces: 2 };
-  const props = {
-    classId: "class-id" as Id<"classes">,
-    taskId: "task-id" as Id<"courseTasks">,
-    timeZone: "UTC",
-    onEdit: vi.fn(),
-    onDelete: vi.fn(),
-  };
-  const view = render(<CourseTaskDetail {...props} />);
-  const button = screen.getByRole<HTMLButtonElement>("button", {
-    name: "publishAll",
-  });
-  expect(button.disabled).toBe(true);
-  queryState.hasPublishableDrafts = true;
-  queryState.submissionsLoading = true;
-  view.rerender(<CourseTaskDetail {...props} />);
-  expect(button.disabled).toBe(true);
-  queryState.submissionsLoading = false;
-  view.rerender(<CourseTaskDetail {...props} />);
-  expect(button.disabled).toBe(false);
+test.each([false, true])(
+  "bulk publication checks all drafts with blocked storage: %s",
+  async (blockedStorage) => {
+    detailState.task.grading = {
+      maxPoints: 20,
+      scaleMax: 100,
+      decimalPlaces: 2,
+    };
+    const props = {
+      classId: "class-id" as Id<"classes">,
+      taskId: "task-id" as Id<"courseTasks">,
+      timeZone: "UTC",
+      onEdit: vi.fn(),
+      onDelete: vi.fn(),
+    };
+    const view = render(<CourseTaskDetail {...props} />);
+    const button = screen.getByRole<HTMLButtonElement>("button", {
+      name: "publishAll",
+    });
+    expect(button.disabled).toBe(true);
+    queryState.hasPublishableDrafts = true;
+    queryState.submissionsLoading = true;
+    view.rerender(<CourseTaskDetail {...props} />);
+    expect(button.disabled).toBe(true);
+    queryState.submissionsLoading = false;
+    view.rerender(<CourseTaskDetail {...props} />);
+    expect(button.disabled).toBe(false);
 
-  const row = within(screen.getByText("Student 0").closest("tr")!);
-  const input = row.getByRole("spinbutton", { name: "studentGrade" });
-  fireEvent.change(input, { target: { value: "101" } });
-  expect(input.getAttribute("aria-invalid")).toBe("true");
-  expect(row.queryByRole("alert")).toBeNull();
-  expect(row.queryByRole("button", { name: "discardLocal" })).toBeNull();
-  fireEvent.click(button);
-  expect(publishAllMutation).not.toHaveBeenCalled();
-  expect(gradeMutation).not.toHaveBeenCalled();
+    const row = within(screen.getByText("Student 0").closest("tr")!);
+    const input = row.getByRole("spinbutton", { name: "studentGrade" });
+    fireEvent.change(input, { target: { value: "101" } });
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(row.queryByRole("alert")).toBeNull();
+    expect(row.queryByRole("button", { name: "discardLocal" })).toBeNull();
+    fireEvent.click(button);
+    expect(publishAllMutation).not.toHaveBeenCalled();
+    expect(gradeMutation).not.toHaveBeenCalled();
 
-  fireEvent.change(input, { target: { value: "" } });
-  expect(input.getAttribute("aria-invalid")).toBe("false");
-  const hiddenKey =
-    "flexidual:task-grade:teacher-test:task-id:student-unloaded";
-  window.sessionStorage.setItem(
-    hiddenKey,
-    JSON.stringify({
-      points: "90",
-      comment: "",
-      version: 1,
-      submissionRevision: 0,
-      operationId: "unloaded",
-    }),
-  );
-  fireEvent.click(button);
-  expect(publishAllMutation).not.toHaveBeenCalled();
-  window.sessionStorage.removeItem(hiddenKey);
-  const continuation = { cursor: "next", before: 1 };
-  publishAllMutation
-    .mockResolvedValueOnce({ published: 50, skipped: 0, continuation })
-    .mockResolvedValueOnce({ published: 1, skipped: 0, continuation: null });
-  fireEvent.click(button);
-  await waitFor(() => expect(publishAllMutation).toHaveBeenCalledTimes(2));
-  const { operationId } = publishAllMutation.mock.calls[0][0];
-  expect(publishAllMutation).toHaveBeenLastCalledWith({
-    taskId: "task-id",
-    operationId,
-    continuation,
-  });
-});
+    fireEvent.change(input, { target: { value: "" } });
+    expect(input.getAttribute("aria-invalid")).toBe("false");
+    const hiddenKey =
+      "flexidual:task-grade:teacher-test:task-id:student-unloaded";
+    const hidden = renderHook(() =>
+      useTaskGradeDraft("task-id", "student-unloaded"),
+    );
+    if (blockedStorage)
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new DOMException("Storage full", "QuotaExceededError");
+      });
+    act(() =>
+      hidden.result.current.setDraft({
+        points: "90",
+        comment: "",
+        version: 1,
+        submissionRevision: 0,
+        operationId: "unloaded",
+      }),
+    );
+    if (blockedStorage) expect(sessionStorage.getItem(hiddenKey)).toBeNull();
+    hidden.unmount();
+    fireEvent.click(button);
+    expect(publishAllMutation).not.toHaveBeenCalled();
+    const recovered = renderHook(() =>
+      useTaskGradeDraft("task-id", "student-unloaded"),
+    );
+    act(() => recovered.result.current.setDraft(undefined));
+    recovered.unmount();
+    const continuation = { cursor: "next", before: 1 };
+    publishAllMutation
+      .mockResolvedValueOnce({ published: 50, skipped: 0, continuation })
+      .mockResolvedValueOnce({ published: 1, skipped: 0, continuation: null });
+    fireEvent.click(button);
+    await waitFor(() => expect(publishAllMutation).toHaveBeenCalledTimes(2));
+    const { operationId } = publishAllMutation.mock.calls[0][0];
+    expect(publishAllMutation).toHaveBeenLastCalledWith({
+      taskId: "task-id",
+      operationId,
+      continuation,
+    });
+  },
+);
 
 test("shows relevant empty assignment fields without an empty instructions block", () => {
   render(

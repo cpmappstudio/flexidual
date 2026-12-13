@@ -152,6 +152,31 @@ async function setGrade(
       )
       .unique();
     if (!recipient) throw new Error("Test activity must have a recipient");
+    const task = await ctx.db.get("courseTasks", taskId);
+    const questionId =
+      task?.kind === "quiz"
+        ? await ctx.db.insert("courseQuizQuestions", {
+            taskId,
+            kind: "text",
+            order: 0,
+            prompt: "Explain",
+            maxPoints: 10,
+          })
+        : undefined;
+    if (questionId) {
+      await ctx.db.patch("courseTaskRecipients", recipient._id, {
+        submittedAt: now,
+        quizAttempt: { startedAt: now - 1000, timeLimitAt: now + 1000 },
+      });
+      await ctx.db.insert("courseQuizAnswers", {
+        taskId,
+        recipientId: recipient._id,
+        questionId,
+        answer: { kind: "text", text: "My answer" },
+        version: 1,
+        updatedAt: now,
+      });
+    }
     const result = {
       authorId: f.teacherId,
       institutionalScale,
@@ -170,11 +195,25 @@ async function setGrade(
       published:
         published === undefined
           ? undefined
-          : { ...result, points: published, comment: "Published feedback" },
+          : {
+              ...result,
+              points: published,
+              comment: "Published feedback",
+              ...(questionId
+                ? { quizScores: [{ questionId, points: published }] }
+                : {}),
+            },
       draft:
         draft === undefined
           ? undefined
-          : { ...result, points: draft, comment: "Private feedback" },
+          : {
+              ...result,
+              points: draft,
+              comment: "Private feedback",
+              ...(questionId
+                ? { quizScores: [{ questionId, points: draft }] }
+                : {}),
+            },
     });
     return recipient._id;
   });
@@ -211,8 +250,12 @@ test("the default group uses the course civil date and the matrix includes both 
   expect(report.policy).toEqual(policy);
   expect(report.activities).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ id: f.assignmentId, quiz: false }),
-      expect.objectContaining({ id: f.quizId, quiz: true }),
+      expect.objectContaining({
+        id: f.assignmentId,
+        quiz: false,
+        released: true,
+      }),
+      expect.objectContaining({ id: f.quizId, quiz: true, released: true }),
     ]),
   );
   expect(report.activities).toHaveLength(2);
@@ -243,7 +286,7 @@ test("selecting another group or legacy activities never mixes their columns or 
   expect(legacy.activities.map(({ id }) => id)).toEqual([f.legacyId]);
 });
 
-test("published zeros count and private drafts never replace published scores or comments", async () => {
+test("stale grades are pending even when an earlier activity grade was published", async () => {
   const f = await setup();
   const recipientId = await setGrade(f, f.assignmentId, {
     published: 20,
@@ -256,35 +299,35 @@ test("published zeros count and private drafts never replace published scores or
   const report = await f.teacher.query(api.courseGradebook.get, f.args);
   const row = report.rows[0];
   expect(row.scores[f.assignmentId]).toMatchObject({
-    points: 20,
-    comment: "Published feedback",
+    points: null,
     hasDraft: true,
     needsReview: true,
   });
   expect(row.scores[f.quizId].points).toBe(0);
   expect(JSON.stringify(report)).not.toContain("Private feedback");
-  expect(row.total).toEqual({ percentage: 40, grade: 2, provisional: false });
+  expect(row.total).toEqual({ percentage: 0, grade: 0, provisional: true });
 });
 
-test("a draft-only grade stays pending and does not become a zero in the total", async () => {
+test("the teacher preview uses the latest saved draft and preserves real zero grades", async () => {
   const f = await setup();
   await setGrade(f, f.assignmentId, { draft: 0 });
   const report = await f.teacher.query(api.courseGradebook.get, f.args);
   expect(report.rows[0].scores[f.assignmentId]).toMatchObject({
     assigned: true,
-    points: null,
+    points: 0,
     hasDraft: true,
   });
   expect(report.rows[0].total).toMatchObject({
-    percentage: null,
-    reason: "empty",
+    percentage: 0,
+    grade: 0,
+    provisional: true,
   });
   await setGrade(f, f.quizId, { published: 5 });
   const updated = await f.teacher.query(api.courseGradebook.get, f.args);
   expect(updated.rows[0].total).toEqual({
-    percentage: 50,
-    grade: 2.5,
-    provisional: true,
+    percentage: 30,
+    grade: 1.5,
+    provisional: false,
   });
 });
 
@@ -387,6 +430,9 @@ test("draft and ungraded activities cannot enter the matrix", async () => {
   expect(report.activities.map(({ id }) => id).sort()).toEqual(
     [f.assignmentId, f.quizId, scheduledId].sort(),
   );
+  expect(report.activities.find(({ id }) => id === scheduledId)).toMatchObject({
+    released: false,
+  });
 });
 
 test("activities from another course cannot enter a group with the same identifier", async () => {
@@ -530,7 +576,6 @@ test("manual columns join the selected group, reuse normalization and keep zero 
     maxPoints: 20,
     grading,
   });
-  expect(report.manualPreview).toBe(true);
   expect(report.rows[0].scores[columnId]).toMatchObject({
     points: 0,
     version: 1,

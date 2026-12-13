@@ -28,9 +28,11 @@ const state = vi.hoisted(() => ({
   upload: vi.fn(),
   duration: vi.fn(),
   success: vi.fn(),
+  warning: vi.fn(),
   client: {},
 }));
 
+vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ userId: state.userId }) }));
 vi.mock("next/dynamic", async () => {
   const { lazy } = await import("react");
   return {
@@ -62,10 +64,12 @@ vi.mock("@/hooks/use-staff-access", () => ({
 vi.mock("convex/react", () => ({
   useConvex: () => state.client,
   useMutation: () => vi.fn(),
+  useQueries: () => ({}),
   useQuery: (
     reference: Parameters<typeof getFunctionName>[0],
-    args?: { scheduleId?: string },
+    args?: { scheduleId?: string } | "skip",
   ) => {
+    if (args === "skip") return undefined;
     switch (getFunctionName(reference)) {
       case "classes:get":
         return {
@@ -81,6 +85,9 @@ vi.mock("convex/react", () => ({
         return state.userId ? { _id: state.userId } : undefined;
       case "courseGradebookPublications:getOverview":
         return {
+          cuts: [
+            { groupId: null, publishedAt: null, hasUnpublishedChanges: false },
+          ],
           publishedCuts: 0,
           totalCuts: 1,
           publishedAt: null,
@@ -109,11 +116,15 @@ vi.mock("convex/react", () => ({
           ungroupedAvailable: false,
           timeZone: "America/Tegucigalpa",
           policy: DEFAULT_GRADING_POLICY,
+          weights: null,
+          cells: [],
+          cellBatches: [],
           activities: [
             {
               id: "assignment" as Id<"courseTasks">,
               title: "Assignment",
               quiz: false,
+              released: true,
               category: "assignment",
               startAt: 0,
               maxPoints: 100,
@@ -182,7 +193,9 @@ vi.mock("@/lib/upload-class-session-video", () => ({
   uploadClassSessionVideo: state.upload,
   readSessionVideoDuration: state.duration,
 }));
-vi.mock("sonner", () => ({ toast: { success: state.success } }));
+vi.mock("sonner", () => ({
+  toast: { success: state.success, warning: state.warning },
+}));
 vi.mock("@/components/recording-player-modal", () => ({
   ScheduleRecordingPlayer: () => null,
 }));
@@ -212,6 +225,7 @@ vi.mock("@/components/student/rocket-transition", () => ({
 }));
 
 beforeEach(() => {
+  sessionStorage.clear();
   state.now = 0;
   state.classId = "course";
   state.search = "";
@@ -225,6 +239,7 @@ beforeEach(() => {
   state.upload.mockReset();
   state.duration.mockReset().mockResolvedValue(60_000);
   state.success.mockReset();
+  state.warning.mockReset();
 });
 afterEach(cleanup);
 
@@ -375,11 +390,7 @@ test("the gradebook uses the plain course-tab layout without a card or redundant
     name: "gradebook.teacher.title",
   });
   const section = heading.closest("section")!;
-  expect(heading.className).toBe("text-lg font-semibold");
-  expect(heading.parentElement?.classList.contains("sm:min-h-11")).toBe(true);
-  expect(heading.parentElement?.classList.contains("sm:items-center")).toBe(
-    true,
-  );
+  expect(heading.className).toBe("sr-only");
   expect(section.classList.contains("space-y-5")).toBe(true);
   expect(section.classList.contains("h-full")).toBe(false);
   expect(section.classList.contains("flex")).toBe(false);
@@ -528,3 +539,48 @@ test("changing course closes and aborts the previous upload without reopening it
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(state.success).not.toHaveBeenCalled();
 });
+
+test.each([false, true])(
+  "the real course page protects pending grade edits on tab changes: administrator=%s",
+  (administrator) => {
+    state.canManageCampus = administrator;
+    if (administrator) state.userId = "admin";
+    render(<ClassDetailPage />);
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "gradebook.tab" }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    const region = screen.getAllByRole("region", {
+      name: "gradebook.teacher.title",
+    })[0];
+    const form = document.createElement("form");
+    form.setAttribute("data-pending-grade", "true");
+    const input = document.createElement("input");
+    input.value = "12";
+    form.append(input);
+    region.append(form);
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /courseTasks.tab/ }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    expect(
+      screen
+        .getByRole("tab", { name: "gradebook.tab" })
+        .getAttribute("data-state"),
+    ).toBe("active");
+    expect(input.value).toBe("12");
+    expect(state.warning).toHaveBeenCalledWith(
+      "gradebook.manual.pendingChanges",
+    );
+    form.removeAttribute("data-pending-grade");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /courseTasks.tab/ }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    expect(
+      screen
+        .getByRole("tab", { name: /courseTasks.tab/ })
+        .getAttribute("data-state"),
+    ).toBe("active");
+  },
+);

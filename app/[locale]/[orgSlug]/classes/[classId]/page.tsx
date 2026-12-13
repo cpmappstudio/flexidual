@@ -61,6 +61,7 @@ import { getExternalClassPlatform } from "@/lib/class-session";
 import { getCalendarEventPrimaryAction } from "@/lib/calendar-event-action";
 import { CourseTasksTab } from "@/components/teaching/classes/course-tasks-tab";
 import { CourseGradebook } from "@/components/teaching/classes/course-gradebook";
+import { gradebookEditsSaved } from "@/components/teaching/classes/course-gradebook-edits";
 import { CourseStudentGradebook } from "@/components/teaching/classes/course-student-gradebook";
 import { CourseNotebook } from "@/components/whiteboard/course-notebook";
 import {
@@ -163,6 +164,15 @@ export default function ClassDetailPage() {
   }
 
   function handleTabChange(value: string) {
+    if (
+      activeTab === "gradebook" &&
+      value !== activeTab &&
+      !gradebookEditsSaved(
+        tabsRef.current,
+        t("gradebook.manual.pendingChanges"),
+      )
+    )
+      return;
     setActiveTab(value);
     const url = new URL(window.location.href);
     if (value !== "gradebook") {
