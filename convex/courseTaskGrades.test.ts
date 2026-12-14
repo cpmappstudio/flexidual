@@ -368,6 +368,12 @@ test("drafts remain private; publication and correction preserve previous publis
     taskId: s.taskId,
   });
   expect(own).toMatchObject({ version: 0, draft: null, published: null });
+  const editor = () =>
+    s.teacher.query(api.courseTaskGrades.get, {
+      taskId: s.taskId,
+      studentId: s.users.student,
+    });
+  expect((await editor()).hasIndividualHistory).toBe(false);
   expect(
     await s.teacher.mutation(api.courseTaskGrades.publish, {
       ...s.args,
@@ -375,9 +381,12 @@ test("drafts remain private; publication and correction preserve previous publis
       operationId: "publish-1",
     }),
   ).toBe(2);
-  expect(
-    await s.student.query(api.courseTaskGrades.get, { taskId: s.taskId }),
-  ).toMatchObject({ published: { points: 0 }, draft: null });
+  expect((await editor()).hasIndividualHistory).toBe(true);
+  const visible = await s.student.query(api.courseTaskGrades.get, {
+    taskId: s.taskId,
+  });
+  expect(visible).not.toHaveProperty("hasIndividualHistory");
+  expect(visible).toMatchObject({ published: { points: 0 }, draft: null });
   await expect(
     s.student.mutation(api.courseTaskGrades.saveDraft, {
       ...s.args,

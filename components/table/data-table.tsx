@@ -69,6 +69,8 @@ export function DataTable<TData>({
   paginate = true,
   bordered = true,
   scrollLabel,
+  caption,
+  rowGroup,
   customFilter,
   createAction,
   onExport,
@@ -291,6 +293,18 @@ export function DataTable<TData>({
     </DropdownMenu>
   ) : null;
   const headerGroups = table.getHeaderGroups();
+  const rows = table.getRowModel().rows;
+  const groups = new Map<string, typeof rows>();
+  if (rowGroup && rows.length) {
+    for (const row of rows) {
+      const key = rowGroup.key(row.original);
+      const group = groups.get(key);
+      if (group) group.push(row);
+      else groups.set(key, [row]);
+    }
+  } else {
+    groups.set("", rows);
+  }
 
   const hasToolbarActions = Boolean(
     customFilter ||
@@ -371,6 +385,7 @@ export function DataTable<TData>({
           aria-busy={server?.isLoading}
           scrollLabel={scrollLabel}
         >
+          {caption && <caption className="sr-only">{caption}</caption>}
           <TableHeader className="bg-primary/95 sticky top-0 z-10 ">
             {headerGroups.map((headerGroup) => (
               <TableRow
@@ -404,52 +419,65 @@ export function DataTable<TData>({
             ))}
           </TableHeader>
 
-          <TableBody>
-            {table.getRowModel().rows.length ? (
-              table.getRowModel().rows.map((row) => (
-                <TableRow
-                  key={row.id}
-                  data-state={row.getIsSelected() && "selected"}
-                  className={
-                    onRowClick
-                      ? "cursor-pointer transition-colors hover:bg-muted/50"
-                      : undefined
-                  }
-                  onClick={
-                    onRowClick
-                      ? (event) => handleRowContainerClick(event, row.original)
-                      : undefined
-                  }
-                >
-                  {row.getVisibleCells().map((cell) => {
-                    const meta = cell.column.columnDef.meta as
-                      | { className?: string }
-                      | undefined;
-                    return (
-                      <TableCell
-                        key={cell.id}
-                        className={meta?.className || ""}
-                      >
-                        {flexRender(
-                          cell.column.columnDef.cell,
-                          cell.getContext(),
-                        )}
-                      </TableCell>
-                    );
-                  })}
+          {Array.from(groups, ([key, group]) => (
+            <TableBody key={key}>
+              {rowGroup && group.length > 0 && (
+                <TableRow>
+                  <TableHead
+                    scope="rowgroup"
+                    colSpan={table.getVisibleLeafColumns().length}
+                  >
+                    {rowGroup.header(group[0].original)}
+                  </TableHead>
                 </TableRow>
-              ))
-            ) : (
-              <TableRow>
-                <TableCell
-                  colSpan={table.getVisibleLeafColumns().length}
-                  className="h-24 text-center"
-                >
-                  {server?.isLoading ? t("common.loading") : emptyMessage}
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
+              )}
+              {group.length ? (
+                group.map((row) => (
+                  <TableRow
+                    key={row.id}
+                    data-state={row.getIsSelected() && "selected"}
+                    className={
+                      onRowClick
+                        ? "cursor-pointer transition-colors hover:bg-muted/50"
+                        : undefined
+                    }
+                    onClick={
+                      onRowClick
+                        ? (event) =>
+                            handleRowContainerClick(event, row.original)
+                        : undefined
+                    }
+                  >
+                    {row.getVisibleCells().map((cell) => {
+                      const meta = cell.column.columnDef.meta as
+                        | { className?: string }
+                        | undefined;
+                      return (
+                        <TableCell
+                          key={cell.id}
+                          className={meta?.className || ""}
+                        >
+                          {flexRender(
+                            cell.column.columnDef.cell,
+                            cell.getContext(),
+                          )}
+                        </TableCell>
+                      );
+                    })}
+                  </TableRow>
+                ))
+              ) : (
+                <TableRow>
+                  <TableCell
+                    colSpan={table.getVisibleLeafColumns().length}
+                    className="h-24 text-center"
+                  >
+                    {server?.isLoading ? t("common.loading") : emptyMessage}
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          ))}
         </Table>
       </div>
 

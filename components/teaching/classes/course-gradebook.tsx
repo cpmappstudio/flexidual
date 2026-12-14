@@ -10,13 +10,17 @@ import type { FunctionReturnType } from "convex/server";
 import { useQuery } from "convex/react";
 import { useAuth } from "@clerk/nextjs";
 import { toast } from "sonner";
+import { hasTaskGradeDraft } from "@/hooks/use-task-grade-draft";
 import { hasGradebookGradeDraft } from "@/hooks/use-gradebook-grade-draft";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { Plus, Pencil } from "lucide-react";
 import { gradebookEditsSaved } from "./course-gradebook-edits";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { DataTable } from "@/components/table/data-table";
+import {
+  CourseGradebookTable,
+  EmptyGradeValue,
+} from "./course-gradebook-table";
 import { createSortableHeader } from "@/components/table/column-helpers";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
@@ -65,15 +69,6 @@ type ColumnMeta = {
   onReview?: (studentId: Id<"users">) => void;
 };
 
-function EmptyValue({ label }: { label: string }) {
-  return (
-    <span className="text-muted-foreground">
-      <span aria-hidden="true">—</span>
-      <span className="sr-only">{label}</span>
-    </span>
-  );
-}
-
 function TotalCell({ row, column }: CellContext<Row, unknown>) {
   const t = useTranslations();
   const format = useFormatter();
@@ -84,11 +79,9 @@ function TotalCell({ row, column }: CellContext<Row, unknown>) {
   const policy = meta.policy!;
   if (value === null)
     return (
-      <span title={t(`gradebook.totalUnavailable.${total.reason ?? "empty"}`)}>
-        <EmptyValue
-          label={t(`gradebook.totalUnavailable.${total.reason ?? "empty"}`)}
-        />
-      </span>
+      <EmptyGradeValue
+        label={t(`gradebook.totalUnavailable.${total.reason ?? "empty"}`)}
+      />
     );
   return (
     <span
@@ -198,13 +191,15 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
   const students = useQuery(api.classes.getStudents, { classId });
   const sortedStudents = useMemo(
     () =>
-      [...(students ?? [])].sort(
-        (a, b) =>
-          (a.fullName.localeCompare(b.fullName, locale, {
-            numeric: true,
-            sensitivity: "base",
-          }) || a._id.localeCompare(b._id)) * (sorting[0]?.desc ? -1 : 1),
-      ),
+      (students ?? [])
+        .filter((student) => student.isActive)
+        .sort(
+          (a, b) =>
+            (a.fullName.localeCompare(b.fullName, locale, {
+              numeric: true,
+              sensitivity: "base",
+            }) || a._id.localeCompare(b._id)) * (sorting[0]?.desc ? -1 : 1),
+        ),
     [students, locale, sorting],
   );
   const studentIds = useMemo(
@@ -431,6 +426,22 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
       return student ? [{ ...student, ...row }] : [];
     });
   }, [data, sortedStudents]);
+  function canPublishCut() {
+    if (!data || !gradesSaved()) return false;
+    const roster = new Set<string>(studentIds);
+    const activities = new Set<string>(data.activities.map(({ id }) => id));
+    if (
+      hasGradebookGradeDraft(userId, activities, roster) ||
+      hasTaskGradeDraft(
+        userId,
+        (taskId, studentId) => activities.has(taskId) && roster.has(studentId),
+      )
+    ) {
+      toast.warning(t("gradebook.manual.unsavedDrafts"));
+      return false;
+    }
+    return true;
+  }
   function closeReview() {
     setReview(undefined);
   }
@@ -574,22 +585,7 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
                 <Button
                   type="button"
                   onClick={() => {
-                    if (!gradesSaved()) return;
-                    if (
-                      hasGradebookGradeDraft(
-                        userId,
-                        new Set(
-                          data.activities
-                            .filter((activity) => "manual" in activity)
-                            .map((activity) => activity.id),
-                        ),
-                        new Set(studentIds),
-                      )
-                    ) {
-                      toast.warning(t("gradebook.manual.unsavedDrafts"));
-                      return;
-                    }
-                    setPublicationOpen(true);
+                    if (canPublishCut()) setPublicationOpen(true);
                   }}
                 >
                   {t(
@@ -635,39 +631,35 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
               {t("gradebook.noActivities")}
             </p>
           )}
-          <div
+          <CourseGradebookTable
             ref={tableRef}
-            className="[&_table]:border-separate [&_table]:border-spacing-0 [&_:is(th,td)]:border-r [&_:is(th,td)]:border-b [&_th]:border-[color-mix(in_oklab,var(--primary)_85%,black)] [&_tr>:last-child]:border-r-0 [&_tbody>tr:last-child>td]:border-b-0 [&_thead>tr:nth-child(2)>th]:text-muted/80"
-          >
-            <DataTable
-              data={rows}
-              columns={columns}
-              emptyMessage={t("class.noStudents")}
-              scrollLabel={t("gradebook.teacher.title")}
-              server={{
-                sorting,
-                columnFilters: [],
-                onSortingChange: (updater) => {
-                  if (!gradesSaved()) return;
-                  setSorting((current) =>
-                    typeof updater === "function" ? updater(current) : updater,
-                  );
-                  setPageIndex(0);
-                },
-                onColumnFiltersChange: () => undefined,
-                pageIndex: data.pageIndex,
-                hasNext: data.hasNext,
-                isLoading: false,
-                onPrevious: () => {
-                  if (gradesSaved())
-                    setPageIndex(Math.max(0, data.pageIndex - 1));
-                },
-                onNext: () => {
-                  if (gradesSaved()) setPageIndex(data.pageIndex + 1);
-                },
-              }}
-            />
-          </div>
+            data={rows}
+            columns={columns}
+            emptyMessage={t("class.noStudents")}
+            scrollLabel={t("gradebook.teacher.title")}
+            server={{
+              sorting,
+              columnFilters: [],
+              onSortingChange: (updater) => {
+                if (!gradesSaved()) return;
+                setSorting((current) =>
+                  typeof updater === "function" ? updater(current) : updater,
+                );
+                setPageIndex(0);
+              },
+              onColumnFiltersChange: () => undefined,
+              pageIndex: data.pageIndex,
+              hasNext: data.hasNext,
+              isLoading: false,
+              onPrevious: () => {
+                if (gradesSaved())
+                  setPageIndex(Math.max(0, data.pageIndex - 1));
+              },
+              onNext: () => {
+                if (gradesSaved()) setPageIndex(data.pageIndex + 1);
+              },
+            }}
+          />
         </>
       )}
       {review && data && (
@@ -686,6 +678,7 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
           groupId={data.groupId}
           groupName={groupName}
           onClose={() => setPublicationOpen(false)}
+          canPublish={canPublishCut}
           onGroupChange={(id) => {
             setGroupId(id);
             setPageIndex(0);

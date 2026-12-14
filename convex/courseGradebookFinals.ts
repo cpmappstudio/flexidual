@@ -24,8 +24,9 @@ import {
 } from "./model/gradebookFinalFields";
 import { createSystemNotification } from "./model/systemNotifications";
 import { getClassNotificationContext } from "./model/systemNotificationEvents";
-import { isStudentEnrolled } from "./model/enrollments";
-import { latestPublished, nextStudent } from "./model/gradebookPublication";
+import { isActiveStudentEnrolled } from "./model/enrollments";
+import { latestPublished } from "./model/gradebookCutState";
+import { nextStudent } from "./model/gradebookPublication";
 
 export function latestPublishedFinal(ctx: QueryCtx, classId: Id<"classes">) {
   return ctx.db
@@ -208,21 +209,25 @@ export const processBatch = internalMutation({
       return null;
     }
     let processedCells = 0;
-    let processedStudents = 0;
+    let visited = 0;
     while (
       processedCells < GRADEBOOK_CELL_BUDGET &&
-      processedStudents < GRADEBOOK_PAGE_SIZE
+      visited < GRADEBOOK_PAGE_SIZE
     ) {
       const next = await nextStudent(ctx, course, final);
-      if (!next.studentId) {
+      if (!next) {
         final = {
           ...final,
           status: final.processedStudents ? "published" : "blocked",
         };
         break;
       }
-      const student = await ctx.db.get("users", next.studentId);
-      if (!student) throw new ConvexError("INVALID_STUDENT");
+      visited++;
+      const { student, cursor } = next;
+      if (!student) {
+        final = { ...final, ...cursor };
+        continue;
+      }
       const existing = await ctx.db
         .query("courseGradebookFinalResults")
         .withIndex("by_finalId_and_studentId", (q) =>
@@ -286,17 +291,11 @@ export const processBatch = internalMutation({
         await ctx.db.patch("courseGradebookFinalResults", existing._id, fields);
       else await ctx.db.insert("courseGradebookFinalResults", fields);
       if (!complete) break;
-      processedStudents++;
       final = {
         ...final,
-        lastStudentId: next.lastStudentId,
-        legacyOffset: next.legacyOffset,
+        ...cursor,
         processedStudents: final.processedStudents + 1,
       };
-      if (next.isDone) {
-        final = { ...final, status: "published" };
-        break;
-      }
       if (
         (await ctx.meta.getTransactionMetrics()).bytesRead.remaining <
         8 * 1024 * 1024
@@ -405,7 +404,7 @@ export const notifyStudents = internalMutation({
       })
       .take(25);
     for (const row of rows)
-      if (await isStudentEnrolled(ctx, course, row.studentId))
+      if (await isActiveStudentEnrolled(ctx, course, row.studentId))
         await createSystemNotification(ctx, {
           ...context,
           recipientId: row.studentId,

@@ -25,8 +25,26 @@ for (const [locale, messages] of [
       "gradebook.publication.notifyStudents",
       "gradebook.manual.pendingChanges",
       "gradebook.manual.unsavedDrafts",
+      "gradebook.student.activity",
+      "gradebook.student.cutGrade",
+      "gradebook.student.detailsFor",
+      "gradebook.student.periodWeight",
+      "gradebook.student.noActivities",
+      "gradebook.student.noGrades",
+      "gradebook.student.availableGrades",
+      "gradebook.student.earlierSubmission",
+      "gradebook.student.weight",
     ] as const) {
-      assert.notEqual(t(key, { count: 2, group: "Corte 1" }), key);
+      assert.notEqual(
+        t(key, {
+          count: 2,
+          total: 4,
+          group: "Corte 1",
+          name: "Quiz",
+          percentage: "35%",
+        }),
+        key,
+      );
     }
   });
 }

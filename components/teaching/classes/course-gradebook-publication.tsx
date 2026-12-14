@@ -14,12 +14,14 @@ export function CourseGradebookPublication({
   groupId,
   groupName,
   onClose,
+  canPublish,
   onGroupChange,
 }: {
   classId: Id<"classes">;
   groupId: string | null;
   groupName: string;
   onClose: () => void;
+  canPublish: () => boolean;
   onGroupChange: (groupId: string | null) => void;
 }) {
   const t = useTranslations();
@@ -76,6 +78,7 @@ export function CourseGradebookPublication({
   const review = useCallback(
     (replaceOther = false) =>
       run(async () => {
+        if (!canPublish()) return onClose();
         if (state?.active && (!otherActive || replaceOther))
           await cancel({ publicationId: state.active._id });
         operation.current ??= crypto.randomUUID();
@@ -83,7 +86,17 @@ export function CourseGradebookPublication({
         operation.current = undefined;
         setReviewedFinal(undefined);
       }),
-    [run, state, otherActive, cancel, prepare, classId, groupId],
+    [
+      run,
+      state,
+      otherActive,
+      cancel,
+      prepare,
+      classId,
+      groupId,
+      canPublish,
+      onClose,
+    ],
   );
   useEffect(() => {
     if (!state || initialized.current) return;
@@ -125,6 +138,7 @@ export function CourseGradebookPublication({
       onSubmit={(event) => {
         event.preventDefault();
         if (!ready || !publication || finalChanged || !reviewedFinal) return;
+        if (!canPublish()) return onClose();
         void run(async () => {
           const result = await publish({
             publicationId: publication._id,

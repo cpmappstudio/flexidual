@@ -2,6 +2,7 @@ import { compareValues } from "convex/values";
 import type { Triggers } from "convex-helpers/server/triggers";
 import type { DataModel, Id, Doc } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
+import { listActiveStudentClasses } from "./enrollments";
 import { getCutState } from "./gradebookCutState";
 
 async function invalidate(
@@ -159,11 +160,16 @@ export function registerGradebookPublicationTriggers(
       }
     });
   }
+  triggers.register("users", async (ctx, { id, oldDoc, newDoc }) => {
+    if (!oldDoc || !newDoc || oldDoc.isActive === newDoc.isActive) return;
+    for (const course of await listActiveStudentClasses(ctx, id)) {
+      await invalidateRoster(ctx, course._id);
+    }
+  });
   triggers.register("classEnrollments", async (ctx, { oldDoc, newDoc }) => {
     for (const row of [oldDoc, newDoc]) {
       if (!row || (row === newDoc && oldDoc?.classId === row.classId)) continue;
-      await invalidate(ctx, row.classId);
-      await invalidateFinal(ctx, row.classId);
+      await invalidateRoster(ctx, row.classId);
     }
   });
   triggers.register("classes", async (ctx, { id, oldDoc, newDoc }) => {
@@ -180,12 +186,12 @@ export function registerGradebookPublicationTriggers(
     });
     if (oldDoc && newDoc && compareValues(fields(oldDoc), fields(newDoc)) === 0)
       return;
-    await invalidate(ctx, id);
-    await invalidateFinal(ctx, id);
+    await invalidateRoster(ctx, id);
   });
 }
 
-async function invalidateFinal(ctx: MutationCtx, classId: Id<"classes">) {
+async function invalidateRoster(ctx: MutationCtx, classId: Id<"classes">) {
+  await invalidate(ctx, classId);
   const final = await ctx.db
     .query("courseGradebookFinals")
     .withIndex("by_classId_and_status", (q) =>

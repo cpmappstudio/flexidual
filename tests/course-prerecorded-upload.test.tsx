@@ -97,6 +97,10 @@ vi.mock("convex/react", () => ({
         };
       case "courseGradebookPublications:getMyGrades":
         return {
+          timeZone: "UTC",
+          activities: [],
+          cells: [],
+          tooManyActivities: false,
           groups: [],
           groupId: null,
           publication: null,
@@ -106,7 +110,11 @@ vi.mock("convex/react", () => ({
         >;
       case "classes:getStudents":
         state.gradebookQueries("classes:getStudents", args);
-        return state.students.map((_id) => ({ _id, fullName: _id }));
+        return state.students.map((_id) => ({
+          _id,
+          fullName: _id,
+          isActive: true,
+        }));
       case "courseGradebook:get":
         state.gradebookQueries("courseGradebook:get", args);
         return {

@@ -108,6 +108,23 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+test("teachers can save but cannot publish an assignment correction outside the cut", async () => {
+  Object.assign(state.grade, { cutPublished: true });
+  render(<CourseTaskGrade {...props} />);
+  expect(screen.queryByText("cutUpdateHint")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "individualHistory" }),
+  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "publish" })).toBeNull();
+  fireEvent.change(screen.getByLabelText("points"), {
+    target: { value: "80" },
+  });
+  expect(screen.getByText("cutUpdateHint")).toBeTruthy();
+  fireEvent.blur(screen.getByLabelText("points"));
+  await waitFor(() => expect(saveDraft).toHaveBeenCalledOnce());
+  expect(publish).not.toHaveBeenCalled();
+});
+
 test("zero is valid; blur saves it privately without a save button", async () => {
   render(<CourseTaskGrade {...props} />);
   fireEvent.change(screen.getByLabelText("points"), { target: { value: "0" } });
@@ -243,6 +260,40 @@ test("only a published grade determines the outcome, including the exact thresho
   expect(screen.getByText("failed")).toBeTruthy();
   expect(screen.queryByText("passed")).toBeNull();
 });
+
+test.each(["Feedback", ""])(
+  "teachers can replace or clear the published comment in one field (%s)",
+  async (comment) => {
+    state.grade.published = {
+      points: 16,
+      comment: "Original feedback",
+      submissionRevision: 0,
+      authorId: state.userId,
+      updatedAt: 1,
+    };
+    const view = render(<CourseTaskGrade {...props} />);
+    const input = screen.getByLabelText<HTMLTextAreaElement>("comment");
+    expect(input.value).toBe("Original feedback");
+    expect(
+      screen.queryByText("Original feedback", { selector: "p" }),
+    ).toBeNull();
+    fireEvent.change(input, { target: { value: comment } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(saveDraft).toHaveBeenCalledOnce());
+    expect(saveDraft.mock.calls[0][0].comment).toBe(comment || undefined);
+    state.grade.version = 1;
+    state.grade.draft = {
+      ...state.grade.published,
+      comment: comment || undefined,
+    };
+    view.rerender(<CourseTaskGrade {...props} />);
+    expect(input.value).toBe(comment);
+    expect(screen.queryByText("Original feedback")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "publish" }));
+    await waitFor(() => expect(publish).toHaveBeenCalledOnce());
+    expect(publish.mock.calls[0][0].expectedVersion).toBe(1);
+  },
+);
 
 test("teacher edits on the institutional scale without rewriting the old score when only the comment changes", async () => {
   state.grade.grading.scaleMax = 10;
@@ -570,7 +621,10 @@ test("history is fetched only when expanded and publishing requires a saved, cur
     authorId: "teacher-1",
     updatedAt: 1,
   };
-  render(<CourseTaskGrade {...props} />);
+  const view = render(<CourseTaskGrade {...props} />);
+  expect(screen.queryByRole("button", { name: "history" })).toBeNull();
+  Object.assign(state.grade, { hasIndividualHistory: true });
+  view.rerender(<CourseTaskGrade {...props} />);
   expect(history).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "history" }));
   expect(history).toHaveBeenCalled();
@@ -598,4 +652,26 @@ test("out-of-range and excessive-precision grades cannot be saved", () => {
     fireEvent.submit(screen.getByLabelText("points").closest("form")!);
   }
   expect(saveDraft).not.toHaveBeenCalled();
+});
+
+test("reverting an assignment before autosave leaves no local publication blocker", () => {
+  state.grade.published = {
+    points: 16,
+    institutionalPoints: 80,
+    submissionRevision: 0,
+    authorId: state.userId,
+    updatedAt: 1,
+  };
+  const view = render(<CourseTaskGrade {...props} />);
+  const input = screen.getByLabelText("points");
+  fireEvent.change(input, { target: { value: "90" } });
+  fireEvent.change(input, { target: { value: "80" } });
+  fireEvent.blur(input);
+  view.unmount();
+  expect(saveDraft).not.toHaveBeenCalled();
+  expect(
+    sessionStorage.getItem(
+      `flexidual:task-grade:teacher-1:${taskId}:${studentId}`,
+    ),
+  ).toBeNull();
 });

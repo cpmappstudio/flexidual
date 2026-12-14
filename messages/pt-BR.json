@@ -1,7 +1,7 @@
 {
   "gradebook": {
     "manual": {
-      "unsavedDrafts": "Há notas não salvas em outras páginas. Salve ou descarte as edições antes de publicar.",
+      "unsavedDrafts": "Há notas não salvas. Salve ou descarte as alterações antes de publicar.",
       "pendingChanges": "Corrija as notas inválidas e aguarde o salvamento das alterações antes de continuar.",
       "pending": "Nota pendente",
       "noComment": "Sem comentário",
@@ -61,9 +61,17 @@
     },
     "student": {
       "title": "Minhas notas",
-      "notPublished": "As notas deste corte ainda não foram publicadas.",
+      "noGrades": "Ainda não há notas disponíveis",
+      "availableGrades": "{total, plural, one {Nota disponível} other {{count} de # notas disponíveis}}",
       "grade": "Nota",
-      "final": "Nota final do período"
+      "final": "Nota final do período",
+      "activity": "Atividade",
+      "cutGrade": "Nota da etapa",
+      "periodWeight": "{percentage} do período",
+      "detailsFor": "Ver detalhes da nota de {name}",
+      "noActivities": "Ainda não há atividades disponíveis nesta etapa.",
+      "earlierSubmission": "Esta nota corresponde a uma entrega anterior.",
+      "weight": "Peso"
     },
     "publication": {
       "missingGrades": "{count, plural, one {Falta # nota.} other {Faltam # notas.}}",
@@ -139,7 +147,6 @@
     "gradesScheduled": "{count, plural, one {# nota programada para o encerramento.} other {# notas programadas para o encerramento.}}",
     "publishAllAtClose": "Publicar todas no encerramento",
     "publishNowHint": "Ao publicar, você salva a revisão e disponibiliza a nota e os resultados para o aluno.",
-    "gradeAvailableAt": "A nota e as respostas corretas ficam disponíveis quando o quiz encerrar: {date}.",
     "preparedGrade": "Nota preparada",
     "gradeScheduled": "Programada para o encerramento",
     "publishAtClose": "Publicar no encerramento",
@@ -171,8 +178,8 @@
     "scoringRulesTitle": "Como funciona a pontuação",
     "unansweredScoreHint": "Perguntas sem resposta valem zero.",
     "multipleChoiceScoringHint": "Seleção múltipla: você só pontua ao marcar todas as respostas corretas e nenhuma incorreta.",
-    "resultsAvailableAt": "Você poderá ver os resultados após o encerramento e a publicação da sua nota. Encerramento: {date}.",
-    "gradePending": "Você poderá ver seus resultados quando seu professor os publicar.",
+    "resultsAvailableAt": "Você poderá revisar cada resposta após a publicação da nota e o encerramento do quiz ({date}).",
+    "gradePending": "Os detalhes por questão ainda não estão disponíveis.",
     "yourAnswer": "Sua resposta",
     "correctAnswer": "Resposta correta",
     "reviewUpdating": "Atualizando revisão…",
@@ -201,7 +208,7 @@
     "manualQuestionHint": "Seus estudantes responderão por escrito. Você revisará e avaliará as respostas.",
     "questionLimit": "{count} de {max} perguntas",
     "questionPoints": "{points} pontos",
-    "reviewAtCloseHint": "Os resultados ficam disponíveis após o encerramento e a publicação da nota.",
+    "reviewAtCloseHint": "Você poderá revisar cada resposta após a publicação da nota e o encerramento do quiz.",
     "invalidDuration": "Informe um número inteiro de minutos, entre 1 e 1440.",
     "invalidQuestions": "Confira se cada pergunta tem enunciado e peso. As de seleção precisam de 2 a 10 opções com as respostas corretas marcadas. A soma dos pesos não pode superar 1.000.000.",
     "invalidDates": "Escolha um encerramento futuro, após o início e dentro do período do curso. Se agendar o início, ele também deve ser futuro.",
@@ -212,7 +219,7 @@
     "scheduleQuiz": "Agendar quiz",
     "save": "Salvar alterações",
     "settingsChanged": "As configurações mudaram enquanto você editava. Carregar a versão atual substituirá suas alterações não salvas.",
-    "leaveReviewDescription": "Se sair sem publicar, você perderá as alterações nos pontos e no comentário.",
+    "leaveReviewDescription": "Se sair sem salvar, você perderá as alterações nos pontos e no comentário.",
     "leaveTitle": "Sair sem salvar?",
     "leaveDescription": "Se sair agora, você perderá as alterações que não salvou.",
     "keepEditing": "Continuar editando",
@@ -269,7 +276,7 @@
     "privateDraft": "Rascunho privado",
     "gradePublished": "Publicada",
     "reviewNotSaved": "Não publicada",
-    "partialReviewHint": "Preencha os pontos pendentes para publicar.",
+    "partialReviewHint": "Preencha os pontos pendentes para concluir a revisão.",
     "multipleChoice": "Seleção múltipla",
     "correctOptionsHint": "Opções · Selecione todas as respostas corretas",
     "multipleChoiceAnswerHint": "Selecione todas as respostas corretas",
@@ -328,7 +335,7 @@
       "commentPlaceholder": "Destaque um acerto ou sugira o que melhorar.",
       "gradePending": "Nota pendente",
       "checkScores": "Revise as pontuações",
-      "scheduled": "Publicação programada"
+      "scheduled": "Publicação programada para {date}."
     },
     "images": {
       "include": "Incluir imagens nos enunciados",
@@ -423,6 +430,8 @@
     "studentGrade": "Nota de {name} (de {max})",
     "savingDraft": "Salvando rascunho privado…",
     "retryDraft": "Tentar salvar o rascunho novamente",
+    "cutUpdateHint": "Os alunos verão as alterações quando você atualizar o corte no Gradebook.",
+    "individualHistory": "Histórico de publicações individuais",
     "saveForCurrentSubmission": "Manter nota para a entrega atual",
     "settingsTitle": "Política de notas",
     "settingsDescription": "Avaliação numérica para novas atividades avaliadas. As alterações não modificam as escalas existentes nem as notas publicadas.",
@@ -458,7 +467,7 @@
     "publishAllPending": "Corrija as notas inválidas e aguarde o salvamento dos rascunhos antes de publicar.",
     "publishAllError": "{count, plural, =0 {Não foi possível publicar as notas. Tente novamente.} other {# notas foram publicadas antes de um erro. Tente novamente para publicar as restantes.}}",
     "history": "Histórico de publicações",
-    "noHistory": "Nenhuma nota foi publicada.",
+    "noHistory": "Nenhuma nota individual foi publicada.",
     "loadMore": "Carregar mais",
     "hasGrades": "Esta atividade tem avaliações e não pode ser excluída. Feche-a para impedir novas entregas sem perder as notas."
   },

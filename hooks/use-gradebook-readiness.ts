@@ -55,11 +55,15 @@ export function useGradebookReadiness({
     string,
     Result | Error | undefined
   >;
-  const reports = Object.fromEntries(
-    Object.entries(results).map(([key, result]) => [
-      key,
-      result instanceof Error ? undefined : result,
-    ]),
+  const reports = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(results).map(([key, result]) => [
+          key,
+          result instanceof Error ? undefined : result,
+        ]),
+      ),
+    [results],
   );
   const completed = useGradebookCells(classId, reports);
   const batches = Object.keys(requests).map((key) =>

@@ -325,7 +325,10 @@ beforeEach(() => {
   state.saveGrade.mockReset();
   state.warning.mockClear();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 test("the shared table groups the total and activity columns beneath two native header rows", () => {
   render(gradebook());
@@ -1248,4 +1251,48 @@ test("switching staff accounts cannot carry another actor's in-flight cell value
   expect(input.readOnly).toBe(false);
   finish(1);
   await waitFor(() => expect(input.value).toBe("10"));
+});
+
+test("only assignment drafts for this teacher, cut and roster block publication across pages", () => {
+  state.reports.first!.pageSize = 1;
+  const key = `flexidual:task-grade:teacher-a:${assignmentId}:${zoeId}`;
+  const draft = JSON.stringify({
+    points: "90",
+    comment: "",
+    version: 1,
+    submissionRevision: 1,
+    operationId: "local",
+  });
+  for (const k of [
+    key,
+    key.replace("teacher-a", "other"),
+    key.replace(assignmentId, "other"),
+    key.replace(zoeId, "other"),
+  ])
+    sessionStorage.setItem(k, draft);
+  render(gradebook());
+  const publish = screen.getByRole("button", {
+    name: messages.gradebook.publication.open,
+  });
+  fireEvent.click(publish);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(state.warning).toHaveBeenCalledWith(
+    messages.gradebook.manual.unsavedDrafts,
+  );
+  sessionStorage.removeItem(key);
+  fireEvent.click(publish);
+  expect(
+    screen.getByRole("dialog", { name: "Publish confirmation" }),
+  ).toBeTruthy();
+});
+
+test("inactive accounts are excluded from the gradebook and publication checks", () => {
+  state.students!.find((student) => student._id === zoeId)!.isActive = false;
+  render(gradebook());
+  expect(studentRows()).toHaveLength(1);
+  expect(screen.queryByText("Zoe")).toBeNull();
+  expect(state.queries).toHaveBeenCalledWith(
+    "courseGradebookPublications:getReadiness",
+    expect.objectContaining({ studentIds: [anaId] }),
+  );
 });

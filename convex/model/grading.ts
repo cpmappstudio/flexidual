@@ -7,6 +7,7 @@ import {
   isValidPoints,
 } from "../../lib/grading";
 import { areQuizResultsAvailable } from "../../lib/course-quizzes";
+import type { getTaskCutGrade } from "./gradebookCutState";
 import { courseQuizScoreValidator } from "./courseQuizValidators";
 
 export const gradingPolicyValidator = v.object({
@@ -213,6 +214,7 @@ export const gradeEditorStateValidator = v.object({
   draft: v.union(gradeViewValidator, v.null()),
   published: v.union(gradeViewValidator, v.null()),
   needsReview: v.boolean(),
+  cutPublished: v.optional(v.literal(true)),
   availableAt: v.optional(v.number()),
 });
 
@@ -234,33 +236,45 @@ export function projectGradeEditorState(
   grade: Doc<"courseTaskGrades"> | null,
   submissionRevision: number,
   canManage: boolean,
+  cut?: Awaited<ReturnType<typeof getTaskCutGrade>>,
 ) {
   const { grading } = task;
-  const scheduled = task.kind === "quiz" && !areQuizResultsAvailable(task);
-  const visibleGrade = canManage || !scheduled ? grade : null;
+  const cell = cut?.cell;
+  // Automatic quiz results are recorded individually, but a confirmed cut controls their visibility.
+  const draft = grade?.draft ?? (cut ? grade?.published : null);
+  const scheduled =
+    !cut && task.kind === "quiz" && !areQuizResultsAvailable(task);
+  const published: Infer<typeof gradeViewValidator> | null =
+    cut && cell && cell.points !== null && cell.submissionRevision !== undefined
+      ? {
+          points: cell.points,
+          institutionalPoints: cell.institutionalPoints,
+          comment: cell.comment,
+          submissionRevision: cell.submissionRevision,
+          updatedAt: cut.publishedAt,
+          ...(cell.automatic
+            ? { source: "automatic" as const }
+            : { authorId: cut.publishedBy }),
+        }
+      : !cut && (canManage || !scheduled) && grade?.published && grading
+        ? projectGrade(grade.published, grading)
+        : null;
+  if (published && !cell && !canManage && task.kind === "quiz")
+    published.updatedAt = Math.max(
+      published.updatedAt,
+      task.quiz?.closedAt ?? 0,
+    );
   return {
     grading: grading ?? null,
     version: canManage ? (grade?.version ?? 0) : 0,
     draft:
-      canManage && grade?.draft && grading
-        ? projectGrade(grade.draft, grading)
+      canManage && draft && grading && cell?.version !== grade?.version
+        ? projectGrade(draft, grading)
         : null,
-    published:
-      visibleGrade?.published && grading
-        ? {
-            ...projectGrade(visibleGrade.published, grading),
-            updatedAt:
-              !canManage && task.kind === "quiz"
-                ? Math.max(
-                    visibleGrade.published.updatedAt,
-                    task.quiz?.closedAt ?? 0,
-                  )
-                : visibleGrade.published.updatedAt,
-          }
-        : null,
+    published,
     needsReview:
-      visibleGrade?.published !== undefined &&
-      visibleGrade.published.submissionRevision !== submissionRevision,
+      !!published && published.submissionRevision !== submissionRevision,
+    ...(canManage && cut ? { cutPublished: true as const } : {}),
     ...(scheduled ? { availableAt: task.dueAt } : {}),
   };
 }

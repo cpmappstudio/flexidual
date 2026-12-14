@@ -1,7 +1,7 @@
 {
   "gradebook": {
     "manual": {
-      "unsavedDrafts": "Some grades on other pages have unsaved edits. Save or discard them before publishing.",
+      "unsavedDrafts": "You have unsaved grades. Save or discard them before publishing.",
       "pendingChanges": "Correct invalid grades and wait for changes to save before continuing.",
       "pending": "Pending grade",
       "noComment": "No comment",
@@ -61,9 +61,17 @@
     },
     "student": {
       "title": "My grades",
-      "notPublished": "Grades are not published for this cut yet.",
+      "noGrades": "No grades available yet",
+      "availableGrades": "{total, plural, one {Grade available} other {{count} of # grades available}}",
       "grade": "Grade",
-      "final": "Final grade"
+      "final": "Final grade",
+      "activity": "Activity",
+      "cutGrade": "Cut grade",
+      "periodWeight": "{percentage} of the period",
+      "detailsFor": "View grade details for {name}",
+      "noActivities": "No activities are available in this cut yet.",
+      "earlierSubmission": "This grade is for an earlier submission.",
+      "weight": "Weight"
     },
     "publication": {
       "notYetAvailable": "Activities are not available yet.",
@@ -138,7 +146,6 @@
     "gradesScheduled": "{count, plural, one {# grade scheduled for closing.} other {# grades scheduled for closing.}}",
     "publishAllAtClose": "Publish all at closing",
     "publishNowHint": "Publishing saves your review and makes the grade and results available to the student.",
-    "gradeAvailableAt": "The grade and correct answers become available when the quiz closes: {date}.",
     "preparedGrade": "Prepared grade",
     "gradeScheduled": "Scheduled for closing",
     "publishAtClose": "Publish at closing",
@@ -170,8 +177,8 @@
     "scoringRulesTitle": "How scoring works",
     "unansweredScoreHint": "Unanswered questions score zero.",
     "multipleChoiceScoringHint": "Multiple selection: you earn credit only when you select all correct answers and no incorrect ones.",
-    "resultsAvailableAt": "You can view your results after the quiz closes and your grade is published. Closing time: {date}.",
-    "gradePending": "You’ll see your results once your teacher publishes them.",
+    "resultsAvailableAt": "You can review each answer after the quiz closes ({date}) and your grade is published.",
+    "gradePending": "The question breakdown isn’t available yet.",
     "yourAnswer": "Your answer",
     "correctAnswer": "Correct answer",
     "reviewUpdating": "Updating review…",
@@ -200,7 +207,7 @@
     "manualQuestionHint": "Your students will write their answers. You will review and grade them.",
     "questionLimit": "{count} of {max} questions",
     "questionPoints": "{points} points",
-    "reviewAtCloseHint": "Results become available after the quiz closes and the grade is published.",
+    "reviewAtCloseHint": "You can review each answer after the quiz closes and your grade is published.",
     "invalidDuration": "Enter a whole number of minutes, from 1 to 1440.",
     "invalidQuestions": "Check that each question has text and a weight. Choice questions need 2 to 10 options with the correct answers marked. The total weight cannot exceed 1,000,000.",
     "invalidDates": "Choose a future closing time after the start and within the course period. If you schedule a start, it must also be in the future.",
@@ -211,7 +218,7 @@
     "scheduleQuiz": "Schedule quiz",
     "save": "Save changes",
     "settingsChanged": "The settings changed while you were editing. Loading the current version will replace your unsaved changes.",
-    "leaveReviewDescription": "If you leave without publishing, you’ll lose your changes to the scores and comment.",
+    "leaveReviewDescription": "If you leave without saving, you’ll lose your changes to the scores and comment.",
     "leaveTitle": "Leave without saving?",
     "leaveDescription": "If you leave now, you will lose your unsaved changes.",
     "keepEditing": "Keep editing",
@@ -268,7 +275,7 @@
     "privateDraft": "Private draft",
     "gradePublished": "Published",
     "reviewNotSaved": "Not published",
-    "partialReviewHint": "Complete the remaining scores to publish.",
+    "partialReviewHint": "Enter the remaining scores to finish the review.",
     "multipleChoice": "Multiple selection",
     "correctOptionsHint": "Options · Select all correct answers",
     "multipleChoiceAnswerHint": "Select all correct answers",
@@ -327,7 +334,7 @@
       "commentPlaceholder": "Highlight a strength or suggest an improvement.",
       "gradePending": "Grade pending",
       "checkScores": "Check the scores",
-      "scheduled": "Publication scheduled"
+      "scheduled": "Publication scheduled for {date}."
     },
     "images": {
       "include": "Include images in question prompts",
@@ -422,6 +429,8 @@
     "studentGrade": "Grade for {name} (out of {max})",
     "savingDraft": "Saving private draft…",
     "retryDraft": "Retry saving draft",
+    "cutUpdateHint": "Students will see the changes when you update the cut in Gradebook.",
+    "individualHistory": "Individual publication history",
     "saveForCurrentSubmission": "Keep grade for current submission",
     "settingsTitle": "Grading policy",
     "settingsDescription": "Numeric grading for new graded activities. Changes do not alter existing activity scales or published grades.",
@@ -457,7 +466,7 @@
     "publishAllPending": "Correct invalid grades and wait for drafts to save before publishing.",
     "publishAllError": "{count, plural, =0 {Could not publish grades. Try again.} other {Published # grades before an error. Retry to publish the rest.}}",
     "history": "Publication history",
-    "noHistory": "No grades have been published.",
+    "noHistory": "No individual grades have been published.",
     "loadMore": "Load more",
     "hasGrades": "This activity has evaluations and cannot be deleted. Close it to stop new submissions without losing grades."
   },

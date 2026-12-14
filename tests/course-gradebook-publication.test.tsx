@@ -65,7 +65,7 @@ const publication = {
     },
   ],
 };
-function element(onClose = vi.fn()) {
+function element(onClose = vi.fn(), canPublish = () => true) {
   return (
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
       <CourseGradebookPublication
@@ -73,6 +73,7 @@ function element(onClose = vi.fn()) {
         groupId="first"
         groupName="First"
         onClose={onClose}
+        canPublish={canPublish}
         onGroupChange={mock.group}
       />
     </NextIntlClientProvider>
@@ -241,4 +242,13 @@ test("an invalid review is refreshed automatically after configuration changes",
   );
   await waitFor(() => expect(mock.prepare).toHaveBeenCalledOnce());
   expect(mock.publish).not.toHaveBeenCalled();
+});
+
+test("resuming a ready cut checks local edits before publishing", () => {
+  ready();
+  const close = vi.fn();
+  render(element(close, () => false));
+  fireEvent.click(screen.getAllByRole("button", { name: "Publish cut" })[0]);
+  expect(mock.publish).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledOnce();
 });

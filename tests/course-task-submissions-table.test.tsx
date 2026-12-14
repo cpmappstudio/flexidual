@@ -73,6 +73,8 @@ const queryState = vi.hoisted(() => ({
   statusLoading: false,
   submissionsLoading: false,
   hasPublishableDrafts: false,
+  cutPublished: false,
+  hasCorrection: false,
 }));
 
 vi.mock("@clerk/nextjs", () => ({
@@ -147,8 +149,11 @@ vi.mock("convex/react", async () => {
             ...row,
             grade: {
               grading: detailState.task.grading,
+              cutPublished: queryState.cutPublished,
               version: 0,
-              draft: null,
+              draft: queryState.hasCorrection
+                ? { points: 12, submissionRevision: 0 }
+                : null,
               published: null,
             },
           }))
@@ -297,6 +302,8 @@ afterEach(() => {
   queryState.submissionsLoading = false;
   queryState.statusLoading = false;
   queryState.hasPublishableDrafts = false;
+  queryState.cutPublished = false;
+  queryState.hasCorrection = false;
   detailState.status = {
     canManage: true,
     canSubmit: false,
@@ -1254,6 +1261,26 @@ test.each([true, false])(
     expect(screen.getByText("new-guide.pdf")).toBeTruthy();
   },
 );
+
+test("a published cut shows one hint only when submissions have corrections", () => {
+  queryState.cutPublished = true;
+  detailState.task.grading = { maxPoints: 20, scaleMax: 100, decimalPlaces: 2 };
+  const detail = () => (
+    <CourseTaskDetail
+      classId={"class-id" as Id<"classes">}
+      taskId={"task-id" as Id<"courseTasks">}
+      timeZone="UTC"
+      onEdit={vi.fn()}
+      onDelete={vi.fn()}
+    />
+  );
+  const view = render(detail());
+  expect(screen.queryByRole("button", { name: "publishAll" })).toBeNull();
+  expect(screen.queryByText("cutUpdateHint")).toBeNull();
+  queryState.hasCorrection = true;
+  view.rerender(detail());
+  expect(screen.getByText("cutUpdateHint")).toBeTruthy();
+});
 
 test("quiz bulk publication guards pending reviews in portals", async () => {
   detailState.task = {

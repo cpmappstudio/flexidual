@@ -20,10 +20,11 @@ import {
 import { getCourseGradingWeights } from "./gradingWeights";
 import { isValidGradingPolicy, isValidPoints } from "../../lib/grading";
 import { isValidAcademicPeriodGroups } from "../../lib/academic-period-groups";
-import { isValidQuizGrade, listQuizQuestions } from "./courseQuizzes";
+import { validatedQuizPoints, listQuizQuestions } from "./courseQuizzes";
 import type {
   publicationActivity,
   publicationCell,
+  storedPublicationCell,
   publicationContext,
 } from "./gradebookPublicationFields";
 
@@ -94,7 +95,7 @@ export async function readPublicationCell(
   ctx: QueryCtx,
   activity: Infer<typeof publicationActivity>,
   studentId: Id<"users">,
-): Promise<Infer<typeof publicationCell>> {
+): Promise<Infer<typeof storedPublicationCell>> {
   const base = {
     activityId: activity.id,
     assigned: true,
@@ -161,7 +162,7 @@ export async function projectTaskGradebookCell(
     recipient: Doc<"courseTaskRecipients"> | null;
     grade: Doc<"courseTaskGrades"> | null;
   },
-): Promise<Infer<typeof publicationCell>> {
+): Promise<Infer<typeof storedPublicationCell>> {
   const base = {
     activityId: activity.id,
     assigned: true,
@@ -186,22 +187,22 @@ export async function projectTaskGradebookCell(
     return { ...cell, issue: "submission_changed" };
   if (!isValidTaskGrade(result, activity.grading))
     return { ...cell, issue: "invalid" };
+  let quizPoints: number[] | undefined;
   if (activity.quiz) {
     let quizQuestions = questions?.get(task._id);
     if (!quizQuestions) {
       quizQuestions = listQuizQuestions(ctx, task._id);
       questions?.set(task._id, quizQuestions);
     }
-    if (
-      !(await isValidQuizGrade(
-        ctx,
-        task,
-        recipient,
-        result,
-        await quizQuestions,
-      ))
-    )
-      return { ...cell, issue: "quiz_incomplete" };
+    const points = await validatedQuizPoints(
+      ctx,
+      task,
+      recipient,
+      result,
+      await quizQuestions,
+    );
+    if (!points) return { ...cell, issue: "quiz_incomplete" };
+    quizPoints = points;
   }
   const view = projectGrade(result, activity.grading);
   return {
@@ -209,21 +210,9 @@ export async function projectTaskGradebookCell(
     points: view.points,
     institutionalPoints: view.institutionalPoints,
     comment: view.comment,
+    quizPoints,
+    automatic: result.source === "automatic" ? true : undefined,
   };
-}
-
-export async function latestPublished(
-  ctx: QueryCtx,
-  classId: Id<"classes">,
-  groupId: string | null,
-) {
-  return ctx.db
-    .query("courseGradebookPublications")
-    .withIndex("by_classId_and_groupId_and_status", (q) =>
-      q.eq("classId", classId).eq("groupId", groupId).eq("status", "published"),
-    )
-    .order("desc")
-    .first();
 }
 
 export async function nextStudent(
@@ -234,6 +223,7 @@ export async function nextStudent(
     "lastStudentId" | "legacyOffset"
   >,
 ) {
+  let studentId: Id<"users"> | undefined;
   if (course.enrollmentsMigratedAt) {
     // A batch can visit several students; Convex allows only one .paginate() per execution.
     const enrollment = await ctx.db
@@ -245,20 +235,21 @@ export async function nextStudent(
           : scope;
       })
       .first();
-    return {
-      studentId: enrollment?.studentId,
-      lastStudentId: enrollment?.studentId,
-      legacyOffset: 0,
-      isDone: !enrollment,
-    };
+    studentId = enrollment?.studentId;
+  } else {
+    studentId = [...new Set(course.students ?? [])][publication.legacyOffset];
   }
-  const roster = [...new Set(course.students ?? [])];
-  const offset = publication.legacyOffset;
+  if (!studentId) return null;
+  const student = await ctx.db.get("users", studentId);
+  if (!student) throw new ConvexError("INVALID_STUDENT");
   return {
-    studentId: roster[offset],
-    lastStudentId: undefined,
-    legacyOffset: offset + 1,
-    isDone: offset + 1 >= roster.length,
+    student: student.isActive ? student : null,
+    cursor: {
+      lastStudentId: course.enrollmentsMigratedAt ? studentId : undefined,
+      legacyOffset: course.enrollmentsMigratedAt
+        ? 0
+        : publication.legacyOffset + 1,
+    },
   };
 }
 

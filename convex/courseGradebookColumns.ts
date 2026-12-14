@@ -10,7 +10,7 @@ import {
   requireOpenCourse,
   requireTaskManager,
 } from "./model/courseTaskAccess";
-import { isStudentEnrolled } from "./model/enrollments";
+import { isActiveStudentEnrolled } from "./model/enrollments";
 import {
   getCourseGradingSchool,
   gradingConfigurationValidator,
@@ -289,11 +289,7 @@ export const saveGrade = mutation({
     validateOperation(args.operationId, args.expectedVersion);
     if (column.version !== args.expectedColumnVersion)
       throw new ConvexError("GRADEBOOK_CHANGED");
-    const student = await ctx.db.get("users", args.studentId);
-    if (
-      !student?.isActive ||
-      !(await isStudentEnrolled(ctx, course, args.studentId))
-    )
+    if (!(await isActiveStudentEnrolled(ctx, course, args.studentId)))
       throw new ConvexError("INVALID_STUDENT");
     if (
       (args.points !== null &&

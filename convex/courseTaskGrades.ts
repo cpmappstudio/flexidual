@@ -6,6 +6,11 @@ import { ConvexError, v } from "convex/values";
 import { query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation } from "./functions";
+import {
+  getTaskCut,
+  getTaskCutGrade,
+  requireIndividualPublication,
+} from "./model/gradebookCutState";
 import { getCurrentUserOrThrow } from "./users";
 import { getCourseTaskAccess } from "./model/courseTaskAccess";
 import {
@@ -71,21 +76,42 @@ async function getTarget(
   return { user, task, access, studentId, recipient, grade };
 }
 
+function individualHistory(ctx: QueryCtx, gradeId: Id<"courseTaskGrades">) {
+  return ctx.db
+    .query("courseTaskGradeHistory")
+    .withIndex("by_gradeId_and_version", (q) => q.eq("gradeId", gradeId))
+    .order("desc");
+}
+
 export const get = query({
   args: { taskId: v.id("courseTasks"), studentId: v.optional(v.id("users")) },
-  returns: gradeEditorStateValidator,
+  returns: gradeEditorStateValidator.extend({
+    hasIndividualHistory: v.optional(v.boolean()),
+  }),
   handler: async (ctx, { taskId, studentId }) => {
     const { task, access, recipient, grade } = await getTarget(
       ctx,
       taskId,
       studentId,
     );
-    return projectGradeEditorState(
+    const state = projectGradeEditorState(
       quizTaskForRecipient(task, recipient),
       grade,
       recipient.submissionRevision,
       access.kind === "manager",
+      await getTaskCutGrade(ctx, task, recipient.studentId),
     );
+    return {
+      ...state,
+      ...(access.kind === "manager" &&
+        task.kind !== "quiz" &&
+        grade && {
+          hasIndividualHistory: !!(await individualHistory(
+            ctx,
+            grade._id,
+          ).first()),
+        }),
+    };
   },
 });
 
@@ -197,6 +223,7 @@ export const publish = mutation({
     }
     if ((grade?.version ?? 0) !== args.expectedVersion)
       throw new ConvexError("GRADE_CHANGED");
+    await requireIndividualPublication(ctx, task);
     if (!grade?.draft) throw new ConvexError("GRADE_DRAFT_REQUIRED");
     if (
       recipient.submissionRevision !== args.expectedSubmissionRevision ||
@@ -278,6 +305,7 @@ export const hasPublishableDrafts = query({
   handler: async (ctx, { taskId }) => {
     const { task, access } = await getTaskAccess(ctx, taskId);
     requireGradableTask(task, access);
+    if (await getTaskCut(ctx, task)) return false;
     const questions =
       task.kind === "quiz" ? await listQuizQuestions(ctx, taskId) : null;
     for await (const grade of taskDrafts(ctx, taskId)) {
@@ -303,6 +331,7 @@ export const publishAll = mutation({
   handler: async (ctx, { taskId, operationId, continuation }) => {
     const { task, access, user } = await getTaskAccess(ctx, taskId);
     requireGradableTask(task, access);
+    await requireIndividualPublication(ctx, task);
     const now = Date.now();
     const before = continuation?.before ?? now;
     if (
@@ -357,11 +386,9 @@ export const history = query({
     if (access.kind !== "manager") throw new ConvexError("PERMISSION_DENIED");
     if (!grade || !grading)
       return { page: [], isDone: true, continueCursor: "" };
-    const page = await ctx.db
-      .query("courseTaskGradeHistory")
-      .withIndex("by_gradeId_and_version", (q) => q.eq("gradeId", grade._id))
-      .order("desc")
-      .paginate(args.paginationOpts);
+    const page = await individualHistory(ctx, grade._id).paginate(
+      args.paginationOpts,
+    );
     return {
       ...page,
       page: page.page.map((entry) => ({

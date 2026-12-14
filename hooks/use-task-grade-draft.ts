@@ -86,23 +86,20 @@ function decode(value: unknown): TaskGradeDraft | undefined {
   };
 }
 
-function taskDraftPrefix(userId: string, taskId: string) {
-  return `flexidual:task-grade:${userId}:${taskId}:`;
+function taskDraftPrefix(userId: string) {
+  return `flexidual:task-grade:${userId}:`;
 }
 
-export function hasUnloadedTaskGradeDraft(
+export function hasTaskGradeDraft(
   userId: string | null | undefined,
-  taskId: string,
-  loadedStudentIds: ReadonlySet<string>,
+  matches: (taskId: string, studentId: string) => boolean,
 ) {
   if (!userId) return false;
-  const prefix = taskDraftPrefix(userId, taskId);
+  const prefix = taskDraftPrefix(userId);
   for (const key of sessionDraftKeys()) {
-    if (
-      !key.startsWith(prefix) ||
-      loadedStudentIds.has(key.slice(prefix.length))
-    )
-      continue;
+    if (!key.startsWith(prefix)) continue;
+    const [taskId, studentId] = key.slice(prefix.length).split(":");
+    if (!matches(taskId, studentId)) continue;
     try {
       if (decode(JSON.parse(readSessionDraft(key) ?? "null"))) return true;
     } catch {
@@ -114,6 +111,8 @@ export function hasUnloadedTaskGradeDraft(
 
 export function useTaskGradeDraft(taskId: string, studentId: string) {
   const { userId } = useAuth();
-  const key = userId ? taskDraftPrefix(userId, taskId) + studentId : undefined;
+  const key = userId
+    ? `${taskDraftPrefix(userId)}${taskId}:${studentId}`
+    : undefined;
   return useSessionDraft(key, decode);
 }

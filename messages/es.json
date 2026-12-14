@@ -1,7 +1,7 @@
 {
   "gradebook": {
     "manual": {
-      "unsavedDrafts": "Hay notas sin guardar en otras páginas. Guárdalas o descártalas antes de publicar.",
+      "unsavedDrafts": "Hay calificaciones sin guardar. Guárdalas o descártalas antes de publicar.",
       "pendingChanges": "Corrige las calificaciones inválidas y espera a que se guarden los cambios antes de continuar.",
       "pending": "Nota pendiente",
       "noComment": "Sin comentario",
@@ -61,9 +61,17 @@
     },
     "student": {
       "title": "Mis calificaciones",
-      "notPublished": "Las notas de este corte aún no están publicadas.",
+      "noGrades": "Aún no hay notas disponibles",
+      "availableGrades": "{total, plural, one {Nota disponible} other {{count} de # notas disponibles}}",
       "grade": "Nota",
-      "final": "Definitiva del periodo"
+      "final": "Definitiva del periodo",
+      "activity": "Actividad",
+      "cutGrade": "Nota del corte",
+      "periodWeight": "{percentage} del periodo",
+      "detailsFor": "Ver detalle de la nota de {name}",
+      "noActivities": "Todavía no hay actividades disponibles en este corte.",
+      "earlierSubmission": "Esta nota corresponde a una entrega anterior.",
+      "weight": "Porcentaje"
     },
     "publication": {
       "notYetAvailable": "Las actividades aún no están disponibles.",
@@ -138,7 +146,6 @@
     "gradesScheduled": "{count, plural, one {# nota programada para el cierre.} other {# notas programadas para el cierre.}}",
     "publishAllAtClose": "Publicar todas al cierre",
     "publishNowHint": "Al publicar, guardas la revisión y el estudiante puede ver la calificación y sus resultados.",
-    "gradeAvailableAt": "La calificación y las respuestas correctas se mostrarán al cerrar el quiz: {date}.",
     "preparedGrade": "Calificación preparada",
     "gradeScheduled": "Programada para el cierre",
     "publishAtClose": "Publicar al cierre",
@@ -170,8 +177,8 @@
     "scoringRulesTitle": "Cómo se califica",
     "unansweredScoreHint": "Las preguntas sin responder valen cero.",
     "multipleChoiceScoringHint": "Selección múltiple: solo puntúa si marcas todas las respuestas correctas y ninguna incorrecta.",
-    "resultsAvailableAt": "Podrás ver los resultados después del cierre y de la publicación de tu nota. Cierre: {date}.",
-    "gradePending": "Podrás ver tus resultados cuando tu profesor los publique.",
+    "resultsAvailableAt": "Podrás revisar cada respuesta cuando se publique tu nota y cierre el quiz ({date}).",
+    "gradePending": "El desglose por pregunta aún no está disponible.",
     "yourAnswer": "Tu respuesta",
     "correctAnswer": "Respuesta correcta",
     "reviewUpdating": "Actualizando revisión…",
@@ -200,7 +207,7 @@
     "manualQuestionHint": "Tus estudiantes responderán por escrito. Tú revisarás y calificarás sus respuestas.",
     "questionLimit": "{count} de {max} preguntas",
     "questionPoints": "{points} puntos",
-    "reviewAtCloseHint": "Los resultados se muestran después del cierre y de la publicación de la nota.",
+    "reviewAtCloseHint": "Podrás revisar cada respuesta cuando se publique tu nota y cierre el quiz.",
     "invalidDuration": "Escribe un número entero de minutos, entre 1 y 1440.",
     "invalidQuestions": "Revisa que cada pregunta tenga enunciado y peso. Las de selección necesitan de 2 a 10 opciones y sus respuestas correctas marcadas. La suma de los pesos no puede superar 1.000.000.",
     "invalidDates": "Elige un cierre futuro, posterior al inicio y dentro del periodo del curso. Si programas el inicio, también debe ser futuro.",
@@ -211,7 +218,7 @@
     "scheduleQuiz": "Programar quiz",
     "save": "Guardar cambios",
     "settingsChanged": "La configuración cambió mientras editabas. Cargar la versión actual reemplazará tus cambios sin guardar.",
-    "leaveReviewDescription": "Si sales sin publicar, perderás los puntajes y el comentario que cambiaste.",
+    "leaveReviewDescription": "Si sales sin guardar, perderás los puntajes y el comentario que cambiaste.",
     "leaveTitle": "¿Salir sin guardar?",
     "leaveDescription": "Si sales ahora, perderás los cambios que no has guardado.",
     "keepEditing": "Seguir editando",
@@ -268,7 +275,7 @@
     "privateDraft": "Borrador privado",
     "gradePublished": "Publicada",
     "reviewNotSaved": "Sin publicar",
-    "partialReviewHint": "Completa los puntajes pendientes para publicar.",
+    "partialReviewHint": "Completa los puntajes pendientes para terminar la revisión.",
     "multipleChoice": "Selección múltiple",
     "correctOptionsHint": "Opciones · Selecciona todas las respuestas correctas",
     "multipleChoiceAnswerHint": "Selecciona todas las respuestas correctas",
@@ -327,7 +334,7 @@
       "commentPlaceholder": "Destaca un logro o sugiere qué mejorar.",
       "gradePending": "Calificación pendiente",
       "checkScores": "Revisa los puntajes",
-      "scheduled": "Publicación programada"
+      "scheduled": "Publicación programada para el {date}."
     },
     "images": {
       "include": "Incluir imágenes en los enunciados",
@@ -422,6 +429,8 @@
     "studentGrade": "Calificación de {name} (sobre {max})",
     "savingDraft": "Guardando borrador privado…",
     "retryDraft": "Reintentar guardado del borrador",
+    "cutUpdateHint": "El estudiante verá los cambios cuando actualices el corte en Gradebook.",
+    "individualHistory": "Historial de publicaciones individuales",
     "saveForCurrentSubmission": "Conservar nota para la entrega actual",
     "settingsTitle": "Política de calificaciones",
     "settingsDescription": "Calificación numérica para nuevas actividades calificables. Los cambios no modifican las escalas de actividades existentes ni las notas publicadas.",
@@ -457,7 +466,7 @@
     "publishAllPending": "Corrige las notas inválidas y espera a que se guarden los borradores antes de publicar.",
     "publishAllError": "{count, plural, =0 {No se pudieron publicar las notas. Inténtalo de nuevo.} other {Se publicaron # notas antes de un error. Reintenta para publicar las restantes.}}",
     "history": "Historial de publicaciones",
-    "noHistory": "No se han publicado calificaciones.",
+    "noHistory": "No hay publicaciones individuales.",
     "loadMore": "Cargar más",
     "hasGrades": "Esta actividad tiene evaluaciones y no se puede eliminar. Ciérrala para impedir nuevas entregas sin perder las notas."
   },

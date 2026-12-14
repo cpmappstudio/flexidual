@@ -3,7 +3,7 @@ import { query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getCurrentUserOrThrow } from "./users";
 import { requireTaskManager } from "./model/courseTaskAccess";
-import { isStudentEnrolled } from "./model/enrollments";
+import { isActiveStudentEnrolled } from "./model/enrollments";
 import { getCoursePeriodGroups } from "./model/academicPeriodGroups";
 import { getCourseGradingPolicy } from "./model/grading";
 import { projectTaskGradebookCell } from "./model/gradebookPublication";
@@ -158,7 +158,7 @@ export async function getCourseGradebookReport(
   const page = roster.slice(offset, offset + pageSize);
   const enrolled = [];
   for (const studentId of page)
-    if (await isStudentEnrolled(ctx, course, studentId))
+    if (await isActiveStudentEnrolled(ctx, course, studentId))
       enrolled.push(studentId);
   const costs = await quizReadCosts(ctx, tasks);
   const batches: Infer<typeof gradebookCellRequest>[][] = [];
@@ -258,7 +258,7 @@ async function readCells(
   )
     throw new ConvexError("INVALID_GRADEBOOK_PAGE");
   for (const studentId of new Set(cells.map((c) => c.studentId)))
-    if (!(await isStudentEnrolled(ctx, course, studentId)))
+    if (!(await isActiveStudentEnrolled(ctx, course, studentId)))
       throw new ConvexError("INVALID_STUDENT");
   const questions = new Map<
     Id<"courseTasks">,

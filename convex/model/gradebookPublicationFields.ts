@@ -55,6 +55,11 @@ export const publicationCell = v.object({
     ),
   ),
 });
+// Only the locked quiz review endpoint may expose the per-question breakdown to students.
+export const storedPublicationCell = publicationCell.extend({
+  quizPoints: v.optional(v.array(v.number())),
+  automatic: v.optional(v.literal(true)),
+});
 export const publicationContext = v.object({
   className: v.string(),
   periodName: v.union(v.string(), v.null()),
@@ -93,7 +98,7 @@ export const gradebookPublicationResultFields = v.object({
   publicationId: v.id("courseGradebookPublications"),
   studentId: v.id("users"),
   studentName: v.string(),
-  cells: v.array(publicationCell),
+  cells: v.array(storedPublicationCell),
   complete: v.boolean(),
   canPublish: v.boolean(),
   total: gradebookTotalValidator,

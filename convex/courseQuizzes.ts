@@ -5,6 +5,10 @@ import { internal } from "./_generated/api";
 import schema from "./schema";
 import { query, type QueryCtx } from "./_generated/server";
 import { mutation, internalMutation } from "./functions";
+import {
+  requireIndividualPublication,
+  getTaskCutGrade,
+} from "./model/gradebookCutState";
 import { getCurrentUserOrThrow } from "./users";
 import {
   areQuizResultsAvailable,
@@ -631,22 +635,36 @@ export const getReview = query({
       !areQuizResultsAvailable(quizTaskForRecipient(task, recipient))
     )
       throw new ConvexError("QUIZ_REVIEW_LOCKED");
-    const grade = await findTaskGrade(ctx, taskId, targetId);
-    if (access.kind === "student" && !grade?.published) return null;
+    const manager = access.kind === "manager";
+    const cut = manager ? null : await getTaskCutGrade(ctx, task, targetId);
+    const cell = cut?.cell;
+    const points = cell?.quizPoints;
+    if (
+      cut &&
+      (!cell || cell.submissionRevision !== recipient.submissionRevision)
+    )
+      return null;
+    // Only older cuts need the original grade, and only its exact revision is safe.
+    const grade = points ? null : await findTaskGrade(ctx, taskId, targetId);
+    if (cell && !points && cell.version !== grade?.version) return null;
+    if (!manager && !cell && !grade?.published) return null;
+    const result =
+      manager || cell ? (grade?.draft ?? grade?.published) : grade?.published;
     const questions = await listQuizQuestions(ctx, taskId);
     const answers = await listQuizAnswers(ctx, taskId, recipient._id);
-    const result =
-      access.kind === "manager"
-        ? (grade?.draft ?? grade?.published)
-        : grade?.published;
-    const scores =
-      result?.quizScores ??
-      (access.kind === "manager"
-        ? scoreQuizAnswers(questions, answers)
-        : questions.map((question) => ({
-            questionId: question._id,
-            points: null,
-          })));
+    if (points && points.length !== questions.length) return null;
+    const scores = points
+      ? questions.map((question, i) => ({
+          questionId: question._id,
+          points: points[i],
+        }))
+      : (result?.quizScores ??
+        (manager
+          ? scoreQuizAnswers(questions, answers)
+          : questions.map((question) => ({
+              questionId: question._id,
+              points: null,
+            }))));
     return {
       questions: orderQuizQuestions(
         questions,
@@ -658,10 +676,10 @@ export const getReview = query({
         version,
       })),
       scores,
-      version: access.kind === "manager" ? (grade?.version ?? 0) : 0,
+      version: manager ? (grade?.version ?? 0) : 0,
       submissionRevision: recipient.submissionRevision,
       grading: task.grading,
-      comment: result?.comment,
+      comment: cell ? cell.comment : result?.comment,
     };
   },
 });
@@ -754,6 +772,7 @@ export const saveReview = mutation({
         throw new ConvexError("INVALID_GRADE_REQUEST");
       return grade.version;
     }
+    if (args.publish) await requireIndividualPublication(ctx, task);
     if ((grade?.version ?? 0) !== args.expectedVersion)
       throw new ConvexError("GRADE_CHANGED");
     if (

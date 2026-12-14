@@ -115,7 +115,7 @@ export function CourseTaskGrade({
               }),
             })}
           </p>
-          {grade.published.comment && (
+          {!studentId && grade.published.comment && (
             <p className="whitespace-pre-wrap break-words text-sm">
               {grade.published.comment}
             </p>
@@ -126,14 +126,16 @@ export function CourseTaskGrade({
         <p className="text-sm text-muted-foreground">{t("newSubmission")}</p>
       )}
       {studentId && (
+        <GradeEditor
+          key={`${taskId}:${studentId}`}
+          taskId={taskId}
+          studentId={studentId}
+          submissionRevision={submissionRevision ?? 0}
+          grade={grade}
+        />
+      )}
+      {studentId && grade.hasIndividualHistory && (
         <>
-          <GradeEditor
-            key={`${taskId}:${studentId}`}
-            taskId={taskId}
-            studentId={studentId}
-            submissionRevision={submissionRevision ?? 0}
-            grade={grade}
-          />
           <div>
             <Button
               type="button"
@@ -142,7 +144,7 @@ export function CourseTaskGrade({
               onClick={() => setHistoryOpen(!historyOpen)}
               aria-expanded={historyOpen}
             >
-              {t("history")}
+              {t(grade.cutPublished ? "individualHistory" : "history")}
             </Button>
           </div>
           {historyOpen && (
@@ -161,6 +163,7 @@ export function CourseTaskGrade({
 
 export type GradeActions = {
   busy: boolean;
+  hasPendingChanges: boolean;
   canSave: boolean;
   canPublish: boolean;
   saveDraft: () => Promise<boolean>;
@@ -258,9 +261,19 @@ export function GradeEditor({
   const clearConfirmedDraft = useEffectEvent((operationId: string) => {
     clearDraftIf((current) => current.operationId === operationId);
   });
+  const waiting = grade.version < pendingVersion;
+  const needsCurrentRevision =
+    !!saved && saved.submissionRevision !== submissionRevision;
+  const hasPendingChanges = busy || waiting || stale || hasChanges;
+  const reverted = !!draft && !hasPendingChanges && !needsCurrentRevision;
   useEffect(() => {
-    if (recoveredConfirmation && draft) clearConfirmedDraft(draft.operationId);
-  }, [recoveredConfirmation, draft]);
+    if (
+      draft &&
+      (recoveredConfirmation ||
+        (reverted && comment === (saved?.comment ?? "")))
+    )
+      clearConfirmedDraft(draft.operationId);
+  }, [recoveredConfirmation, reverted, draft, comment, saved?.comment]);
   useEffect(() => {
     if (!hasChanges) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -270,9 +283,6 @@ export function GradeEditor({
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [hasChanges]);
-  const needsCurrentRevision =
-    !!saved && saved.submissionRevision !== submissionRevision;
-  const waiting = grade.version < pendingVersion;
   const canSave =
     !busy &&
     !waiting &&
@@ -281,6 +291,7 @@ export function GradeEditor({
     (hasChanges ||
       ((!compact || Boolean(renderActions)) && needsCurrentRevision));
   const canPublish =
+    !grade.cutPublished &&
     !busy &&
     !waiting &&
     !stale &&
@@ -382,15 +393,13 @@ export function GradeEditor({
 
   return (
     <form
-      data-pending-grade={busy || waiting || stale || hasChanges || undefined}
+      data-pending-grade={hasPendingChanges || undefined}
       className={renderActions ? "grid w-full min-w-0 gap-2" : "grid gap-3"}
       onBlur={(event) => {
-        if (
-          !event.currentTarget.contains(event.relatedTarget) &&
-          draft &&
-          !saveFailed
-        )
-          void mutate("save");
+        if (event.currentTarget.contains(event.relatedTarget) || !draft) return;
+        if (reverted)
+          clearDraftIf((current) => current.operationId === draft.operationId);
+        else if (!saveFailed) void mutate("save");
       }}
       onSubmit={(event) => {
         event.preventDefault();
@@ -465,6 +474,7 @@ export function GradeEditor({
         <GradeEditorActions
           render={renderActions}
           busy={busy}
+          hasPendingChanges={hasPendingChanges}
           canSave={canSave}
           canPublish={canPublish}
           saveDraft={() => mutate("save")}
@@ -482,7 +492,14 @@ export function GradeEditor({
           </p>
         )
       )}
-      {(!compact || stale || saveFailed) && (
+      {grade.cutPublished &&
+        (grade.draft || hasChanges) &&
+        (!compact || renderActions) && (
+          <p className="text-xs text-muted-foreground">{t("cutUpdateHint")}</p>
+        )}
+      {((!compact && (!grade.cutPublished || needsCurrentRevision)) ||
+        stale ||
+        saveFailed) && (
         <div
           className={
             renderActions
@@ -521,7 +538,7 @@ export function GradeEditor({
               {t(saveFailed ? "retryDraft" : "saveForCurrentSubmission")}
             </Button>
           )}
-          {!compact && (
+          {!compact && !grade.cutPublished && (
             <Button
               type="button"
               disabled={!canPublish}

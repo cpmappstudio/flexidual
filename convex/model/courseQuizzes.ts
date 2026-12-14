@@ -399,6 +399,13 @@ export function scoreQuizAnswers(
 }
 
 export async function isValidQuizGrade(
+  ...args: Parameters<typeof validatedQuizPoints>
+) {
+  return (await validatedQuizPoints(...args)) !== null;
+}
+
+// The stored order is fixed after release, independent of each student's shuffle.
+export async function validatedQuizPoints(
   ctx: QueryCtx,
   task: Doc<"courseTasks">,
   recipient: Doc<"courseTaskRecipients">,
@@ -417,7 +424,7 @@ export async function isValidQuizGrade(
     new Set(result.quizScores.map((score) => score.questionId)).size !==
       questions.length
   )
-    return false;
+    return null;
   const scores = new Map(
     result.quizScores.map((score) => [score.questionId, score.points]),
   );
@@ -430,19 +437,18 @@ export async function isValidQuizGrade(
       );
     })
   )
-    return false;
+    return null;
   const expected = scoreQuizAnswers(
     questions,
     await listQuizAnswers(ctx, task._id, recipient._id),
     result.quizScores,
   );
-  return (
-    expected.every((score) => score.points === scores.get(score.questionId)) &&
-    sumQuizPoints(
-      expected.map((score) => score.points ?? 0),
-      grading.decimalPlaces,
-    ) === result.points
-  );
+  if (expected.some((score) => score.points !== scores.get(score.questionId)))
+    return null;
+  const points = expected.map((score) => score.points ?? 0);
+  return sumQuizPoints(points, grading.decimalPlaces) === result.points
+    ? points
+    : null;
 }
 
 export async function finalizeQuiz(

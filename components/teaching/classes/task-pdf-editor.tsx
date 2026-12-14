@@ -94,6 +94,7 @@ export function TaskPdfEditor({
       : "skip",
   );
   const gradeForEditing = editing && grade?.grading ? grade : null;
+  const cutPublished = gradeForEditing?.cutPublished;
   const unsaved =
     !completed && !leaving && (dirty || Boolean(pending) || saving);
   const submissionHref = document
@@ -137,9 +138,13 @@ export function TaskPdfEditor({
     if (await correction.save()) setLeaving(true);
   }
 
-  async function saveAndPublish(actions: GradeActions) {
+  async function saveWithGrade(actions: GradeActions) {
     setPublishing(true);
     try {
+      if (cutPublished) {
+        await keepGradeDraft(actions, true);
+        return;
+      }
       if (
         await actions.publish(
           async () => !hasPdfChanges || (await correction.save()),
@@ -151,16 +156,17 @@ export function TaskPdfEditor({
     }
   }
 
-  async function keepGradeDraft(actions: GradeActions) {
+  async function keepGradeDraft(actions: GradeActions, savePdf = false) {
     if (actions.canSave && !(await actions.saveDraft())) return;
     if (!hasPdfChanges) setLeaving(true);
+    else if (savePdf) await saveAndReturn();
   }
 
   function fileActions(actions?: GradeActions) {
     const saveLabel = t(
       saving || publishing
         ? "saving"
-        : actions
+        : actions && !cutPublished
           ? "saveAndPublish"
           : pending
             ? "retrySave"
@@ -187,12 +193,15 @@ export function TaskPdfEditor({
                 actions
                   ? publishing ||
                     conflict ||
-                    !actions.canPublish ||
+                    (cutPublished
+                      ? !actions.canSave &&
+                        (actions.hasPendingChanges || !hasPdfChanges)
+                      : !actions.canPublish) ||
                     (hasPdfChanges && !canSavePdf)
                   : !canSavePdf
               }
               onClick={() =>
-                void (actions ? saveAndPublish(actions) : saveAndReturn())
+                void (actions ? saveWithGrade(actions) : saveAndReturn())
               }
             >
               {saving || publishing ? (

@@ -16,6 +16,7 @@ import {
   gradeEditorStateValidator,
   projectGradeEditorState,
 } from "./model/grading";
+import { getTaskCut, getTaskCutGrade } from "./model/gradebookCutState";
 import { getCurrentUserOrThrow } from "./users";
 import { quizTaskForRecipient } from "../lib/course-quizzes";
 import { courseQuizAccessValidator } from "./model/courseQuizValidators";
@@ -23,6 +24,9 @@ import {
   MAX_TASK_SUBMISSION_FILES,
   validTaskFileSet,
 } from "../lib/course-task-files";
+
+// Each official result may include feedback for all 100 columns.
+const CUT_SUBMISSIONS_PAGE_SIZE = 10;
 
 const fileSummary = v.object({
   id: v.id("courseTaskFiles"),
@@ -240,17 +244,34 @@ export const listForTask = query({
     if (!task) throw new ConvexError("TASK_NOT_FOUND");
     const access = await getCourseTaskAccess(ctx, task, user._id);
     if (access.kind !== "manager") throw new ConvexError("PERMISSION_DENIED");
+    const cut = task.grading ? await getTaskCut(ctx, task) : null;
     const page = await ctx.db
       .query("courseTaskRecipients")
       .withIndex("by_taskId_and_studentId", (q) => q.eq("taskId", task._id))
-      .paginate(args.paginationOpts);
+      .paginate(
+        cut
+          ? {
+              ...args.paginationOpts,
+              numItems: Math.min(
+                CUT_SUBMISSIONS_PAGE_SIZE,
+                args.paginationOpts.numItems,
+              ),
+              maximumRowsRead: Math.min(
+                CUT_SUBMISSIONS_PAGE_SIZE,
+                args.paginationOpts.maximumRowsRead ??
+                  CUT_SUBMISSIONS_PAGE_SIZE,
+              ),
+            }
+          : args.paginationOpts,
+      );
     const grading =
       task.releasedAt !== undefined && !task.isDraft ? task.grading : undefined;
     const rows = await Promise.all(
       page.page.map(async (recipient) => {
-        const [student, grade] = await Promise.all([
+        const [student, grade, cutGrade] = await Promise.all([
           ctx.db.get("users", recipient.studentId),
           grading ? findTaskGrade(ctx, task._id, recipient.studentId) : null,
+          cut ? getTaskCutGrade(ctx, task, recipient.studentId, cut) : null,
         ]);
         return {
           studentId: recipient.studentId,
@@ -270,6 +291,7 @@ export const listForTask = query({
                 grade,
                 recipient.submissionRevision,
                 true,
+                cutGrade,
               )
             : undefined,
         };

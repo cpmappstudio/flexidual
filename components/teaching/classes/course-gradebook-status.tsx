@@ -136,7 +136,9 @@ export function CourseGradebookStatus({
 export function CourseGradebookCutStatus({
   state,
 }: {
-  state: Overview["cuts"][number] | undefined;
+  state:
+    | Pick<Overview["cuts"][number], "publishedAt" | "hasUnpublishedChanges">
+    | undefined;
 }) {
   const t = useTranslations();
   if (!state) return null;

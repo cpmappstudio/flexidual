@@ -143,6 +143,7 @@ import type * as model_sessionLeadership from "../model/sessionLeadership.js";
 import type * as model_sessionVideoLessons from "../model/sessionVideoLessons.js";
 import type * as model_studentAttendance from "../model/studentAttendance.js";
 import type * as model_studentDashboardAccess from "../model/studentDashboardAccess.js";
+import type * as model_studentGradebook from "../model/studentGradebook.js";
 import type * as model_surveyAccess from "../model/surveyAccess.js";
 import type * as model_systemNotificationEvents from "../model/systemNotificationEvents.js";
 import type * as model_systemNotifications from "../model/systemNotifications.js";
@@ -316,6 +317,7 @@ declare const fullApi: ApiFromModules<{
   "model/sessionVideoLessons": typeof model_sessionVideoLessons;
   "model/studentAttendance": typeof model_studentAttendance;
   "model/studentDashboardAccess": typeof model_studentDashboardAccess;
+  "model/studentGradebook": typeof model_studentGradebook;
   "model/surveyAccess": typeof model_surveyAccess;
   "model/systemNotificationEvents": typeof model_systemNotificationEvents;
   "model/systemNotifications": typeof model_systemNotifications;

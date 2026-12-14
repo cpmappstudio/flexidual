@@ -60,10 +60,11 @@ import {
 } from "./course-task-attachments";
 import { useTaskFileRequest } from "@/hooks/use-task-file-request";
 import { useTaskFeedbackDraft } from "@/hooks/use-task-feedback-draft";
-import { hasUnloadedTaskGradeDraft } from "@/hooks/use-task-grade-draft";
+import { hasTaskGradeDraft } from "@/hooks/use-task-grade-draft";
 import { TaskPreviousCorrection } from "./course-task-previous-correction";
 import { CourseTaskGrade, GradeEditor, GradeValue } from "./course-task-grade";
 import { CourseTaskHeader } from "./course-task-header";
+import { StudentSubmissionDetails } from "./course-student-submission";
 import { CourseTaskSummary } from "./course-task-summary";
 import { CourseQuizDetail } from "./course-quiz-detail";
 import { CourseQuizTeacherReview } from "./course-quiz-teacher-review";
@@ -364,27 +365,7 @@ function StudentTaskSubmission({
   );
 
   return (
-    <section className="min-w-0 space-y-4 rounded-xl border bg-muted/40 p-4 sm:p-5">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="font-semibold text-foreground">{t("yourSubmission")}</h3>
-        {hasSubmission && (
-          <Badge
-            variant={submission.submittedLate ? "outline" : "active"}
-            className={
-              submission.submittedLate
-                ? "border-warning/40 bg-warning/15 text-warning-foreground"
-                : undefined
-            }
-          >
-            {t(submission.submittedLate ? "submittedLate" : "submittedOnTime")}
-          </Badge>
-        )}
-      </div>
-      {hasSubmission ? (
-        <TaskAttachmentList files={submission.files} plain submission compact />
-      ) : (
-        <p className="text-sm text-muted-foreground">{t("notSubmitted")}</p>
-      )}
+    <StudentSubmissionDetails submission={submission} timeZone={timeZone}>
       {hasSubmission ? (
         canSubmit || isEditingSubmission ? (
           <Dialog
@@ -431,28 +412,7 @@ function StudentTaskSubmission({
       ) : (
         <p className="text-sm text-muted-foreground">{t("submissionClosed")}</p>
       )}
-      {hasSubmission && submission.feedback && (
-        <div className="flex max-w-2xl min-w-0 items-start gap-3 rounded-2xl rounded-tl-sm bg-primary/5 px-4 py-3">
-          <MessageSquareText
-            className="mt-0.5 size-5 shrink-0 text-primary"
-            aria-hidden="true"
-          />
-          <div className="min-w-0 space-y-1">
-            <h4 className="text-sm font-semibold text-primary">
-              {t("teacherFeedback")}
-            </h4>
-            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground [overflow-wrap:anywhere]">
-              {submission.feedback.text}
-            </p>
-          </div>
-        </div>
-      )}
-      <TaskPreviousCorrection
-        correction={submission.previousCorrection}
-        timeZone={timeZone}
-        compactFiles
-      />
-    </section>
+    </StudentSubmissionDetails>
   );
 }
 
@@ -483,11 +443,12 @@ function TeacherTaskSubmissions({
     { taskId },
     { initialNumItems: 20 },
   );
+  const cutPublished = results.some(({ grade }) => grade?.cutPublished);
   const publicationScheduled =
     quiz && results.some(({ grade }) => grade?.availableAt !== undefined);
   const hasPublishableDrafts = useQuery(
     api.courseTaskGrades.hasPublishableDrafts,
-    canGrade ? { taskId } : "skip",
+    canGrade && !cutPublished ? { taskId } : "skip",
   );
   const publishAll = useMutation(api.courseTaskGrades.publishAll);
   const publishing = useRef(false);
@@ -498,6 +459,7 @@ function TeacherTaskSubmissions({
 
   async function publishAllGrades() {
     if (!canPublishAll || publishing.current) return;
+    const loaded = new Set<string>(results.map(({ studentId }) => studentId));
     if (
       submissionsRef.current?.querySelector("[data-pending-grade]") ||
       (quiz &&
@@ -507,10 +469,9 @@ function TeacherTaskSubmissions({
           (element) =>
             element.getAttribute("data-pending-quiz-review") === taskId,
         )) ||
-      hasUnloadedTaskGradeDraft(
+      hasTaskGradeDraft(
         userId,
-        taskId,
-        new Set(results.map(({ studentId }) => studentId)),
+        (id, studentId) => id === taskId && !loaded.has(studentId),
       )
     ) {
       toast.warning(gradingT("publishAllPending"));
@@ -721,19 +682,28 @@ function TeacherTaskSubmissions({
         {individualAccess && (
           <CourseQuizAccessButton taskId={taskId} timeZone={timeZone} />
         )}
-        {canGrade && (!quiz || hasPublishableDrafts || publishingAll) && (
-          <Button
-            type="button"
-            size="sm"
-            disabled={!canPublishAll}
-            onClick={() => void publishAllGrades()}
-          >
-            {publishingAll && <Spinner aria-hidden="true" />}
-            {publicationScheduled
-              ? quizT("publishAllAtClose")
-              : gradingT("publishAll")}
-          </Button>
-        )}
+        {canGrade &&
+          cutPublished &&
+          results.some(({ grade }) => grade?.draft) && (
+            <p className="text-xs text-muted-foreground">
+              {gradingT("cutUpdateHint")}
+            </p>
+          )}
+        {canGrade &&
+          !cutPublished &&
+          (!quiz || hasPublishableDrafts || publishingAll) && (
+            <Button
+              type="button"
+              size="sm"
+              disabled={!canPublishAll}
+              onClick={() => void publishAllGrades()}
+            >
+              {publishingAll && <Spinner aria-hidden="true" />}
+              {publicationScheduled
+                ? quizT("publishAllAtClose")
+                : gradingT("publishAll")}
+            </Button>
+          )}
       </div>
       {status === "LoadingFirstPage" ? (
         <Skeleton className="h-56 w-full" />

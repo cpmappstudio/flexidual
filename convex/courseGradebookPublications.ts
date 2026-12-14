@@ -9,13 +9,15 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { getCurrentUserOrThrow } from "./users";
 import { requireTaskManager } from "./model/courseTaskAccess";
-import { isStudentEnrolled } from "./model/enrollments";
+import { isActiveStudentEnrolled } from "./model/enrollments";
 import { getCoursePeriodGroups } from "./model/academicPeriodGroups";
 import { createSystemNotification } from "./model/systemNotifications";
 import { getClassNotificationContext } from "./model/systemNotificationEvents";
 import { latestPublishedFinal, startFinal } from "./courseGradebookFinals";
 import {
   getCutState,
+  latestPublished,
+  getStudentCutResult,
   ensureCutState,
   rememberPublishedCut,
 } from "./model/gradebookCutState";
@@ -23,14 +25,16 @@ import {
   finalSummary,
   finalTotal,
   summarizeFinal,
+  finalContribution,
 } from "./model/gradebookFinalFields";
+import { getStudentGradebookActivities } from "./model/studentGradebook";
+import { getClassTimeZone } from "./model/timeZone";
 import {
   getPublicationContext,
   getPublicationActivities,
   publicationReadiness,
   publicationContextMatches,
   readPublicationCell,
-  latestPublished,
   nextStudent,
 } from "./model/gradebookPublication";
 import {
@@ -306,15 +310,27 @@ export const getMyGrades = query({
   },
   returns: v.object({
     groups: v.array(
-      v.object({ id: v.string(), name: v.string(), weightBps: v.number() }),
+      v.object({
+        id: v.string(),
+        name: v.string(),
+        weightBps: v.number(),
+      }),
     ),
     groupId: v.union(v.string(), v.null()),
+    timeZone: v.string(),
+    activities: v.array(publicationActivity),
+    cells: v.array(publicationCell),
+    tooManyActivities: v.boolean(),
     final: v.union(
       v.null(),
       v.object({
         publishedAt: v.number(),
         total: finalTotal,
         scaleMax: v.number(),
+        decimalPlaces: v.number(),
+        cuts: v.array(
+          finalContribution.extend({ name: v.string(), weightBps: v.number() }),
+        ),
       }),
     ),
     publication: v.union(
@@ -332,28 +348,18 @@ export const getMyGrades = query({
   handler: async (ctx, { classId, groupId: requested }) => {
     const user = await getCurrentUserOrThrow(ctx);
     const course = await ctx.db.get("classes", classId);
-    if (!course || !(await isStudentEnrolled(ctx, course, user._id)))
+    if (!course || !(await isActiveStudentEnrolled(ctx, course, user._id)))
       throw new ConvexError("PERMISSION_DENIED");
     const configuration = await getCoursePeriodGroups(ctx, course);
-    const groups =
-      configuration?.groups.map(({ id, name, weightBps }) => ({
-        id,
-        name,
-        weightBps,
-      })) ?? [];
+    const groups = (configuration?.groups ?? []).map(
+      ({ id, name, weightBps }) => ({ id, name, weightBps }),
+    );
     const groupId =
       groups.find((group) => group.id === requested)?.id ??
       groups.at(0)?.id ??
       null;
     const published = await latestPublished(ctx, classId, groupId);
-    const result = published
-      ? await ctx.db
-          .query("courseGradebookPublicationResults")
-          .withIndex("by_publicationId_and_studentId", (q) =>
-            q.eq("publicationId", published._id).eq("studentId", user._id),
-          )
-          .unique()
-      : null;
+    const result = await getStudentCutResult(ctx, published, user._id);
     const final = await latestPublishedFinal(ctx, classId);
     const finalResult = final
       ? await ctx.db
@@ -363,19 +369,44 @@ export const getMyGrades = query({
           )
           .unique()
       : null;
+    const live = result
+      ? { activities: [], cells: [], tooManyActivities: false }
+      : await getStudentGradebookActivities(
+          ctx,
+          classId,
+          groupId,
+          user._id,
+          !published,
+        );
     return {
       groups,
       groupId,
+      timeZone:
+        configuration?.timeZone ??
+        (await getClassTimeZone(ctx, course)) ??
+        "UTC",
+      ...live,
       final:
         final && finalResult?.total
           ? {
               publishedAt: final.publishedAt!,
               total: finalResult.total,
               scaleMax: final.context.policy.scaleMax,
+              decimalPlaces: final.context.policy.decimalPlaces,
+              cuts: finalResult.contributions.map((cut) => {
+                const group = final.context.periodGroups?.groups.find(
+                  (group) => group.id === cut.groupId,
+                );
+                return {
+                  ...cut,
+                  name: group?.name ?? final.context.periodName ?? course.name,
+                  weightBps: group?.weightBps ?? 10000,
+                };
+              }),
             }
           : null,
       publication:
-        published && result?.complete && result.canPublish
+        published && result
           ? {
               publishedAt: published.publishedAt!,
               revision: published.revision,
@@ -385,7 +416,14 @@ export const getMyGrades = query({
                   (cell) => cell.activityId === activity.id && cell.assigned,
                 ),
               ),
-              cells: result.cells.filter((cell) => cell.assigned),
+              cells: result.cells
+                .filter((cell) => cell.assigned)
+                .map((cell) => {
+                  const summary = { ...cell };
+                  delete summary.quizPoints;
+                  delete summary.automatic;
+                  return summary;
+                }),
               total: result.total,
             }
           : null,
@@ -420,7 +458,8 @@ export const notifyStudents = internalMutation({
       })
       .take(8);
     for (const row of rows) {
-      if (!(await isStudentEnrolled(ctx, course, row.studentId))) continue;
+      if (!(await isActiveStudentEnrolled(ctx, course, row.studentId)))
+        continue;
       await createSystemNotification(ctx, {
         ...context,
         recipientId: row.studentId,
@@ -495,13 +534,13 @@ export const processBatch = internalMutation({
       return null;
     }
     let processedCells = 0;
-    let processedStudents = 0;
+    let visited = 0;
     while (
       processedCells < GRADEBOOK_CELL_BUDGET &&
-      processedStudents < GRADEBOOK_PAGE_SIZE
+      visited < GRADEBOOK_PAGE_SIZE
     ) {
       const next = await nextStudent(ctx, course, publication);
-      if (!next.studentId) {
+      if (!next) {
         publication = {
           ...publication,
           status:
@@ -511,8 +550,12 @@ export const processBatch = internalMutation({
         };
         break;
       }
-      const student = await ctx.db.get("users", next.studentId);
-      if (!student) throw new ConvexError("INVALID_STUDENT");
+      visited++;
+      const { student, cursor } = next;
+      if (!student) {
+        publication = { ...publication, ...cursor };
+        continue;
+      }
       const existing = await ctx.db
         .query("courseGradebookPublicationResults")
         .withIndex("by_publicationId_and_studentId", (q) =>
@@ -563,22 +606,13 @@ export const processBatch = internalMutation({
         );
       else await ctx.db.insert("courseGradebookPublicationResults", fields);
       if (!complete) break;
-      processedStudents++;
       publication = {
         ...publication,
-        lastStudentId: next.lastStudentId,
-        legacyOffset: next.legacyOffset,
+        ...cursor,
         processedStudents: publication.processedStudents + 1,
         blockedStudents:
           publication.blockedStudents + (result.canPublish ? 0 : 1),
       };
-      if (next.isDone) {
-        publication = {
-          ...publication,
-          status: publication.blockedStudents ? "blocked" : "ready",
-        };
-        break;
-      }
       if (
         (await ctx.meta.getTransactionMetrics()).bytesRead.remaining <
         8 * 1024 * 1024

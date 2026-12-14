@@ -103,7 +103,7 @@ test.each([
     render(
       <NextIntlClientProvider locale="en" messages={messages}>
         <CourseGradebookCutStatus
-          state={{ groupId: "first", publishedAt, hasUnpublishedChanges }}
+          state={{ publishedAt, hasUnpublishedChanges }}
         />
       </NextIntlClientProvider>,
     );
