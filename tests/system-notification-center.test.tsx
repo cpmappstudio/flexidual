@@ -245,9 +245,13 @@ for (const [locale, messages] of [
   ["es", es],
   ["pt-BR", pt],
 ] as const) {
-  test.each(["gradebook_published", "gradebook_final_published"] as const)(
-    `${locale}: %s notices show translated copy and open official grades`,
-    async (kind) => {
+  test.each([
+    ["gradebook_published", "first", "gradebook_published"],
+    ["gradebook_published", undefined, "gradebook_final_published"],
+    ["gradebook_final_published", undefined, "gradebook_final_published"],
+  ] as const)(
+    `${locale}: %s notices for group %s show translated copy and open official grades`,
+    async (kind, gradebookGroupId, key) => {
       state.notices = [
         {
           _id: "gradebook" as Id<"systemNotifications">,
@@ -259,9 +263,7 @@ for (const [locale, messages] of [
           className: "Math",
           organizationSlug: "campus",
           gradebookGroupName: "First",
-          ...(kind === "gradebook_published"
-            ? { gradebookGroupId: "first" }
-            : {}),
+          gradebookGroupId,
           dedupeKey: "gradebook",
         },
       ];
@@ -274,12 +276,12 @@ for (const [locale, messages] of [
           <SystemNotificationCenter />
         </NextIntlClientProvider>,
       );
-      const title = messages.systemNotifications.items[kind].title;
+      const title = messages.systemNotifications.items[key].title;
       expect(screen.getByText(title)).toBeTruthy();
       fireEvent.click(screen.getByText(title).closest("button")!);
       await waitFor(() =>
         expect(state.push).toHaveBeenCalledWith(
-          `/campus/classes/course?tab=gradebook${kind === "gradebook_published" ? "&group=first" : ""}`,
+          `/campus/classes/course?tab=gradebook${gradebookGroupId ? "&group=first" : ""}`,
         ),
       );
       expect(state.markRead).toHaveBeenCalledExactlyOnceWith({

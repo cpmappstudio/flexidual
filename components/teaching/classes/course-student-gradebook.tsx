@@ -147,14 +147,25 @@ export function CourseStudentGradebook({
   const groupName =
     data?.groups.find((group) => group.id === data.groupId)?.name ??
     t("gradebook.wholePeriod");
+  const wholePeriod =
+    data?.groups.length === 0 &&
+    !data.final?.cuts.some((cut) => cut.groupId !== null);
+  const summary = publication
+    ? {
+        total: publication.total,
+        publishedAt: publication.publishedAt,
+        ...publication.context.policy,
+      }
+    : wholePeriod
+      ? data.final
+      : null;
   const status = {
-    publishedAt: publication?.publishedAt ?? null,
+    publishedAt: summary?.publishedAt ?? null,
     hasUnpublishedChanges: false,
   };
-  const cutWeight =
-    publication?.context.periodGroups?.groups.find(
-      (group) => group.id === data?.groupId,
-    )?.weightBps ?? (data?.groupId === null ? GRADING_WEIGHT_TOTAL : undefined);
+  const cutWeight = publication?.context.periodGroups?.groups.find(
+    (group) => group.id === data?.groupId,
+  )?.weightBps;
   const weights = publication
     ? getGradingCategories(publication.context.weights)
     : [];
@@ -238,7 +249,7 @@ export function CourseStudentGradebook({
         />
       ) : (
         <>
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 empty:hidden">
             {data.groups.length > 1 ? (
               <Select
                 value={data.groupId ?? ""}
@@ -268,25 +279,23 @@ export function CourseStudentGradebook({
                   ))}
                 </SelectContent>
               </Select>
-            ) : (
+            ) : !wholePeriod || !summary ? (
               <div className="flex flex-wrap items-center gap-3">
                 <span>{groupName}</span>
                 <CourseGradebookCutStatus state={status} />
               </div>
+            ) : null}
+            {!summary && !data.tooManyActivities && activities.length > 0 && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {availableGrades === 0
+                  ? t("gradebook.student.noGrades")
+                  : t("gradebook.student.availableGrades", {
+                      count: availableGrades,
+                      total: activities.length,
+                    })}
+              </p>
             )}
-            {!publication &&
-              !data.tooManyActivities &&
-              activities.length > 0 && (
-                <p role="status" className="text-sm text-muted-foreground">
-                  {availableGrades === 0
-                    ? t("gradebook.student.noGrades")
-                    : t("gradebook.student.availableGrades", {
-                        count: availableGrades,
-                        total: activities.length,
-                      })}
-                </p>
-              )}
-            {data.final && (
+            {!wholePeriod && data.final && (
               <Button
                 variant="link"
                 className="ml-auto h-auto p-0"
@@ -300,11 +309,15 @@ export function CourseStudentGradebook({
               </Button>
             )}
           </div>
-          {publication && (
+          {summary && (
             <div className="flex items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2">
               <div>
                 <h3 className="font-semibold">
-                  {t("gradebook.student.cutGrade")}
+                  {t(
+                    wholePeriod
+                      ? "gradebook.student.finalGrade"
+                      : "gradebook.student.cutGrade",
+                  )}
                 </h3>
                 <div className="flex flex-col text-xs text-muted-foreground sm:flex-row sm:gap-2">
                   {cutWeight !== undefined && (
@@ -314,16 +327,15 @@ export function CourseStudentGradebook({
                       })}
                     </span>
                   )}
-                  <span>{publishedDate(publication.publishedAt)}</span>
+                  <span>{publishedDate(summary.publishedAt)}</span>
                 </div>
               </div>
               <p className="text-2xl font-bold whitespace-nowrap text-primary tabular-nums sm:text-3xl">
-                {format.number(publication.total.grade!, {
-                  maximumFractionDigits:
-                    publication.context.policy.decimalPlaces,
+                {format.number(summary.total.grade!, {
+                  maximumFractionDigits: summary.decimalPlaces,
                 })}{" "}
                 <span className="text-sm font-normal text-muted-foreground">
-                  / {format.number(publication.context.policy.scaleMax)}
+                  / {format.number(summary.scaleMax)}
                 </span>
               </p>
             </div>
@@ -420,7 +432,7 @@ export function CourseStudentGradebook({
           </SheetContent>
         </Sheet>
       )}
-      {finalOpen && data?.final && (
+      {!wholePeriod && finalOpen && data?.final && (
         <Sheet open onOpenChange={setFinalOpen}>
           <SheetContent className="w-full overflow-y-auto sm:max-w-lg [&>button]:size-9">
             <SheetHeader className="pr-12">

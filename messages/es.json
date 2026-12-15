@@ -48,7 +48,7 @@
     "needsReview": "Requiere revisión",
     "provisional": "Provisional",
     "provisionalHint": "Usa las últimas revisiones guardadas. Las notas pendientes no son cero; se excluyen las categorías sin notas y se redistribuyen las ponderaciones disponibles.",
-    "noActivities": "No hay actividades calificables en este agrupador.",
+    "noActivities": "Todavía no hay actividades calificables.",
     "tooManyActivities": "Esta vista admite hasta {max} actividades calificables por agrupador. No se muestra un total parcial.",
     "totalUnavailable": {
       "empty": "No hay calificaciones que contribuyan al total",
@@ -67,9 +67,10 @@
       "final": "Definitiva del periodo",
       "activity": "Actividad",
       "cutGrade": "Nota del corte",
+      "finalGrade": "Nota definitiva",
       "periodWeight": "{percentage} del periodo",
       "detailsFor": "Ver detalle de la nota de {name}",
-      "noActivities": "Todavía no hay actividades disponibles en este corte.",
+      "noActivities": "Todavía no hay actividades disponibles.",
       "earlierSubmission": "Esta nota corresponde a una entrega anterior.",
       "weight": "Porcentaje"
     },
@@ -80,7 +81,8 @@
       "confirmTitle": "Publicar · {group}",
       "notifyStudents": "Se notificará a los estudiantes.",
       "open": "Publicar corte",
-      "publish": "Publicar corte",
+      "publishFinalGrade": "Publicar definitiva",
+      "updateFinalGrade": "Actualizar definitiva",
       "publishedAt": "Publicado el {date}",
       "otherActive": "Hay otro corte en revisión. Termina o cancela esa revisión primero.",
       "changed": "La revisión ya no es válida. Revisa las notas actuales antes de publicar.",
@@ -103,7 +105,6 @@
       "finalChanged": "La definitiva cambió. Revisa y confirma de nuevo la publicación.",
       "update": "Actualizar corte",
       "updateFinal": "Actualizar corte y definitiva",
-      "reviewTitle": "Revisar notas · {group}",
       "reviewImpact": "Revisar impacto actualizado",
       "checking": "Comprobando las notas de todo el curso…",
       "refresh": "Volver a comprobar notas",
@@ -113,8 +114,8 @@
     },
     "finalStatus": {
       "preparing": "Calculando las definitivas de todo el curso…",
-      "blocked": "La definitiva requiere todos los cortes publicados con notas completas para cada estudiante.",
-      "failed": "No se pudo actualizar la definitiva. Revisa y vuelve a publicar el corte afectado."
+      "blocked": "Para calcular la definitiva, cada estudiante debe tener todas sus notas publicadas.",
+      "failed": "No se pudo actualizar la definitiva. Revisa las notas y vuelve a publicarlas."
     },
     "workflow": {
       "changed": "Cambios sin publicar",
@@ -126,7 +127,7 @@
       "backToGrades": "Volver a calificaciones",
       "missingStudent": "{student} no tiene nota oficial en {group}.",
       "finalError": "No se pudo calcular la definitiva. Puedes reintentarlo.",
-      "finalChanged": "Los datos cambiaron durante la consolidación. Revisa el corte afectado.",
+      "finalChanged": "Los datos cambiaron durante el cálculo. Revisa las calificaciones.",
       "retryFinal": "Reintentar cálculo",
       "resolveFinal": "Revisar corte afectado"
     },
@@ -429,7 +430,7 @@
     "studentGrade": "Calificación de {name} (sobre {max})",
     "savingDraft": "Guardando borrador privado…",
     "retryDraft": "Reintentar guardado del borrador",
-    "cutUpdateHint": "El estudiante verá los cambios cuando actualices el corte en Gradebook.",
+    "cutUpdateHint": "El estudiante verá los cambios cuando vuelvas a publicar las notas en Gradebook.",
     "individualHistory": "Historial de publicaciones individuales",
     "saveForCurrentSubmission": "Conservar nota para la entrega actual",
     "settingsTitle": "Política de calificaciones",

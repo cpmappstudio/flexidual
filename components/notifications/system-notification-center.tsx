@@ -116,6 +116,11 @@ function NotificationIcon({ kind }: Pick<SystemNotification, "kind">) {
 }
 
 function getTranslationKey(notification: SystemNotification) {
+  if (
+    notification.kind === "gradebook_published" &&
+    !notification.gradebookGroupId
+  )
+    return "gradebook_final_published";
   if (notification.kind === "event_schedule")
     return notification.action === "removed"
       ? "eventDateCancelled"

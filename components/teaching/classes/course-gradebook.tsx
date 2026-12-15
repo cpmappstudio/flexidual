@@ -43,6 +43,7 @@ import { CourseGradebookColumnDialog } from "./course-gradebook-column-dialog";
 import {
   CourseGradebookStatus,
   CourseGradebookCutStatus,
+  publicationActionKey,
 } from "./course-gradebook-status";
 import { CourseGradebookFinal } from "./course-gradebook-final";
 import { CourseGradebookPublication } from "./course-gradebook-publication";
@@ -589,9 +590,10 @@ export function CourseGradebook({ classId }: { classId: Id<"classes"> }) {
                   }}
                 >
                   {t(
-                    overview.publishedAt !== null
-                      ? "gradebook.publication.update"
-                      : "gradebook.publication.open",
+                    publicationActionKey(
+                      data.groupId,
+                      overview.publishedAt !== null,
+                    ),
                   )}
                 </Button>
               )}

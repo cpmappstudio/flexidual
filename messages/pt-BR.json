@@ -48,7 +48,7 @@
     "needsReview": "Requer revisão",
     "provisional": "Provisório",
     "provisionalHint": "Usa as últimas revisões salvas. As notas pendentes não são zero; as categorias sem notas são excluídas e os pesos disponíveis são redistribuídos.",
-    "noActivities": "Não há atividades avaliáveis neste agrupador.",
+    "noActivities": "Ainda não há atividades avaliáveis.",
     "tooManyActivities": "Esta visualização aceita até {max} atividades avaliáveis por agrupador. Nenhum total parcial é exibido.",
     "totalUnavailable": {
       "empty": "Sem notas que contribuam para o total",
@@ -67,9 +67,10 @@
       "final": "Nota final do período",
       "activity": "Atividade",
       "cutGrade": "Nota da etapa",
+      "finalGrade": "Nota final",
       "periodWeight": "{percentage} do período",
       "detailsFor": "Ver detalhes da nota de {name}",
-      "noActivities": "Ainda não há atividades disponíveis nesta etapa.",
+      "noActivities": "Ainda não há atividades disponíveis.",
       "earlierSubmission": "Esta nota corresponde a uma entrega anterior.",
       "weight": "Peso"
     },
@@ -80,7 +81,8 @@
       "notifyStudents": "Os estudantes serão notificados.",
       "notYetAvailable": "As atividades ainda não estão disponíveis.",
       "open": "Publicar corte",
-      "publish": "Publicar corte",
+      "publishFinalGrade": "Publicar nota final",
+      "updateFinalGrade": "Atualizar nota final",
       "publishedAt": "Publicado em {date}",
       "otherActive": "Outro corte está em revisão. Conclua ou cancele essa revisão primeiro.",
       "changed": "A revisão não é mais válida. Revise as notas atuais antes de publicar.",
@@ -103,7 +105,6 @@
       "finalChanged": "A nota final mudou. Revise e confirme a publicação novamente.",
       "update": "Atualizar corte",
       "updateFinal": "Atualizar corte e nota final",
-      "reviewTitle": "Revisar notas · {group}",
       "reviewImpact": "Revisar impacto atualizado",
       "checking": "Verificando as notas de todo o curso…",
       "refresh": "Verificar notas novamente",
@@ -113,8 +114,8 @@
     },
     "finalStatus": {
       "preparing": "Calculando as notas finais de todo o curso…",
-      "blocked": "A nota final exige todos os cortes publicados com notas completas para cada estudante.",
-      "failed": "Não foi possível atualizar a nota final. Revise e publique novamente o corte afetado."
+      "blocked": "Para calcular a nota final, cada aluno precisa ter todas as notas publicadas.",
+      "failed": "Não foi possível atualizar a nota final. Revise e publique as notas novamente."
     },
     "workflow": {
       "changed": "Alterações não publicadas",
@@ -127,7 +128,7 @@
       "backToGrades": "Voltar às notas",
       "missingStudent": "{student} não tem nota oficial em {group}.",
       "finalError": "Não foi possível calcular a nota final. Tente novamente.",
-      "finalChanged": "Os dados mudaram durante a consolidação. Revise o corte afetado.",
+      "finalChanged": "Os dados mudaram durante o cálculo. Revise as notas.",
       "retryFinal": "Tentar cálculo novamente",
       "resolveFinal": "Revisar corte afetado"
     },
@@ -430,7 +431,7 @@
     "studentGrade": "Nota de {name} (de {max})",
     "savingDraft": "Salvando rascunho privado…",
     "retryDraft": "Tentar salvar o rascunho novamente",
-    "cutUpdateHint": "Os alunos verão as alterações quando você atualizar o corte no Gradebook.",
+    "cutUpdateHint": "Os alunos verão as alterações quando você publicar as notas novamente no Gradebook.",
     "individualHistory": "Histórico de publicações individuais",
     "saveForCurrentSubmission": "Manter nota para a entrega atual",
     "settingsTitle": "Política de notas",

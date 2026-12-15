@@ -42,11 +42,12 @@ export function CourseGradebookFinal({
         <p role="status">{t("common.loading")}</p>
       ) : (
         <>
-          {data.latest?.status !== "published" && (
-            <p role="status">
-              {t(`gradebook.finalStatus.${data.latest?.status ?? "blocked"}`)}
-            </p>
-          )}
+          {!data.published?.wholePeriod &&
+            data.latest?.status !== "published" && (
+              <p role="status">
+                {t(`gradebook.finalStatus.${data.latest?.status ?? "blocked"}`)}
+              </p>
+            )}
           {data.published && (
             <>
               <p className="text-sm text-muted-foreground">

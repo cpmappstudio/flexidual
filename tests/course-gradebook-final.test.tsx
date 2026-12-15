@@ -41,9 +41,38 @@ test("the teacher sees a pending final without a manual publish action", () => {
   expect(screen.queryByRole("table")).toBeNull();
   expect(screen.queryByRole("button", { name: "Publish grades" })).toBeNull();
 });
+test("a published whole-period grade needs no consolidation warning", () => {
+  mock.data = {
+    latest: {
+      id: "failed" as Id<"courseGradebookFinals">,
+      status: "failed",
+      publishedAt: undefined,
+      processedStudents: 0,
+    },
+    published: {
+      id: "publication" as Id<"courseGradebookPublications">,
+      wholePeriod: true,
+      status: "published",
+      publishedAt: 1,
+      processedStudents: 1,
+      scaleMax: 5,
+    },
+  };
+  mock.results = [
+    {
+      studentId: "ana" as Id<"users">,
+      studentName: "Ana",
+      total: { grade: 3, percentage: 60 },
+    },
+  ];
+  view();
+  expect(screen.getByText("3")).toBeTruthy();
+  expect(screen.queryByRole("status")).toBeNull();
+});
 test("final totals stay visible while a correction is being consolidated and support the full cohort", () => {
   const summary = {
     id: "final" as Id<"courseGradebookFinals">,
+    wholePeriod: false,
     status: "published" as const,
     publishedAt: 1,
     processedStudents: 31,

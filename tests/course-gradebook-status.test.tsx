@@ -42,13 +42,13 @@ const summary = {
   blockedGroupId: undefined,
   blockedStudentId: undefined,
 };
-function view(overview: Overview) {
+function view(overview: Overview, groups = [{ id: "first", name: "First" }]) {
   return render(
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
       <CourseGradebookStatus
         classId={"course" as Id<"classes">}
         overview={overview}
-        groups={[{ id: "first", name: "First" }]}
+        groups={groups}
         students={[{ _id: "ana" as Id<"users">, fullName: "Ana" }]}
         onFinal={mock.view}
         onReviewGroup={mock.review}
@@ -75,6 +75,20 @@ test("the first consolidation shows progress while the action stays hidden", () 
   );
   expect(screen.queryByRole("button", { name: "View final grade" })).toBeNull();
 });
+test("a whole-period publication is available before the first consolidation finishes", () => {
+  view(
+    {
+      ...base,
+      totalCuts: 1,
+      publishedAt: 1,
+      final: { ...summary, status: "preparing" },
+    },
+    [],
+  );
+  fireEvent.click(screen.getByRole("button", { name: "View final grade" }));
+  expect(mock.view).toHaveBeenCalledOnce();
+});
+
 test("the previous official final stays accessible while its correction is being calculated", () => {
   view({
     ...base,
@@ -132,6 +146,23 @@ test("a failed consolidation offers an authorized retry rather than asking to re
     }),
   );
   expect(screen.getByRole("button", { name: "View final grade" })).toBeTruthy();
+});
+test("a whole-period error has no redundant review action", () => {
+  view(
+    {
+      ...base,
+      final: {
+        ...summary,
+        status: "failed",
+        failure: "GRADEBOOK_PUBLICATION_CHANGED",
+      },
+    },
+    [],
+  );
+  expect(screen.getByRole("alert").textContent).toBe(
+    messages.gradebook.workflow.finalChanged,
+  );
+  expect(screen.queryByRole("button")).toBeNull();
 });
 test("a missing historic student total leads to the affected cut instead of a blind retry", () => {
   view({

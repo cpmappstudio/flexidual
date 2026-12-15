@@ -12,6 +12,20 @@ import { getErrorMessage, parseConvexError } from "@/lib/error-utils";
 type Overview = FunctionReturnType<
   typeof api.courseGradebookPublications.getOverview
 >;
+
+export function publicationActionKey(
+  groupId: string | null,
+  updating: boolean,
+) {
+  if (groupId === null)
+    return updating
+      ? "gradebook.publication.updateFinalGrade"
+      : "gradebook.publication.publishFinalGrade";
+  return updating
+    ? "gradebook.publication.update"
+    : "gradebook.publication.open";
+}
+
 export function CourseGradebookStatus({
   classId,
   overview,
@@ -32,6 +46,9 @@ export function CourseGradebookStatus({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const final = overview.final;
+  const canViewFinal =
+    !!overview.finalPublished ||
+    (groups.length === 0 && overview.publishedAt !== null);
   const failure =
     final?.status === "failed" ||
     (final?.status === "blocked" &&
@@ -39,12 +56,7 @@ export function CourseGradebookStatus({
   const retryable =
     final?.status === "failed" &&
     final.failure === "GRADEBOOK_PUBLICATION_FAILED";
-  if (
-    final?.status !== "preparing" &&
-    !failure &&
-    !overview.finalPublished &&
-    !error
-  )
+  if (final?.status !== "preparing" && !failure && !canViewFinal && !error)
     return null;
   return (
     <div className="grid justify-items-end gap-1 text-sm">
@@ -101,7 +113,7 @@ export function CourseGradebookStatus({
             >
               {t("gradebook.workflow.retryFinal")}
             </Button>
-          ) : (
+          ) : groups.length > 0 ? (
             <Button
               type="button"
               variant="link"
@@ -111,10 +123,10 @@ export function CourseGradebookStatus({
             >
               {t("gradebook.workflow.resolveFinal")}
             </Button>
-          )}
+          ) : null}
         </div>
       )}
-      {overview.finalPublished && (
+      {canViewFinal && (
         <Button
           type="button"
           variant="link"

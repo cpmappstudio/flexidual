@@ -25,6 +25,7 @@ import {
 import { createSystemNotification } from "./model/systemNotifications";
 import { getClassNotificationContext } from "./model/systemNotificationEvents";
 import { isActiveStudentEnrolled } from "./model/enrollments";
+import { getCoursePeriodGroups } from "./model/academicPeriodGroups";
 import { latestPublished } from "./model/gradebookCutState";
 import { nextStudent } from "./model/gradebookPublication";
 
@@ -37,26 +38,51 @@ export function latestPublishedFinal(ctx: QueryCtx, classId: Id<"classes">) {
     .order("desc")
     .first();
 }
+
+const gradeSourceId = v.union(
+  v.id("courseGradebookFinals"),
+  v.id("courseGradebookPublications"),
+);
+
 export const getState = query({
   args: { classId: v.id("classes") },
   returns: v.object({
     latest: v.union(v.null(), finalSummary),
-    published: v.union(v.null(), finalSummary.extend({ scaleMax: v.number() })),
+    published: v.union(
+      v.null(),
+      v.object({
+        id: gradeSourceId,
+        wholePeriod: v.boolean(),
+        status: v.literal("published"),
+        publishedAt: v.number(),
+        processedStudents: v.number(),
+        scaleMax: v.number(),
+      }),
+    ),
   }),
   handler: async (ctx, { classId }) => {
     const user = await getCurrentUserOrThrow(ctx);
-    await requireTaskManager(ctx, classId, user._id);
+    const course = await requireTaskManager(ctx, classId, user._id);
     const latest = await ctx.db
       .query("courseGradebookFinals")
       .withIndex("by_classId", (q) => q.eq("classId", classId))
       .order("desc")
       .first();
-    const published = await latestPublishedFinal(ctx, classId);
+    // A whole-period publication already contains the official totals.
+    const groups = await getCoursePeriodGroups(ctx, course);
+    const publication = groups
+      ? null
+      : await latestPublished(ctx, classId, null);
+    const published = publication ?? (await latestPublishedFinal(ctx, classId));
     return {
       latest: latest ? summarizeFinal(latest) : null,
       published: published
         ? {
-            ...summarizeFinal(published),
+            id: published._id,
+            wholePeriod: publication !== null,
+            status: "published" as const,
+            publishedAt: published.publishedAt!,
+            processedStudents: published.processedStudents,
             scaleMax: published.context.policy.scaleMax,
           }
         : null,
@@ -65,7 +91,7 @@ export const getState = query({
 });
 export const getResults = query({
   args: {
-    finalId: v.id("courseGradebookFinals"),
+    finalId: gradeSourceId,
     paginationOpts: paginationOptsValidator,
   },
   returns: paginationResultValidator(
@@ -77,24 +103,46 @@ export const getResults = query({
   ),
   handler: async (ctx, { finalId, paginationOpts }) => {
     const user = await getCurrentUserOrThrow(ctx);
-    const final = await ctx.db.get("courseGradebookFinals", finalId);
-    if (!final) throw new ConvexError("GRADEBOOK_PUBLICATION_NOT_FOUND");
-    await requireTaskManager(ctx, final.classId, user._id);
-    const page = await ctx.db
-      .query("courseGradebookFinalResults")
-      .withIndex("by_finalId_and_studentId", (q) => q.eq("finalId", finalId))
-      .paginate({
-        ...paginationOpts,
-        numItems: Math.max(1, Math.min(paginationOpts.numItems, 25)),
-        maximumRowsRead: 25,
-        maximumBytesRead: 1_000_000,
-      });
+    const source = await ctx.db.get(finalId);
+    if (!source) throw new ConvexError("GRADEBOOK_PUBLICATION_NOT_FOUND");
+    await requireTaskManager(ctx, source.classId, user._id);
+    if (
+      source.status !== "published" ||
+      ("groupId" in source && source.groupId !== null)
+    )
+      throw new ConvexError("GRADEBOOK_PUBLICATION_NOT_READY");
+    const options = {
+      ...paginationOpts,
+      numItems: Math.max(
+        1,
+        Math.min(paginationOpts.numItems, GRADEBOOK_PAGE_SIZE),
+      ),
+      maximumRowsRead: GRADEBOOK_PAGE_SIZE,
+      maximumBytesRead: 1_000_000,
+    };
+    const page =
+      "groupId" in source
+        ? await ctx.db
+            .query("courseGradebookPublicationResults")
+            .withIndex("by_publicationId_and_studentId", (q) =>
+              q.eq("publicationId", source._id),
+            )
+            .paginate(options)
+        : await ctx.db
+            .query("courseGradebookFinalResults")
+            .withIndex("by_finalId_and_studentId", (q) =>
+              q.eq("finalId", source._id),
+            )
+            .paginate(options);
     return {
       ...page,
       page: page.page.map(({ studentId, studentName, total }) => ({
         studentId,
         studentName,
-        total,
+        total:
+          total?.grade != null && total.percentage !== null
+            ? { grade: total.grade, percentage: total.percentage }
+            : null,
       })),
     };
   },
@@ -310,7 +358,8 @@ export const processBatch = internalMutation({
       batch: expectedBatch + 1,
       ...(final.status === "published" ? { publishedAt: Date.now() } : {}),
     });
-    if (final.status === "published")
+    // Without cuts, the publication already notified students of this grade.
+    if (final.status === "published" && groups)
       await ctx.scheduler.runAfter(
         0,
         internal.courseGradebookFinals.notifyStudents,

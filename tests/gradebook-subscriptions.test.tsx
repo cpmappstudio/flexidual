@@ -162,7 +162,9 @@ test("the administrative gradebook mounts with real Convex subscriptions and bat
   expect(screen.getByText("Ana")).toBeTruthy();
   expect(screen.getByText("8")).toBeTruthy();
   fireEvent.click(
-    screen.getByRole("button", { name: messages.gradebook.publication.open }),
+    screen.getByRole("button", {
+      name: messages.gradebook.publication.publishFinalGrade,
+    }),
   );
   expect(screen.getByRole("dialog")).toBeTruthy();
 });

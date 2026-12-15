@@ -48,7 +48,7 @@
     "needsReview": "Needs review",
     "provisional": "Provisional",
     "provisionalHint": "Uses the latest saved reviews. Pending grades are not zero; categories without contributing grades are excluded and the available weights are redistributed.",
-    "noActivities": "There are no gradable activities in this group.",
+    "noActivities": "There are no gradable activities yet.",
     "tooManyActivities": "This view supports up to {max} gradable activities per group. No partial total is shown.",
     "totalUnavailable": {
       "empty": "No contributing grades",
@@ -67,9 +67,10 @@
       "final": "Final grade",
       "activity": "Activity",
       "cutGrade": "Cut grade",
+      "finalGrade": "Final grade",
       "periodWeight": "{percentage} of the period",
       "detailsFor": "View grade details for {name}",
-      "noActivities": "No activities are available in this cut yet.",
+      "noActivities": "No activities are available yet.",
       "earlierSubmission": "This grade is for an earlier submission.",
       "weight": "Weight"
     },
@@ -80,7 +81,8 @@
       "confirmTitle": "Publish · {group}",
       "notifyStudents": "Students will be notified.",
       "open": "Publish cut",
-      "publish": "Publish cut",
+      "publishFinalGrade": "Publish final grade",
+      "updateFinalGrade": "Update final grade",
       "publishedAt": "Published {date}",
       "otherActive": "Another cut is being reviewed. Finish or cancel that review first.",
       "changed": "The review is no longer valid. Review the current grades before publishing.",
@@ -103,7 +105,6 @@
       "finalChanged": "The final grade changed. Review and confirm the publication again.",
       "update": "Update cut",
       "updateFinal": "Update cut and final grade",
-      "reviewTitle": "Review grades · {group}",
       "reviewImpact": "Review updated impact",
       "checking": "Checking grades for the entire course…",
       "refresh": "Check grades again",
@@ -113,8 +114,8 @@
     },
     "finalStatus": {
       "preparing": "Calculating final grades for the entire course…",
-      "blocked": "The final grade requires published cuts with complete grades for every student.",
-      "failed": "The final grade could not be updated. Review and republish the affected cut."
+      "blocked": "Every student needs complete published grades before a final grade can be calculated.",
+      "failed": "The final grade could not be updated. Review and republish the grades."
     },
     "workflow": {
       "changed": "Unpublished changes",
@@ -126,7 +127,7 @@
       "backToGrades": "Back to grades",
       "missingStudent": "{student} has no official grade in {group}.",
       "finalError": "The final grade could not be calculated. You can retry.",
-      "finalChanged": "The data changed during consolidation. Review the affected cut.",
+      "finalChanged": "Grades changed during the calculation. Review the grades.",
       "retryFinal": "Retry calculation",
       "resolveFinal": "Review affected cut"
     },
@@ -429,7 +430,7 @@
     "studentGrade": "Grade for {name} (out of {max})",
     "savingDraft": "Saving private draft…",
     "retryDraft": "Retry saving draft",
-    "cutUpdateHint": "Students will see the changes when you update the cut in Gradebook.",
+    "cutUpdateHint": "Students will see the changes when you republish grades in Gradebook.",
     "individualHistory": "Individual publication history",
     "saveForCurrentSubmission": "Keep grade for current submission",
     "settingsTitle": "Grading policy",

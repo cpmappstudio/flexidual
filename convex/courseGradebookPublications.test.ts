@@ -1358,7 +1358,73 @@ test("the whole period is the implicit 100 percent cut and publishes its final a
     .query(api.courseGradebookPublications.getMyGrades, f.args);
   expect(report.groupId).toBeNull();
   expect(report.final?.total.grade).toBe(5);
+  const notices = await f.t.run(({ db }) =>
+    db.query("systemNotifications").collect(),
+  );
+  expect(notices).toHaveLength(f.studentIds.length);
+  expect(new Set(notices.map((notice) => notice.recipientId))).toEqual(
+    new Set(f.studentIds),
+  );
 });
+test("staff see the published whole-period grade even if consolidation fails", async () => {
+  const f = await setup({ grouped: false, columns: 1 });
+  const student = f.t.withIdentity({ subject: "student-0" });
+  const first = await prepare(f);
+  await f.teacher.mutation(api.courseGradebookPublications.publish, {
+    publicationId: first,
+  });
+  await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+  await f.teacher.mutation(api.courseGradebookColumns.saveGrade, {
+    columnId: f.columnIds[0],
+    studentId: f.studentIds[0],
+    points: 12,
+    comment: "",
+    expectedVersion: 1,
+    expectedColumnVersion: 0,
+    operationId: "correction",
+  });
+  const correction = await prepare(f, "revised");
+  const read = () =>
+    f.teacher.query(api.courseGradebookFinals.getState, { classId: f.classId });
+  const previous = (await read()).published!;
+  expect(previous.id).toBe(first);
+  await expect(
+    f.teacher.query(api.courseGradebookFinals.getResults, {
+      finalId: correction,
+      paginationOpts: { cursor: null, numItems: 25 },
+    }),
+  ).rejects.toThrow("GRADEBOOK_PUBLICATION_NOT_READY");
+  await f.teacher.mutation(api.courseGradebookPublications.publish, {
+    publicationId: correction,
+    expectedFinalId: (await state(f)).final!.id,
+  });
+  const current = (await read()).published!;
+  expect(current).toMatchObject({ id: correction, wholePeriod: true });
+  await change(f, ({ db }) => db.patch(f.classId, { name: "Updated" }));
+  await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect((await read()).latest?.status).toBe("failed");
+  expect((await read()).published).toEqual(current);
+  const args = {
+    finalId: current.id,
+    paginationOpts: { cursor: null, numItems: 25 },
+  };
+  const { page } = await f.teacher.query(
+    api.courseGradebookFinals.getResults,
+    args,
+  );
+  const mine = await student.query(
+    api.courseGradebookPublications.getMyGrades,
+    f.args,
+  );
+  const result = page.find((row) => row.studentId === f.studentIds[0]);
+  expect(result?.total?.grade).toBe(3);
+  expect(result?.total?.grade).toBe(mine.publication?.total.grade);
+  expect(current.publishedAt).toBe(mine.publication?.publishedAt);
+  await expect(
+    student.query(api.courseGradebookFinals.getResults, args),
+  ).rejects.toThrow("PERMISSION_DENIED");
+});
+
 test("final consolidation uses the configured cut weights at publication and keeps them after later settings edits", async () => {
   const f = await setup();
   await addSecondCut(f);

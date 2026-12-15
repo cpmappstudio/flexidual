@@ -8,6 +8,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { Button } from "@/components/ui/button";
 import { EntityDialog } from "@/components/ui/entity-dialog";
 import { getErrorMessage, parseConvexError } from "@/lib/error-utils";
+import { publicationActionKey } from "./course-gradebook-status";
 
 export function CourseGradebookPublication({
   classId,
@@ -110,6 +111,15 @@ export function CourseGradebookPublication({
       return;
     void review();
   }, [state, otherActive, review]);
+  const updatingCutAndFinal = groupId !== null && !!reviewedFinal?.id;
+  const actionLabel = t(
+    updatingCutAndFinal
+      ? "gradebook.publication.updateFinal"
+      : publicationActionKey(
+          groupId,
+          !!state?.published || !!reviewedFinal?.id,
+        ),
+  );
   const failureKey =
     publication?.failure === "GRADEBOOK_PUBLICATION_CANCELLED"
       ? "cancelled"
@@ -119,19 +129,17 @@ export function CourseGradebookPublication({
   return (
     <EntityDialog
       open
-      title={t("gradebook.publication.confirmTitle", { group: groupName })}
+      title={
+        groupId === null
+          ? actionLabel
+          : t("gradebook.publication.confirmTitle", { group: groupName })
+      }
       maxWidth="sm:max-w-lg"
       cancelLabel={t("common.close")}
       showSubmit={Boolean(ready)}
       isSubmitting={busy}
       submitDisabled={finalChanged}
-      submitLabel={t(
-        reviewedFinal?.id
-          ? "gradebook.publication.updateFinal"
-          : state?.published
-            ? "gradebook.publication.update"
-            : "gradebook.publication.publish",
-      )}
+      submitLabel={actionLabel}
       onOpenChange={(open) => {
         if (!open && !working.current) onClose();
       }}
@@ -177,12 +185,14 @@ export function CourseGradebookPublication({
         </p>
         {ready && (
           <p>
-            {t("gradebook.publication.confirmDescription", {
-              group: groupName,
-              count: publication!.processedStudents,
-            })}{" "}
+            {groupId !== null &&
+              t("gradebook.publication.confirmDescription", {
+                group: groupName,
+                count: publication!.processedStudents,
+              }) + " "}
             {t("gradebook.publication.notifyStudents")}
-            {reviewedFinal?.id && ` ${t("gradebook.publication.updatesFinal")}`}
+            {updatingCutAndFinal &&
+              ` ${t("gradebook.publication.updatesFinal")}`}
           </p>
         )}
         {finalChanged && (

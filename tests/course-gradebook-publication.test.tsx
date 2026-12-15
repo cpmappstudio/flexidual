@@ -65,12 +65,16 @@ const publication = {
     },
   ],
 };
-function element(onClose = vi.fn(), canPublish = () => true) {
+function element(
+  onClose = vi.fn(),
+  canPublish = () => true,
+  groupId: string | null = "first",
+) {
   return (
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
       <CourseGradebookPublication
         classId={classId}
-        groupId="first"
+        groupId={groupId}
         groupName="First"
         onClose={onClose}
         canPublish={canPublish}
@@ -134,6 +138,45 @@ test("one explicit action publishes the reviewed cut without opening a second di
   expect(close).toHaveBeenCalled();
   expect(screen.queryByRole("alertdialog")).toBeNull();
 });
+test.each([false, true])(
+  "whole-period publication uses the final grade action (correction=%s)",
+  async (correction) => {
+    const current = {
+      ...publication,
+      groupId: null,
+      context: { ...publication.context, groupName: null },
+    };
+    const final = correction
+      ? {
+          id: "final" as Id<"courseGradebookFinals">,
+          status: "published" as const,
+          processedStudents: 30,
+          publishedAt: 1,
+        }
+      : null;
+    mock.state = {
+      latest: current,
+      active: current,
+      reviewValid: true,
+      published: correction
+        ? { ...current, status: "published", publishedAt: 1 }
+        : null,
+      final,
+    };
+    render(element(undefined, undefined, null));
+    const name = correction ? "Update final grade" : "Publish final grade";
+    expect(screen.getByRole("heading", { name })).toBeTruthy();
+    expect(screen.queryByText(/cut|also be updated/i)).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name })[0]);
+    await waitFor(() =>
+      expect(mock.publish).toHaveBeenCalledWith({
+        publicationId: publication._id,
+        expectedFinalId: final?.id ?? null,
+      }),
+    );
+  },
+);
+
 test("a cut that becomes blocked shows a concise status without the old matrix", async () => {
   mock.state = {
     latest: { ...publication, status: "blocked", blockedStudents: 1 },

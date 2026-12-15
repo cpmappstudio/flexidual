@@ -149,6 +149,34 @@ test("students read the official total, zero grades and comments", () => {
   expect(screen.queryByRole("spinbutton")).toBeNull();
 });
 
+test("the whole-period grade and activities use the same publication while the final catches up", () => {
+  const data = officialGrades();
+  data.publication!.cells[0].points = 12;
+  data.publication!.total = { grade: 3, percentage: 60, provisional: false };
+  data.final = {
+    publishedAt: 1,
+    total: { grade: 5, percentage: 100 },
+    scaleMax: 5,
+    decimalPlaces: 2,
+    cuts: [
+      { groupId: null, name: "2030", grade: 5, scaleMax: 5, weightBps: 10000 },
+    ],
+  };
+  mock.data = data;
+  view();
+  expect(
+    screen.getByRole("heading", {
+      name: messages.gradebook.student.finalGrade,
+    }),
+  ).toBeTruthy();
+  expect(screen.getByText("12 / 20")).toBeTruthy();
+  expect(screen.getByText("3")).toBeTruthy();
+  expect(screen.getByText("Published Dec 12, 2026")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Final grade/ })).toBeNull();
+  expect(screen.queryByText("100% of the period")).toBeNull();
+  expect(screen.getByRole("rowheader").textContent).toBe("Assignments · 100%");
+});
+
 test("activities group by category with historical weights shown once", () => {
   const data = officialGrades();
   data.groupId = "first";

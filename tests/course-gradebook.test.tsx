@@ -859,6 +859,23 @@ test("readiness includes students beyond the visible page without filtering the 
   ).toBeTruthy();
 });
 
+test("whole-period corrections offer only an update to the final grade", () => {
+  state.reports.first = {
+    ...state.reports.first!,
+    groups: [],
+    groupId: null,
+    ungroupedAvailable: false,
+  };
+  state.overview!.cuts = [
+    { groupId: null, publishedAt: 1, hasUnpublishedChanges: true },
+  ];
+  render(gradebook());
+  expect(
+    screen.getByRole("button", { name: "Update final grade" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("combobox")).toBeNull();
+});
+
 test("a published cut has no action until saved corrections are complete and valid", () => {
   state.overview!.cuts[0] = {
     groupId: "first",
