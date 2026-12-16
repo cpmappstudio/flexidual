@@ -31,14 +31,12 @@ export function CourseGradebookStatus({
   overview,
   groups,
   students,
-  onFinal,
   onReviewGroup,
 }: {
   classId: Id<"classes">;
   overview: Overview;
   groups: { id: string; name: string }[];
   students: { _id: Id<"users">; fullName: string }[];
-  onFinal: () => void;
   onReviewGroup: (groupId: string | null) => void;
 }) {
   const t = useTranslations();
@@ -46,9 +44,6 @@ export function CourseGradebookStatus({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const final = overview.final;
-  const canViewFinal =
-    !!overview.finalPublished ||
-    (groups.length === 0 && overview.publishedAt !== null);
   const failure =
     final?.status === "failed" ||
     (final?.status === "blocked" &&
@@ -56,10 +51,9 @@ export function CourseGradebookStatus({
   const retryable =
     final?.status === "failed" &&
     final.failure === "GRADEBOOK_PUBLICATION_FAILED";
-  if (final?.status !== "preparing" && !failure && !canViewFinal && !error)
-    return null;
+  if (final?.status !== "preparing" && !failure && !error) return null;
   return (
-    <div className="grid justify-items-end gap-1 text-sm">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
       {final?.status === "preparing" && (
         <span role="status" aria-live="polite">
           {t(
@@ -125,16 +119,6 @@ export function CourseGradebookStatus({
             </Button>
           ) : null}
         </div>
-      )}
-      {canViewFinal && (
-        <Button
-          type="button"
-          variant="link"
-          className="h-auto justify-end p-0"
-          onClick={onFinal}
-        >
-          {t("gradebook.workflow.viewFinal")}
-        </Button>
       )}
       {error && (
         <p role="alert" className="text-destructive">

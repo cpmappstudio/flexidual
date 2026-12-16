@@ -621,7 +621,11 @@ export default function ClassDetailPage() {
             {gradebookView && (
               <TabsContent value="gradebook" className="mt-0">
                 {gradebookView === "teacher" ? (
-                  <CourseGradebook key={classId} classId={classId} />
+                  <CourseGradebook
+                    key={classId}
+                    classId={classId}
+                    canManageClass={canManageClass}
+                  />
                 ) : (
                   <CourseStudentGradebook
                     key={`${classId}:${searchParams.get("group") ?? ""}`}

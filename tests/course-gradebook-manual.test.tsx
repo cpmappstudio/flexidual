@@ -447,7 +447,12 @@ test.each([
       expect(state.save).not.toHaveBeenCalled();
       expect(input.getAttribute("aria-invalid")).toBe("true");
       expect(screen.getByRole("alert").textContent).toContain(
-        messages.gradebook.manual.invalidGrade,
+        "Enter a grade from 0 to 20, " +
+          [
+            "with no decimal places.",
+            "with up to one decimal place.",
+            "with up to 2 decimal places.",
+          ][decimals],
       );
     }
     fireEvent.change(input, { target: { value: valid } });

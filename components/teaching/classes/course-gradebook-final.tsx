@@ -32,7 +32,7 @@ export function CourseGradebookFinal({
     >
       <CourseTabHeader
         headingId="course-final-title"
-        title={t("gradebook.student.final")}
+        title={t("gradebook.workflow.courseFinal")}
       >
         <Button type="button" variant="outline" onClick={onClose}>
           {t("gradebook.workflow.backToGrades")}

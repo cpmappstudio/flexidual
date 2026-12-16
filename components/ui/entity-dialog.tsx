@@ -65,11 +65,12 @@ export function EntityDialog({
     <Dialog open={effectiveOpen} onOpenChange={handleOpenChange}>
       {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
       <DialogContent
+        closeLabel={t("common.close")}
         className={`${maxWidth} flex flex-col max-h-[90vh] gap-0 p-0`}
         {...(description ? {} : { "aria-describedby": undefined })}
       >
         <DialogHeader className="p-4 border-b">
-          <DialogTitle className="text-center">{title}</DialogTitle>
+          <DialogTitle className="px-6 text-center [overflow-wrap:anywhere]">{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
 
@@ -88,7 +89,7 @@ export function EntityDialog({
                 <Button
                   type="button"
                   variant="outline"
-                  className="w-full"
+                  className="h-full min-h-9 w-full px-2 whitespace-normal"
                   onClick={() => handleOpenChange(false)}
                   disabled={isSubmitting}
                 >
@@ -97,7 +98,7 @@ export function EntityDialog({
                 {showSubmit && (
                   <Button
                     type="submit"
-                    className="w-full"
+                    className="h-full min-h-9 w-full px-2 whitespace-normal"
                     disabled={isSubmitting || submitDisabled}
                   >
                     {isSubmitting && (

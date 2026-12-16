@@ -115,6 +115,9 @@ export function CourseTaskGrade({
               }),
             })}
           </p>
+          {grade.published.source === "no_attempt" && (
+            <p className="text-sm">{t("missedQuiz")}</p>
+          )}
           {!studentId && grade.published.comment && (
             <p className="whitespace-pre-wrap break-words text-sm">
               {grade.published.comment}

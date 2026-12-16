@@ -45,6 +45,10 @@ export function completeGradebookReport(
   };
 }
 
+export function isGradebookDraft(score: Cell["score"]) {
+  return score.assigned && score.hasDraft && score.points !== null;
+}
+
 export function gradebookReadiness(report: Report) {
   return report.rows.map((row) => {
     const cells = report.cells.filter(
@@ -57,6 +61,9 @@ export function gradebookReadiness(report: Report) {
     );
     return {
       studentId: row.studentId,
+      grade: row.total.grade,
+      publishedGrade: cells[0]?.publishedGrade,
+      drafts: cells.filter(({ score }) => isGradebookDraft(score)),
       canPublish: report.cellBatches.length === 0 && result.canPublish,
       issues: cells
         .filter((cell) => cell.score.issue)

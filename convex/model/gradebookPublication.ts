@@ -202,7 +202,7 @@ export async function projectTaskGradebookCell(
       await quizQuestions,
     );
     if (!points) return { ...cell, issue: "quiz_incomplete" };
-    quizPoints = points;
+    if (result.source !== "no_attempt") quizPoints = points;
   }
   const view = projectGrade(result, activity.grading);
   return {
@@ -211,6 +211,7 @@ export async function projectTaskGradebookCell(
     institutionalPoints: view.institutionalPoints,
     comment: view.comment,
     quizPoints,
+    noAttempt: result.source === "no_attempt" ? true : undefined,
     automatic: result.source === "automatic" ? true : undefined,
   };
 }
@@ -253,6 +254,30 @@ export async function nextStudent(
   };
 }
 
+export function projectPublicationActivity(
+  row: Doc<"courseTasks"> | Doc<"courseGradebookColumns">,
+): Infer<typeof publicationActivity> {
+  if ("category" in row)
+    return {
+      id: row._id,
+      source: "manual",
+      title: row.title,
+      startAt: row.createdAt,
+      category: row.category,
+      grading: row.grading,
+    };
+  return {
+    id: row._id,
+    source: "task",
+    quiz: row.kind === "quiz",
+    title: row.title,
+    startAt: row.availableAt ?? row.releasedAt ?? row._creationTime,
+    dueAt: row.dueAt,
+    category: row.releasedAt === undefined ? undefined : row.gradingCategory,
+    grading: row.grading!,
+  };
+}
+
 export async function getPublicationActivities(
   ctx: QueryCtx,
   course: Doc<"classes">,
@@ -271,30 +296,9 @@ export async function getPublicationActivities(
   const names = new Map(
     getGradingCategories(weights).map((row) => [row.category, row.name]),
   );
-  const activities: Infer<typeof publicationActivity>[] = [
-    ...tasks.map((task) => ({
-      id: task._id,
-      source: "task" as const,
-      quiz: task.kind === "quiz",
-      title: task.title,
-      startAt: task.availableAt ?? task.releasedAt ?? task._creationTime,
-      dueAt: task.dueAt,
-      category: task.gradingCategory,
-      categoryName: task.gradingCategory
-        ? names.get(task.gradingCategory)
-        : undefined,
-      grading: task.grading!,
-    })),
-    ...columns.map((column) => ({
-      id: column._id,
-      source: "manual" as const,
-      title: column.title,
-      startAt: column.createdAt,
-      category: column.category,
-      categoryName: names.get(column.category),
-      grading: column.grading,
-    })),
-  ];
+  const activities = [...tasks, ...columns].map(projectPublicationActivity);
+  for (const activity of activities)
+    if (activity.category) activity.categoryName = names.get(activity.category);
   activities.sort((a, b) => a.startAt - b.startAt || a.id.localeCompare(b.id));
   return activities;
 }

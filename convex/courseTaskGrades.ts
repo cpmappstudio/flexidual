@@ -12,11 +12,16 @@ import {
   requireIndividualPublication,
 } from "./model/gradebookCutState";
 import { getCurrentUserOrThrow } from "./users";
-import { getCourseTaskAccess } from "./model/courseTaskAccess";
+import { isActiveStudentEnrolled } from "./model/enrollments";
+import {
+  getCourseTaskAccess,
+  getOpenCourseEndAt,
+} from "./model/courseTaskAccess";
 import {
   findTaskGrade,
   gradeEditorStateValidator,
   gradeHistoryViewValidator,
+  individualDraft,
   manualGradeViewValidator,
   isValidTaskGrade,
   projectGrade,
@@ -28,6 +33,7 @@ import {
 } from "./model/grading";
 import {
   isValidQuizGrade,
+  missedClosedQuiz,
   listQuizQuestions,
   QUIZ_RECIPIENT_BATCH_SIZE,
 } from "./model/courseQuizzes";
@@ -87,6 +93,7 @@ export const get = query({
   args: { taskId: v.id("courseTasks"), studentId: v.optional(v.id("users")) },
   returns: gradeEditorStateValidator.extend({
     hasIndividualHistory: v.optional(v.boolean()),
+    missedQuiz: v.optional(v.object({ canGrant: v.boolean() })),
   }),
   handler: async (ctx, { taskId, studentId }) => {
     const { task, access, recipient, grade } = await getTarget(
@@ -94,6 +101,7 @@ export const get = query({
       taskId,
       studentId,
     );
+    const now = Date.now();
     const state = projectGradeEditorState(
       quizTaskForRecipient(task, recipient),
       grade,
@@ -104,6 +112,23 @@ export const get = query({
     return {
       ...state,
       ...(access.kind === "manager" &&
+        task.grading &&
+        !task.isDraft &&
+        !grade &&
+        !state.published &&
+        missedClosedQuiz(task, recipient) &&
+        (await isActiveStudentEnrolled(
+          ctx,
+          access.course,
+          recipient.studentId,
+        )) && {
+          missedQuiz: {
+            canGrant:
+              !recipient.quizAccess &&
+              ((await getOpenCourseEndAt(ctx, access.course, now)) ?? 0) > now,
+          },
+        }),
+      ...(access.kind === "manager" &&
         task.kind !== "quiz" &&
         grade && {
           hasIndividualHistory: !!(await individualHistory(
@@ -112,6 +137,53 @@ export const get = query({
           ).first()),
         }),
     };
+  },
+});
+
+export const saveMissedQuizZero = mutation({
+  args: taskGradeWriteArgs,
+  returns: v.number(),
+  handler: async (ctx, args) => {
+    validateTaskGradeWrite(args);
+    const { task, user, access, recipient, grade } = await getTarget(
+      ctx,
+      args.taskId,
+      args.studentId,
+    );
+    const grading = requireGradableTask(task, access);
+    if (
+      grade?.lastOperationId === args.operationId &&
+      grade.lastOperationBy === user._id &&
+      grade.draft?.source === "no_attempt"
+    )
+      return grade.version;
+    if (!sameGradingConfiguration(grading, args.expectedGrading))
+      throw new ConvexError("TASK_GRADING_CHANGED");
+    if (
+      grade ||
+      args.expectedVersion !== 0 ||
+      (await getTaskCutGrade(ctx, task, args.studentId))?.cell
+    )
+      throw new ConvexError("GRADE_CHANGED");
+    if (
+      args.expectedSubmissionRevision !== 0 ||
+      !missedClosedQuiz(task, recipient) ||
+      !(await isActiveStudentEnrolled(ctx, access.course, args.studentId))
+    )
+      throw new ConvexError("QUIZ_ACCESS_NOT_ELIGIBLE");
+    return saveTaskGradeDraft(ctx, {
+      task,
+      recipient,
+      grade,
+      operationId: args.operationId,
+      draft: {
+        source: "no_attempt",
+        points: 0,
+        submissionRevision: 0,
+        authorId: user._id,
+        updatedAt: Date.now(),
+      },
+    });
   },
 });
 
@@ -224,13 +296,14 @@ export const publish = mutation({
     if ((grade?.version ?? 0) !== args.expectedVersion)
       throw new ConvexError("GRADE_CHANGED");
     await requireIndividualPublication(ctx, task);
-    if (!grade?.draft) throw new ConvexError("GRADE_DRAFT_REQUIRED");
+    const draft = grade && individualDraft(grade);
+    if (!draft) throw new ConvexError("GRADE_DRAFT_REQUIRED");
     if (
       recipient.submissionRevision !== args.expectedSubmissionRevision ||
-      grade.draft.submissionRevision !== recipient.submissionRevision
+      draft.submissionRevision !== recipient.submissionRevision
     )
       throw new ConvexError("TASK_SUBMISSION_CHANGED");
-    if (!isValidTaskGrade(grade.draft, grading))
+    if (!isValidTaskGrade(draft, grading))
       throw new ConvexError("INVALID_TASK_GRADE");
     if (
       task.kind === "quiz" &&
@@ -238,7 +311,7 @@ export const publish = mutation({
         ctx,
         task,
         recipient,
-        grade.draft,
+        draft,
         await listQuizQuestions(ctx, task._id),
       ))
     )
@@ -246,7 +319,7 @@ export const publish = mutation({
     return await publishTaskGrade(
       ctx,
       grade,
-      grade.draft,
+      draft,
       user._id,
       args.operationId,
     );
@@ -270,33 +343,24 @@ async function publishableDraft(
   task: Doc<"courseTasks">,
   questions: Doc<"courseQuizQuestions">[] | null,
 ) {
-  if (
-    !task.grading ||
-    !grade.draft ||
-    !isValidTaskGrade(grade.draft, task.grading)
-  )
+  const draft = individualDraft(grade);
+  if (!task.grading || !draft || !isValidTaskGrade(draft, task.grading))
     return undefined;
   const recipient = await ctx.db.get("courseTaskRecipients", grade.recipientId);
   if (
     !(
       recipient?.taskId === grade.taskId &&
       recipient.studentId === grade.studentId &&
-      recipient.submissionRevision === grade.draft.submissionRevision
+      recipient.submissionRevision === draft.submissionRevision
     )
   )
     return undefined;
   if (
     task.kind === "quiz" &&
-    !(await isValidQuizGrade(
-      ctx,
-      task,
-      recipient,
-      grade.draft,
-      questions ?? [],
-    ))
+    !(await isValidQuizGrade(ctx, task, recipient, draft, questions ?? []))
   )
     return undefined;
-  return grade.draft;
+  return draft;
 }
 
 export const hasPublishableDrafts = query({

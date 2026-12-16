@@ -510,6 +510,9 @@ function QuizAttempt({ task, timeZone, userId }: Props & { userId: string }) {
           <p className="text-sm">
             {t(blockedStart ? "quizClosed" : "startRules")}
           </p>
+          {task.quiz?.closedAt !== undefined && (
+            <CourseTaskGrade taskId={task._id} timeZone={timeZone} />
+          )}
           {!blockedStart && (
             <Collapsible className="group">
               <CollapsibleTrigger asChild>

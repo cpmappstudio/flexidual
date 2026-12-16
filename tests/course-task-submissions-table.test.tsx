@@ -75,6 +75,7 @@ const queryState = vi.hoisted(() => ({
   hasPublishableDrafts: false,
   cutPublished: false,
   hasCorrection: false,
+  prepared: false,
 }));
 
 vi.mock("@clerk/nextjs", () => ({
@@ -154,7 +155,11 @@ vi.mock("convex/react", async () => {
               draft: queryState.hasCorrection
                 ? { points: 12, submissionRevision: 0 }
                 : null,
-              published: null,
+              published:
+                queryState.prepared || queryState.cutPublished
+                  ? { points: 10, submissionRevision: 0 }
+                  : null,
+              availableAt: queryState.prepared ? 5000 : undefined,
             },
           }))
         : rows,
@@ -304,6 +309,7 @@ afterEach(() => {
   queryState.hasPublishableDrafts = false;
   queryState.cutPublished = false;
   queryState.hasCorrection = false;
+  queryState.prepared = false;
   detailState.status = {
     canManage: true,
     canSubmit: false,
@@ -1280,6 +1286,37 @@ test("a published cut shows one hint only when submissions have corrections", ()
   queryState.hasCorrection = true;
   view.rerender(detail());
   expect(screen.getByText("cutUpdateHint")).toBeTruthy();
+});
+
+test("quiz rows show the latest correction and distinguish scheduled from published grades", () => {
+  detailState.task = {
+    ...detailState.task,
+    kind: "quiz",
+    quiz: { durationMinutes: 10 },
+    grading: { maxPoints: 20, scaleMax: 100, decimalPlaces: 2 },
+  };
+  const detail = () => (
+    <CourseTaskDetail
+      classId={"class-id" as Id<"classes">}
+      taskId={"task-id" as Id<"courseTasks">}
+      timeZone="UTC"
+      onEdit={vi.fn()}
+      onDelete={vi.fn()}
+    />
+  );
+  queryState.prepared = true;
+  const view = render(detail());
+  const row = () => within(screen.getByText("Student 1").closest("tr")!);
+  expect(row().getByText("50 / 100")).toBeTruthy();
+  expect(row().getByText("gradeScheduled")).toBeTruthy();
+  queryState.prepared = false;
+  queryState.cutPublished = true;
+  queryState.hasCorrection = true;
+  view.rerender(detail());
+  expect(row().getByText("60 / 100")).toBeTruthy();
+  expect(row().getByText("privateDraft")).toBeTruthy();
+  expect(row().getByText("gradePublished · 50")).toBeTruthy();
+  expect(row().queryByText("gradeScheduled")).toBeNull();
 });
 
 test("quiz bulk publication guards pending reviews in portals", async () => {

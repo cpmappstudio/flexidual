@@ -39,7 +39,10 @@ vi.mock("@/hooks/use-debounced-value", () => ({
   useDebouncedValue: (value: string) => value,
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn() } }));
-import { CourseQuizAccessButton } from "@/components/teaching/classes/course-quiz-access-dialog";
+import {
+  CourseQuizAccessButton,
+  CourseQuizAccessDialog,
+} from "@/components/teaching/classes/course-quiz-access-dialog";
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -115,6 +118,31 @@ test("the dialog selects eligible students and converts course-local dates", asy
     availableAt: Date.UTC(2030, 11, 12, 13),
     dueAt: Date.UTC(2030, 11, 12, 15),
   });
+});
+
+test("individual review grants access only to the selected student", async () => {
+  render(
+    <NextIntlClientProvider locale="es" messages={es} timeZone="America/Bogota">
+      <CourseQuizAccessDialog
+        taskId={"quiz" as Id<"courseTasks">}
+        timeZone="America/Bogota"
+        student={{ id: "ana" as Id<"users">, name: "Ana Torres" }}
+        onClose={vi.fn()}
+      />
+    </NextIntlClientProvider>,
+  );
+  expect(state.query).toHaveBeenCalledWith("skip");
+  expect(screen.getByText("Ana Torres")).toBeDefined();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  fireEvent.change(
+    screen.getByLabelText(new RegExp(es.courseQuizzes.access.to)),
+    { target: { value: "2030-12-12T10:00" } },
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: es.courseQuizzes.access.confirm }),
+  );
+  await waitFor(() => expect(state.grant).toHaveBeenCalledOnce());
+  expect(state.grant.mock.calls[0][0].studentIds).toEqual(["ana"]);
 });
 
 test("a failed grant retains the selection and retries with the same operation ID", async () => {

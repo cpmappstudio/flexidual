@@ -1,4 +1,4 @@
-import { ConvexError, type Infer, v } from "convex/values";
+import { compareValues, ConvexError, type Infer, v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import {
@@ -58,7 +58,7 @@ const gradeResultFields = {
 export const manualGradeResultValidator = v.object({
   ...gradeResultFields,
   authorId: v.id("users"),
-  source: v.optional(v.literal("manual")),
+  source: v.optional(v.union(v.literal("manual"), v.literal("no_attempt"))),
   quizScores: v.optional(v.array(courseQuizScoreValidator)),
 });
 
@@ -218,6 +218,14 @@ export const gradeEditorStateValidator = v.object({
   availableAt: v.optional(v.number()),
 });
 
+export async function hasTaskGrades(ctx: QueryCtx, taskId: Id<"courseTasks">) {
+  const grade = await ctx.db
+    .query("courseTaskGrades")
+    .withIndex("by_taskId_and_studentId", (q) => q.eq("taskId", taskId))
+    .first();
+  return grade !== null;
+}
+
 export function findTaskGrade(
   ctx: QueryCtx,
   taskId: Id<"courseTasks">,
@@ -231,6 +239,65 @@ export function findTaskGrade(
     .unique();
 }
 
+type PublishedCell = Doc<"courseGradebookPublicationResults">["cells"][number];
+
+export function matchesPublishedGrade(
+  row: Doc<"courseTaskGrades"> | Doc<"courseGradebookGrades">,
+  cell: PublishedCell,
+) {
+  if ("columnId" in row)
+    return row.points === cell.points && row.comment === cell.comment;
+  if (row.version === cell.version) return true;
+  const grade = row.draft ?? row.published;
+  if (!grade) return false;
+  return (
+    grade.submissionRevision === cell.submissionRevision &&
+    grade.comment === cell.comment &&
+    !!grade.institutionalScale === (cell.institutionalPoints !== undefined) &&
+    grade.points === (cell.institutionalPoints ?? cell.points) &&
+    (grade.source === "automatic") === !!cell.automatic &&
+    (grade.source === "no_attempt") === !!cell.noAttempt &&
+    grade.quizScores?.length === cell.quizPoints?.length &&
+    (!grade.quizScores ||
+      grade.quizScores.every(
+        (score, i) => score.points === cell.quizPoints?.[i],
+      ))
+  );
+}
+
+export function taskGradeContent(grade: Infer<typeof gradeResultValidator>) {
+  return {
+    points: grade.points,
+    comment: grade.comment,
+    institutionalScale: grade.institutionalScale,
+    submissionRevision: grade.submissionRevision,
+    quizScores: grade.quizScores,
+    source: grade.source,
+  };
+}
+
+export function individualDraft(grade: Doc<"courseTaskGrades">) {
+  const { draft, published } = grade;
+  if (
+    draft &&
+    published &&
+    compareValues(taskGradeContent(draft), taskGradeContent(published)) === 0
+  )
+    return undefined;
+  return draft;
+}
+
+function taskGradeDraft(
+  grade: Doc<"courseTaskGrades"> | null,
+  cutPublished: boolean,
+  cell?: PublishedCell,
+) {
+  if (!grade) return undefined;
+  if (!cutPublished) return individualDraft(grade);
+  if (cell && matchesPublishedGrade(grade, cell)) return undefined;
+  return grade.draft ?? grade.published;
+}
+
 export function projectGradeEditorState(
   task: Pick<Doc<"courseTasks">, "kind" | "quiz" | "dueAt" | "grading">,
   grade: Doc<"courseTaskGrades"> | null,
@@ -240,8 +307,7 @@ export function projectGradeEditorState(
 ) {
   const { grading } = task;
   const cell = cut?.cell;
-  // Automatic quiz results are recorded individually, but a confirmed cut controls their visibility.
-  const draft = grade?.draft ?? (cut ? grade?.published : null);
+  const draft = taskGradeDraft(grade, !!cut, cell);
   const scheduled =
     !cut && task.kind === "quiz" && !areQuizResultsAvailable(task);
   const published: Infer<typeof gradeViewValidator> | null =
@@ -254,7 +320,10 @@ export function projectGradeEditorState(
           updatedAt: cut.publishedAt,
           ...(cell.automatic
             ? { source: "automatic" as const }
-            : { authorId: cut.publishedBy }),
+            : {
+                authorId: cut.publishedBy,
+                ...(cell.noAttempt && { source: "no_attempt" as const }),
+              }),
         }
       : !cut && (canManage || !scheduled) && grade?.published && grading
         ? projectGrade(grade.published, grading)
@@ -267,10 +336,7 @@ export function projectGradeEditorState(
   return {
     grading: grading ?? null,
     version: canManage ? (grade?.version ?? 0) : 0,
-    draft:
-      canManage && draft && grading && cell?.version !== grade?.version
-        ? projectGrade(draft, grading)
-        : null,
+    draft: canManage && draft && grading ? projectGrade(draft, grading) : null,
     published,
     needsReview:
       !!published && published.submissionRevision !== submissionRevision,
@@ -311,13 +377,7 @@ export async function resolveTaskGrading(
   // Keep the historical scale even when the institution's defaults change.
   if (requested && requested.maxPoints === task?.grading?.maxPoints)
     return task.grading;
-  if (
-    task &&
-    (await ctx.db
-      .query("courseTaskGrades")
-      .withIndex("by_taskId_and_studentId", (q) => q.eq("taskId", task._id))
-      .first())
-  )
+  if (task && (await hasTaskGrades(ctx, task._id)))
     throw new ConvexError("TASK_GRADING_LOCKED");
   if (requested === null) return undefined;
   const policy = await getCourseGradingPolicy(ctx, course);

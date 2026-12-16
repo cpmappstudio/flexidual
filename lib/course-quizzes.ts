@@ -4,6 +4,7 @@ import type {
   courseQuizAnswerValidator,
   courseQuizQuestionInputValidator,
 } from "../convex/model/courseQuizValidators";
+import type { gradeEditorStateValidator } from "../convex/model/grading";
 import { isValidPoints } from "./grading";
 
 export type QuizQuestionInput = Infer<typeof courseQuizQuestionInputValidator>;
@@ -23,6 +24,12 @@ export function areQuizResultsAvailable(task: {
   quiz?: { closedAt?: number };
 }) {
   return task.dueAt !== undefined && task.quiz?.closedAt === task.dueAt;
+}
+
+export function isQuizGradeScheduled(
+  grade: Infer<typeof gradeEditorStateValidator>,
+) {
+  return !!grade.published && !grade.draft && grade.availableAt !== undefined;
 }
 
 export function quizTaskForRecipient(

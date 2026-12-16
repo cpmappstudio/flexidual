@@ -2,6 +2,19 @@ import { ConvexError } from "convex/values";
 import type { Id, Doc } from "../_generated/dataModel";
 import type { QueryCtx, MutationCtx } from "../_generated/server";
 
+export async function activePublication(ctx: QueryCtx, classId: Id<"classes">) {
+  for (const status of ["preparing", "ready"] as const) {
+    const record = await ctx.db
+      .query("courseGradebookPublications")
+      .withIndex("by_classId_and_status", (q) =>
+        q.eq("classId", classId).eq("status", status),
+      )
+      .unique();
+    if (record) return record;
+  }
+  return null;
+}
+
 export async function latestPublished(
   ctx: QueryCtx,
   classId: Id<"classes">,
@@ -34,7 +47,7 @@ export async function requireIndividualPublication(
 
 export async function getStudentCutResult(
   ctx: QueryCtx,
-  cut: Doc<"courseGradebookPublications"> | null,
+  cut: Pick<Doc<"courseGradebookPublications">, "_id"> | null,
   studentId: Id<"users">,
 ) {
   if (!cut) return null;

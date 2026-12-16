@@ -1,14 +1,34 @@
 import { ConvexError, v, type Infer } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
+import { mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getCurrentUserOrThrow } from "./users";
-import { requireTaskManager } from "./model/courseTaskAccess";
+import {
+  getOpenCourseEndAt,
+  requireOpenCourse,
+  requireTaskManager,
+} from "./model/courseTaskAccess";
 import { isActiveStudentEnrolled } from "./model/enrollments";
 import { getCoursePeriodGroups } from "./model/academicPeriodGroups";
-import { getCourseGradingPolicy } from "./model/grading";
+import {
+  getCourseGradingPolicy,
+  matchesPublishedGrade,
+  projectGradeEditorState,
+} from "./model/grading";
+import {
+  getStudentCutResult,
+  latestPublished,
+} from "./model/gradebookCutState";
 import { projectTaskGradebookCell } from "./model/gradebookPublication";
-import { areQuizResultsAvailable } from "../lib/course-quizzes";
-import { getCourseGradingWeights } from "./model/gradingWeights";
+import {
+  isQuizGradeScheduled,
+  quizTaskForRecipient,
+} from "../lib/course-quizzes";
+import {
+  getCourseGradingWeights,
+  gradingCategoryValidator,
+  setTaskCategory,
+} from "./model/gradingWeights";
 import { getClassTimeZone } from "./model/timeZone";
 import { getGradebookEntries } from "./model/gradebookColumns";
 import { isValidPoints } from "../lib/grading";
@@ -54,10 +74,11 @@ export async function getCourseGradebookReport(
     Math.abs(args.now) > 8.64e15
   )
     throw new ConvexError("INVALID_GRADEBOOK_PAGE");
-  const [configuration, policy, weighting] = await Promise.all([
+  const [configuration, policy, weighting, openUntil] = await Promise.all([
     getCoursePeriodGroups(ctx, course),
     getCourseGradingPolicy(ctx, course),
     getCourseGradingWeights(ctx, course),
+    getOpenCourseEndAt(ctx, course, Date.now()),
   ]);
   const timeZone =
     configuration?.timeZone ?? (await getClassTimeZone(ctx, course)) ?? "UTC";
@@ -96,6 +117,7 @@ export async function getCourseGradebookReport(
     timeZone,
     policy,
     weights: weighting.weights,
+    closed: openUntil === undefined,
     cellBatches: [],
     cells: [],
   };
@@ -122,6 +144,7 @@ export async function getCourseGradebookReport(
       quiz: task.kind === "quiz",
       released: task.releasedAt !== undefined,
       category: task.gradingCategory,
+      categoryVersion: openUntil === undefined ? undefined : task.updatedAt,
       startAt: task.availableAt ?? task.releasedAt ?? task._creationTime,
       dueAt: task.dueAt,
       maxPoints: task.grading!.maxPoints,
@@ -210,6 +233,26 @@ export const get = query({
   handler: getCourseGradebookReport,
 });
 
+export const setActivityCategory = mutation({
+  args: {
+    taskId: v.id("courseTasks"),
+    category: gradingCategoryValidator,
+    expectedUpdatedAt: v.number(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { taskId, category, expectedUpdatedAt }) => {
+    const user = await getCurrentUserOrThrow(ctx);
+    const task = await ctx.db.get("courseTasks", taskId);
+    if (!task) throw new ConvexError("GRADEBOOK_COLUMN_NOT_FOUND");
+    const course = await requireTaskManager(ctx, task.classId, user._id);
+    await requireOpenCourse(ctx, course, Date.now());
+    if (task.updatedAt !== expectedUpdatedAt)
+      throw new ConvexError("GRADING_CATEGORY_CHANGED");
+    await setTaskCategory(ctx, task, category);
+    return null;
+  },
+});
+
 // A question and its answer can together use about 128 KiB at the allowed text limits.
 async function quizReadCosts(ctx: QueryCtx, tasks: Doc<"courseTasks">[]) {
   const costs = new Map<string, number>();
@@ -230,7 +273,7 @@ async function readCells(
   course: Doc<"classes">,
   cells: Infer<typeof gradebookCellRequest>[],
   knownCosts?: Map<string, number>,
-) {
+): Promise<Infer<typeof gradebookCellValidator>[]> {
   if (cells.length > GRADEBOOK_CELL_BUDGET)
     throw new ConvexError("INVALID_GRADEBOOK_PAGE");
   const records = new Map<
@@ -260,6 +303,9 @@ async function readCells(
   for (const studentId of new Set(cells.map((c) => c.studentId)))
     if (!(await isActiveStudentEnrolled(ctx, course, studentId)))
       throw new ConvexError("INVALID_STUDENT");
+  // One publication per cut and one result per student in this batch.
+  const cuts = new Map<string | null, ReturnType<typeof latestPublished>>();
+  const results = new Map<string, ReturnType<typeof getStudentCutResult>>();
   const questions = new Map<
     Id<"courseTasks">,
     Promise<Doc<"courseQuizQuestions">[]>
@@ -267,6 +313,22 @@ async function readCells(
   return Promise.all(
     cells.map(async ({ studentId, activityId }) => {
       const record = records.get(activityId)!;
+      const groupId = record.academicPeriodGroup?.groupId ?? null;
+      if (!cuts.has(groupId))
+        cuts.set(groupId, latestPublished(ctx, course._id, groupId));
+      const cut = await cuts.get(groupId);
+      const key = `${cut?._id}:${studentId}`;
+      if (cut && !results.has(key))
+        results.set(key, getStudentCutResult(ctx, cut, studentId));
+      const result = await results.get(key);
+      const published = result?.cells.find(
+        (cell) => cell.assigned && cell.activityId === activityId,
+      );
+      const publishedGrade = result?.total.grade ?? undefined;
+      const previous =
+        published && published.points !== null
+          ? { points: published.points, comment: published.comment }
+          : undefined;
       if (!("category" in record)) {
         const task = record;
         if (!task.grading || task.isDraft)
@@ -296,22 +358,53 @@ async function readCells(
           grade: gradeRecord,
           questions,
         });
+        const state =
+          recipient &&
+          projectGradeEditorState(
+            quizTaskForRecipient(task, recipient),
+            gradeRecord,
+            recipient.submissionRevision,
+            true,
+            cut && {
+              cell: published,
+              publishedBy: cut.publishedBy!,
+              publishedAt: cut.publishedAt!,
+            },
+          );
+        const hasDraft = !!state?.draft;
         return {
           studentId,
           activityId: task._id,
+          publishedGrade,
+          previous:
+            hasDraft && previous
+              ? {
+                  ...previous,
+                  newSubmission:
+                    published?.submissionRevision !== cell.submissionRevision,
+                }
+              : undefined,
           score: {
             points: cell.points,
             comment: cell.comment,
             assigned: cell.assigned,
-            hasDraft: !!recipient && gradeRecord?.draft !== undefined,
+            hasDraft,
+            publishedPoints:
+              task.kind === "quiz" &&
+              hasDraft &&
+              state.availableAt === undefined
+                ? state.published?.points
+                : undefined,
             needsReview: cell.issue === "submission_changed",
             issue: cell.issue,
-            ...(task.kind === "quiz" && !areQuizResultsAvailable(task)
-              ? { availableAt: task.dueAt }
-              : {}),
+            availableAt:
+              state && isQuizGradeScheduled(state)
+                ? state.availableAt
+                : undefined,
           },
           contribution: {
-            category: task.gradingCategory,
+            category:
+              task.releasedAt === undefined ? undefined : task.gradingCategory,
             points: cell.institutionalPoints ?? cell.points,
             maxPoints:
               cell.institutionalPoints === undefined
@@ -328,14 +421,18 @@ async function readCells(
           q.eq("columnId", column._id).eq("studentId", studentId),
         )
         .unique();
+      const hasDraft =
+        !!grade && (!published || !matchesPublishedGrade(grade, published));
       return {
         studentId,
         activityId: column._id,
+        publishedGrade,
+        previous: hasDraft ? previous : undefined,
         score: {
           points: grade?.points ?? null,
           comment: grade?.comment,
           assigned: true,
-          hasDraft: grade !== null,
+          hasDraft,
           needsReview: false,
           issue:
             grade?.points === undefined

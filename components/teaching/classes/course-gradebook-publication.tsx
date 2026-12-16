@@ -8,12 +8,17 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { Button } from "@/components/ui/button";
 import { EntityDialog } from "@/components/ui/entity-dialog";
 import { getErrorMessage, parseConvexError } from "@/lib/error-utils";
+import type { gradebookReadiness } from "@/lib/gradebook-report";
+import { isPlatformGradingCategory } from "@/lib/grading-weights";
+import { CourseGradebookDrafts } from "./course-gradebook-drafts";
 import { publicationActionKey } from "./course-gradebook-status";
 
 export function CourseGradebookPublication({
   classId,
   groupId,
   groupName,
+  rows,
+  students,
   onClose,
   canPublish,
   onGroupChange,
@@ -21,6 +26,8 @@ export function CourseGradebookPublication({
   classId: Id<"classes">;
   groupId: string | null;
   groupName: string;
+  rows: ReturnType<typeof gradebookReadiness>;
+  students: { _id: Id<"users">; fullName: string }[];
   onClose: () => void;
   canPublish: () => boolean;
   onGroupChange: (groupId: string | null) => void;
@@ -111,6 +118,12 @@ export function CourseGradebookPublication({
       return;
     void review();
   }, [state, otherActive, review]);
+  const previous = state?.published;
+  const draftCount = rows.reduce((count, r) => count + r.drafts.length, 0);
+  const category = (key?: string, name?: string) =>
+    key && isPlatformGradingCategory(key)
+      ? t(`grading.weights.categories.${key}`)
+      : (name ?? t("grading.weights.unclassified"));
   const updatingCutAndFinal = groupId !== null && !!reviewedFinal?.id;
   const actionLabel = t(
     updatingCutAndFinal
@@ -130,12 +143,14 @@ export function CourseGradebookPublication({
     <EntityDialog
       open
       title={
-        groupId === null
-          ? actionLabel
-          : t("gradebook.publication.confirmTitle", { group: groupName })
+        previous
+          ? t("gradebook.teacher.review")
+          : groupId === null
+            ? actionLabel
+            : t("gradebook.publication.confirmTitle", { group: groupName })
       }
-      maxWidth="sm:max-w-lg"
-      cancelLabel={t("common.close")}
+      maxWidth={previous ? "sm:max-w-xl" : "sm:max-w-lg"}
+      cancelLabel={t(ready ? "common.cancel" : "common.close")}
       showSubmit={Boolean(ready)}
       isSubmitting={busy}
       submitDisabled={finalChanged}
@@ -160,6 +175,7 @@ export function CourseGradebookPublication({
       <div className="grid gap-4">
         {state?.published && (
           <p className="text-sm text-muted-foreground">
+            {groupId !== null && <>{groupName} · </>}
             {t("gradebook.publication.publishedAt", {
               date: format.dateTime(state.published.publishedAt!, {
                 dateStyle: "medium",
@@ -169,31 +185,94 @@ export function CourseGradebookPublication({
           </p>
         )}
         <p role="status" aria-live="polite">
-          {otherActive
-            ? t("gradebook.publication.otherActive")
-            : busy || preparing || !state
-              ? t("gradebook.publication.checking")
-              : ready
-                ? t("gradebook.publication.status.ready", {
-                    processed: publication!.processedStudents,
-                  })
-                : publication?.status === "blocked"
-                  ? t("gradebook.publication.status.blocked", {
-                      count: publication.blockedStudents,
-                    })
-                  : t(`gradebook.publication.${failureKey}`)}
+          {otherActive ? (
+            t("gradebook.publication.otherActive")
+          ) : busy || preparing || !state ? (
+            t("gradebook.publication.checking")
+          ) : ready && !previous && draftCount > 0 ? (
+            <>
+              {t(
+                groupId === null
+                  ? "gradebook.publication.status.finalWithDrafts"
+                  : "gradebook.publication.status.gradesWithDrafts",
+                { count: publication.processedStudents, draftCount },
+              )}
+              <span className="mt-2 block">
+                {t("gradebook.publication.studentAccess")}
+              </span>
+            </>
+          ) : ready ? (
+            <>
+              {t(
+                previous
+                  ? "gradebook.publication.status.updated"
+                  : "gradebook.publication.status.ready",
+                { count: publication.processedStudents },
+              )}{" "}
+              {t("gradebook.publication.notifyStudents", {
+                count: publication.processedStudents,
+              })}
+            </>
+          ) : publication?.status === "blocked" ? (
+            t("gradebook.publication.status.blocked", {
+              count: publication.blockedStudents,
+            })
+          ) : (
+            t(`gradebook.publication.${failureKey}`)
+          )}
         </p>
-        {ready && (
-          <p>
-            {groupId !== null &&
-              t("gradebook.publication.confirmDescription", {
-                group: groupName,
-                count: publication!.processedStudents,
-              }) + " "}
-            {t("gradebook.publication.notifyStudents")}
-            {updatingCutAndFinal &&
-              ` ${t("gradebook.publication.updatesFinal")}`}
-          </p>
+        {ready && publication && previous && (
+          <div className="grid gap-2 text-sm [overflow-wrap:anywhere]">
+            {[
+              ...publication.context.weights,
+              ...previous.context.weights
+                .filter(
+                  (old) =>
+                    !publication.context.weights.some(
+                      (w) => w.category === old.category,
+                    ),
+                )
+                .map((w) => ({ ...w, weightBps: 0 })),
+            ].map((weight) => {
+              const old = previous.context.weights.find(
+                (w) => w.category === weight.category,
+              );
+              if (
+                old?.weightBps === weight.weightBps &&
+                old.name === weight.name
+              )
+                return null;
+              return (
+                <p key={weight.category}>
+                  {category(weight.category, weight.name)} ·{" "}
+                  {format.number((old?.weightBps ?? 0) / 100)} % →{" "}
+                  {format.number(weight.weightBps / 100)} %
+                </p>
+              );
+            })}
+            {publication.activities.map((a) => {
+              const old = previous.activities.find((prev) => prev.id === a.id);
+              if (!old || old.category === a.category) return null;
+              return (
+                <p key={a.id}>
+                  {a.title} · {category(old.category, old.categoryName)} →{" "}
+                  {category(a.category, a.categoryName)}
+                </p>
+              );
+            })}
+            <CourseGradebookDrafts
+              rows={rows}
+              students={students}
+              activities={publication.activities.map((a) => ({
+                id: a.id,
+                title: a.title,
+                maxPoints: a.grading.maxPoints,
+              }))}
+            />
+          </div>
+        )}
+        {ready && updatingCutAndFinal && (
+          <p>{t("gradebook.publication.updatesFinal")}</p>
         )}
         {finalChanged && (
           <div role="alert">

@@ -37,10 +37,11 @@ import {
 } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { isValidPoints, sameGradingConfiguration } from "@/lib/grading";
-import { sumQuizPoints } from "@/lib/course-quizzes";
+import { isQuizGradeScheduled, sumQuizPoints } from "@/lib/course-quizzes";
 import { cn } from "@/lib/utils";
 import type { QuizReview } from "./course-quiz-review-question";
 import { CourseQuizTeacherQuestions } from "./course-quiz-teacher-questions";
+import { CourseQuizAccessDialog } from "./course-quiz-access-dialog";
 import { GradeValue } from "./course-task-grade";
 
 type ReviewChanges = {
@@ -120,9 +121,14 @@ export function CourseQuizTeacherReview({
               <Skeleton className="h-40 w-full" />
             </div>
           ) : submission.submittedAt === undefined ? (
-            <p className="p-5 text-sm text-muted-foreground">
-              {t("reviewAfterSubmission")}
-            </p>
+            <UnsubmittedQuiz
+              taskId={taskId}
+              studentId={studentId}
+              studentName={submission.studentName}
+              timeZone={timeZone}
+              busy={busy}
+              setBusy={setBusy}
+            />
           ) : (
             <QuizReviewLoader
               taskId={taskId}
@@ -151,6 +157,97 @@ export function CourseQuizTeacherReview({
         </AlertDialogContent>
       </AlertDialog>
     </>
+  );
+}
+
+function UnsubmittedQuiz({
+  taskId,
+  studentId,
+  studentName,
+  timeZone,
+  busy,
+  setBusy,
+}: Omit<Props, "onClose"> & {
+  studentName: string;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
+}) {
+  const t = useTranslations("courseQuizzes");
+  const grading = useTranslations("grading");
+  const grade = useQuery(api.courseTaskGrades.get, { taskId, studentId });
+  const saveZero = useMutation(api.courseTaskGrades.saveMissedQuizZero);
+  const publish = useMutation(api.courseTaskGrades.publish);
+  const [accessOpen, setAccessOpen] = useState(false);
+  if (!grade) return <Skeleton className="m-5 h-20" />;
+  const result = grade.draft ?? grade.published;
+  if (!grade.grading || (!grade.missedQuiz && result?.source !== "no_attempt"))
+    return (
+      <p className="p-5 text-sm text-muted-foreground">
+        {t("reviewAfterSubmission")}
+      </p>
+    );
+
+  async function recordZero() {
+    if (busy || !grade?.grading) return;
+    setBusy(true);
+    try {
+      const write = grade.draft ? publish : saveZero;
+      await write({
+        taskId,
+        studentId,
+        expectedGrading: grade.grading,
+        expectedVersion: grade.version,
+        expectedSubmissionRevision: 0,
+        operationId: crypto.randomUUID(),
+      });
+    } catch {
+      toast.error(grading("saveError"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="space-y-4 p-5">
+      <p className="text-sm">
+        {t("missed")} {grade.missedQuiz?.canGrant && t("zeroAccessHint")}
+      </p>
+      {result && (
+        <div className="flex items-center gap-2">
+          <GradeValue points={result.points} grading={grade.grading} />
+          <span className="text-sm">
+            {grade.draft ? t("privateDraft") : grading("published")}
+          </span>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {grade.missedQuiz?.canGrant && (
+          <Button disabled={busy} onClick={() => setAccessOpen(true)}>
+            {t("access.action")}
+          </Button>
+        )}
+        {grade.missedQuiz && (
+          <Button disabled={busy} variant="outline" onClick={recordZero}>
+            {t("gradeZero")}
+          </Button>
+        )}
+        {grade.draft &&
+          (grade.cutPublished ? (
+            <p className="text-sm">{grading("cutUpdateHint")}</p>
+          ) : (
+            <Button disabled={busy} onClick={recordZero}>
+              {grading("publish")}
+            </Button>
+          ))}
+      </div>
+      {accessOpen && (
+        <CourseQuizAccessDialog
+          taskId={taskId}
+          student={{ id: studentId, name: studentName }}
+          timeZone={timeZone}
+          onClose={() => setAccessOpen(false)}
+        />
+      )}
+    </div>
   );
 }
 
@@ -296,8 +393,8 @@ export function QuizReviewEditor({
         })
       : undefined;
   const publishAtClose = closingDate !== undefined;
-  const scheduled =
-    publishAtClose && !!grade.published && !grade.draft && !hasChanges;
+  const scheduledDate =
+    isQuizGradeScheduled(grade) && !hasChanges ? closingDate : undefined;
   useEffect(() => {
     onPendingChange(pending);
   }, [pending, onPendingChange]);
@@ -476,13 +573,13 @@ export function QuizReviewEditor({
             </span>
           )}
           <span className="text-xs text-muted-foreground">
-            {scheduled
-              ? t("review.scheduled", { date: closingDate })
+            {scheduledDate
+              ? t("review.scheduled", { date: scheduledDate })
               : t(
                   hasChanges
                     ? "reviewUnsaved"
                     : grade.draft
-                      ? "reviewAwaitingPublication"
+                      ? "privateDraft"
                       : grade.published
                         ? "gradePublished"
                         : "reviewNotSaved",
@@ -494,7 +591,7 @@ export function QuizReviewEditor({
           incomplete ||
           (grade.cutPublished
             ? !!grade.draft
-            : canSubmit || (publishAtClose && !scheduled))) && (
+            : canSubmit || (publishAtClose && !scheduledDate))) && (
           <p className="text-xs text-muted-foreground">
             {waiting
               ? t("reviewUpdating")
@@ -548,7 +645,7 @@ export function QuizReviewEditor({
             )}
           </div>
         )}
-        {!scheduled && (
+        {!scheduledDate && (
           <div className="flex flex-wrap justify-end gap-2">
             <Button type="submit" disabled={!canSubmit}>
               {busy && <Spinner aria-hidden="true" />}

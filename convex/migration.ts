@@ -1,5 +1,5 @@
 // convex/migration.ts
-import { v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import { internalAction, type MutationCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { internal } from "./_generated/api";
@@ -8,6 +8,16 @@ import { toCivilDate } from "../lib/time-zone";
 import { DEFAULT_INSTITUTION_GRADES } from "../lib/grades";
 import { deriveClassTypeFromSchedules } from "./model/classType";
 import { syncPeopleDirectory } from "./model/peopleDirectory";
+import { MAX_GRADEBOOK_ACTIVITIES } from "../lib/gradebook";
+import { getCoursePeriodGroups } from "./model/academicPeriodGroups";
+import { requireOpenCourse } from "./model/courseTaskAccess";
+import { getGradebookEntries } from "./model/gradebookColumns";
+import { activePublication, latestPublished } from "./model/gradebookCutState";
+import {
+  gradingCategoryValidator,
+  setTaskCategory,
+} from "./model/gradingWeights";
+import { hasTaskGrades } from "./model/grading";
 
 const ACADEMIC_CLEANUP_CONFIRMATION =
   "DELETE_LEGACY_ACADEMIC_TEST_DATA" as const;
@@ -215,6 +225,63 @@ export const migrateAcademicPeriodDates = internalMutation({
       );
     }
     return null;
+  },
+});
+
+const categoryCandidate = v.object({
+  taskId: v.id("courseTasks"),
+  updatedAt: v.number(),
+  category: gradingCategoryValidator,
+  hasGrades: v.boolean(),
+});
+
+// Preview one whole-period course. Apply only the reviewed rows, in one transaction.
+export const backfillGradebookCategories = internalMutation({
+  args: {
+    classId: v.id("classes"),
+    approved: v.optional(v.array(categoryCandidate)),
+  },
+  returns: v.array(categoryCandidate),
+  handler: async (ctx, { classId, approved }) => {
+    const course = await ctx.db.get("classes", classId);
+    if (!course) throw new ConvexError("CLASS_NOT_FOUND");
+    await requireOpenCourse(ctx, course, Date.now());
+    if (await getCoursePeriodGroups(ctx, course))
+      throw new ConvexError("INVALID_GRADEBOOK_REQUEST");
+    if (await latestPublished(ctx, classId, null))
+      throw new ConvexError("GRADEBOOK_CUT_PUBLISHED");
+    if (await activePublication(ctx, classId))
+      throw new ConvexError("GRADEBOOK_PUBLICATION_IN_PROGRESS");
+
+    const { tasks } = await getGradebookEntries(ctx, classId, undefined);
+    if (tasks.length > MAX_GRADEBOOK_ACTIVITIES)
+      throw new ConvexError("GRADEBOOK_COLUMN_LIMIT");
+    const selected = new Map(approved?.map((row) => [row.taskId, row]));
+    const result: Infer<typeof categoryCandidate>[] = [];
+    for (const task of tasks) {
+      if (task.gradingCategory !== undefined || task.releasedAt === undefined)
+        continue;
+      const previous = selected.get(task._id);
+      if (approved && !previous) continue;
+      const hasGrades = await hasTaskGrades(ctx, task._id);
+      const category = task.kind === "quiz" ? "quiz" : "assignment";
+      if (previous) {
+        if (
+          previous.updatedAt !== task.updatedAt ||
+          previous.category !== category ||
+          previous.hasGrades !== hasGrades
+        )
+          throw new ConvexError("GRADING_CATEGORY_CHANGED");
+        await setTaskCategory(ctx, task, category);
+      }
+      result.push({
+        taskId: task._id,
+        updatedAt: task.updatedAt,
+        category,
+        hasGrades,
+      });
+    }
+    return result;
   },
 });
 

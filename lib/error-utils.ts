@@ -41,6 +41,7 @@ export function parseConvexError(error: unknown): ConvexErrorData | null {
         "GRADEBOOK_COLUMN_LOCKED",
         "GRADEBOOK_COLUMN_LIMIT",
         "GRADEBOOK_CATEGORY_CHANGED",
+        "GRADING_CATEGORY_CHANGED",
         "GRADEBOOK_CHANGED",
         "INVALID_GRADEBOOK_TITLE",
         "INVALID_GRADEBOOK_REQUEST",
@@ -142,6 +143,8 @@ export function getErrorMessage(
       return t("gradebook.manual.locked");
     case "GRADEBOOK_COLUMN_LIMIT":
       return t("gradebook.tooManyActivities", { max: "100" });
+    case "GRADING_CATEGORY_CHANGED":
+      return t("grading.weights.categoryChanged");
     case "GRADEBOOK_CATEGORY_CHANGED":
     case "TASK_GRADING_CHANGED":
     case "ACADEMIC_PERIOD_GROUPS_CHANGED":

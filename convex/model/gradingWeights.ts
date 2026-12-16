@@ -10,7 +10,7 @@ import {
   type GradingCategory,
   type GradingWeights,
 } from "../../lib/grading-weights";
-import { getCourseGradingSchool } from "./grading";
+import { getCourseGradingSchool, hasTaskGrades } from "./grading";
 
 export const gradingCategoryValidator = v.union(
   ...GRADING_CATEGORIES.map((category) => v.literal(category)),
@@ -98,13 +98,25 @@ export async function resolveTaskGradingCategory(
   if (
     task?.gradingCategory !== undefined &&
     category !== task.gradingCategory &&
-    (await ctx.db
-      .query("courseTaskGrades")
-      .withIndex("by_taskId_and_studentId", (q) => q.eq("taskId", task._id))
-      .first())
+    (await hasTaskGrades(ctx, task._id))
   )
     throw new ConvexError("TASK_GRADING_CATEGORY_LOCKED");
   return category;
+}
+
+// A category change affects totals, never the submission format or the saved scores.
+export async function setTaskCategory(
+  ctx: MutationCtx,
+  task: Doc<"courseTasks">,
+  category: GradingCategory,
+) {
+  if (task.isDraft || !task.grading)
+    throw new ConvexError("INVALID_GRADEBOOK_REQUEST");
+  if (task.gradingCategory === category) return;
+  await ctx.db.patch("courseTasks", task._id, {
+    gradingCategory: category,
+    updatedAt: Math.max(Date.now(), task.updatedAt + 1),
+  });
 }
 
 export async function assertCourseCategoriesRetained(

@@ -104,6 +104,19 @@ test("a pending zero-weight activity still blocks publication, while unassigned 
   assert.equal(completed.total.grade, 80);
 });
 
+test("only categories outside this student's assignments are redistributed", () => {
+  const unassigned = score("quiz", null, 10, false);
+  const task = score("assignment", 8);
+  const review = (...cells: GradebookContribution[]) =>
+    getGradebookPublicationReadiness(cells, weights, policy);
+  assert.equal(review(task, unassigned).canPublish, true);
+  assert.equal(review(task, unassigned).total.grade, 80);
+  assert.equal(review(task, score("quiz", 9)).total.grade, 84);
+  assert.equal(review(task, unassigned, score("quiz", null)).canPublish, false);
+  assert.equal(review(unassigned).canPublish, false);
+  assert.equal(review(task).canPublish, false);
+});
+
 test("invalid scores and maxima block publication even in categories that weigh zero", () => {
   for (const [points, maxPoints] of [
     [-1, 10],

@@ -1,8 +1,13 @@
 import type { Infer } from "convex/values";
-import type { Id } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { MAX_GRADEBOOK_ACTIVITIES } from "../../lib/gradebook";
 import { quizTaskForRecipient } from "../../lib/course-quizzes";
+import {
+  getGradingCategories,
+  isValidGradingWeights,
+} from "../../lib/grading-weights";
+import { getCourseGradingWeights } from "./gradingWeights";
 import { getGradebookEntries } from "./gradebookColumns";
 import { findTaskGrade, projectGradeEditorState } from "./grading";
 import type {
@@ -12,18 +17,23 @@ import type {
 
 export async function getStudentGradebookActivities(
   ctx: QueryCtx,
-  classId: Id<"classes">,
+  course: Doc<"classes">,
   groupId: string | null,
   studentId: Id<"users">,
   includeIndividualGrades: boolean,
 ) {
   const { tasks } = await getGradebookEntries(
     ctx,
-    classId,
+    course._id,
     groupId ?? undefined,
   );
   if (tasks.length > MAX_GRADEBOOK_ACTIVITIES)
-    return { activities: [], cells: [], tooManyActivities: true };
+    return {
+      activities: [],
+      cells: [],
+      zeroWeightCategories: [],
+      tooManyActivities: true,
+    };
   const activities: Infer<typeof publicationActivity>[] = [];
   const cells: Infer<typeof publicationCell>[] = [];
   for (const task of tasks.sort(
@@ -73,5 +83,18 @@ export async function getStudentGradebookActivities(
       version: 0,
     });
   }
-  return { activities, cells, tooManyActivities: false };
+  const categories = new Set(activities.map((activity) => activity.category));
+  const weights = activities.length
+    ? (await getCourseGradingWeights(ctx, course)).weights
+    : null;
+  const zeroWeightCategories =
+    weights && isValidGradingWeights(weights)
+      ? getGradingCategories(weights)
+          .filter(
+            ({ category, weightBps }) =>
+              weightBps === 0 && categories.has(category),
+          )
+          .map(({ category }) => category)
+      : [];
+  return { activities, cells, zeroWeightCategories, tooManyActivities: false };
 }

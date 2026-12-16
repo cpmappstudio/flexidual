@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { getFunctionName, type FunctionReturnType } from "convex/server";
 import { NextIntlClientProvider } from "next-intl";
 import { api } from "@/convex/_generated/api";
+import type { gradebookReadiness } from "@/lib/gradebook-report";
 import type { Id } from "@/convex/_generated/dataModel";
 import messages from "@/messages/en.json";
 import { CourseGradebookPublication } from "@/components/teaching/classes/course-gradebook-publication";
@@ -69,6 +70,7 @@ function element(
   onClose = vi.fn(),
   canPublish = () => true,
   groupId: string | null = "first",
+  rows: ReturnType<typeof gradebookReadiness> = [],
 ) {
   return (
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
@@ -76,6 +78,11 @@ function element(
         classId={classId}
         groupId={groupId}
         groupName="First"
+        rows={rows}
+        students={rows.map(({ studentId }) => ({
+          _id: studentId,
+          fullName: "Ana",
+        }))}
         onClose={onClose}
         canPublish={canPublish}
         onGroupChange={mock.group}
@@ -123,12 +130,13 @@ test("one explicit action publishes the reviewed cut without opening a second di
   render(element(close));
   expect(mock.prepare).not.toHaveBeenCalled();
   expect(mock.publish).not.toHaveBeenCalled();
+  expect(screen.getByRole("heading", { name: "Publish First" })).toBeTruthy();
   expect(
     screen.getByText(
-      /Publish First for all 30 students, including their activity grades/,
+      /All 30 students will see their grades and comments. Each student will receive a notification./,
     ),
   ).toBeTruthy();
-  fireEvent.click(screen.getAllByRole("button", { name: "Publish cut" })[0]);
+  fireEvent.click(screen.getAllByRole("button", { name: "Publish grades" })[0]);
   await waitFor(() =>
     expect(mock.publish).toHaveBeenCalledWith({
       publicationId: publication._id,
@@ -165,7 +173,11 @@ test.each([false, true])(
     };
     render(element(undefined, undefined, null));
     const name = correction ? "Update final grade" : "Publish final grade";
-    expect(screen.getByRole("heading", { name })).toBeTruthy();
+    expect(
+      screen.getByRole("heading", {
+        name: correction ? messages.gradebook.teacher.review : name,
+      }),
+    ).toBeTruthy();
     expect(screen.queryByText(/cut|also be updated/i)).toBeNull();
     fireEvent.click(screen.getAllByRole("button", { name })[0]);
     await waitFor(() =>
@@ -187,10 +199,10 @@ test("a cut that becomes blocked shows a concise status without the old matrix",
   };
   render(element());
   expect(screen.queryByRole("table")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Publish cut" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Publish grades" })).toBeNull();
   await waitFor(() =>
     expect(screen.getByRole("status").textContent).toContain(
-      "1 student requires attention",
+      "Review one student’s grades before publishing.",
     ),
   );
 });
@@ -199,7 +211,7 @@ test("changed data keeps the review open with an actionable error", async () => 
   mock.publish.mockResolvedValue("failed");
   const close = vi.fn();
   render(element(close));
-  fireEvent.click(screen.getAllByRole("button", { name: "Publish cut" })[0]);
+  fireEvent.click(screen.getAllByRole("button", { name: "Publish grades" })[0]);
   await waitFor(() =>
     expect(screen.getByRole("alert").textContent).toContain(
       messages.gradebook.publication.changed,
@@ -222,7 +234,9 @@ test("a correction makes the final impact explicit and requires reviewing a chan
   };
   const view = render(element());
   expect(
-    screen.getByText(/The period’s final grade will also be updated/),
+    screen.getByText(
+      /Publishing will also update the final grade for the period/,
+    ),
   ).toBeTruthy();
   expect(screen.queryByRole("alertdialog")).toBeNull();
   mock.state = {
@@ -236,15 +250,13 @@ test("a correction makes the final impact explicit and requires reviewing a chan
   expect(
     (
       screen.getAllByRole("button", {
-        name: "Update cut and final grade",
+        name: "Update grades and final grade",
       })[0] as HTMLButtonElement
     ).disabled,
   ).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Confirm review" }));
   fireEvent.click(
-    screen.getByRole("button", { name: "Review updated impact" }),
-  );
-  fireEvent.click(
-    screen.getAllByRole("button", { name: "Update cut and final grade" })[0],
+    screen.getAllByRole("button", { name: "Update grades and final grade" })[0],
   );
   await waitFor(() =>
     expect(mock.publish).toHaveBeenCalledWith({
@@ -291,7 +303,136 @@ test("resuming a ready cut checks local edits before publishing", () => {
   ready();
   const close = vi.fn();
   render(element(close, () => false));
-  fireEvent.click(screen.getAllByRole("button", { name: "Publish cut" })[0]);
+  fireEvent.click(screen.getAllByRole("button", { name: "Publish grades" })[0]);
   expect(mock.publish).not.toHaveBeenCalled();
   expect(close).toHaveBeenCalledOnce();
+});
+
+function commentDraft(
+  studentId: Id<"users">,
+): ReturnType<typeof gradebookReadiness>[number] {
+  return {
+    studentId,
+    grade: 4,
+    publishedGrade: 4,
+    canPublish: true,
+    issues: [],
+    drafts: [
+      {
+        studentId,
+        activityId: publication.activities[0].id,
+        previous: { points: 16, comment: "First feedback" },
+        score: {
+          points: 16,
+          assigned: true,
+          needsReview: false,
+          hasDraft: true,
+          comment: "More feedback",
+        },
+        contribution: {
+          assigned: true,
+          points: 16,
+          maxPoints: 20,
+          category: "assignment",
+        },
+      },
+    ],
+  };
+}
+
+test.each([
+  [null, "Final grades for all 30 students"],
+  ["first", "Grades for all 30 students"],
+] as const)(
+  "the first publication includes the drafts in the confirmation for %s",
+  (groupId, subject) => {
+    ready();
+    const rows = ["ana", "zoe"].map((id) => commentDraft(id as Id<"users">));
+    render(element(undefined, undefined, groupId, rows));
+    const message = screen.getByRole("status").textContent;
+    expect(message).toContain(
+      `${subject} will be published along with the 2 drafts.`,
+    );
+    expect(message).toContain(messages.gradebook.publication.studentAccess);
+    expect(screen.queryByText("2 drafts")).toBeNull();
+    expect(mock.publish).not.toHaveBeenCalled();
+  },
+);
+
+test("a comment-only draft compares feedback without suggesting a new total", () => {
+  ready();
+  mock.state!.published = {
+    ...publication,
+    status: "published",
+    publishedAt: 1,
+  };
+  render(
+    element(undefined, undefined, "first", [
+      commentDraft("ana" as Id<"users">),
+    ]),
+  );
+  expect(screen.getByText("Ana")).toBeTruthy();
+  expect(screen.getByText("Published · First feedback")).toBeTruthy();
+  expect(screen.getByText("Draft · More feedback")).toBeTruthy();
+  expect(
+    screen.getAllByRole("button", { name: "Publish drafts" }).length,
+  ).toBeGreaterThan(0);
+  expect(screen.queryByText(/→/)).toBeNull();
+  expect(mock.publish).not.toHaveBeenCalled();
+});
+
+test("a regraded submission identifies the new work without asking for a second review", () => {
+  ready();
+  const studentId = "ana" as Id<"users">;
+  const activityId = "task" as Id<"courseTasks">;
+  const current = {
+    ...publication,
+    activities: [
+      {
+        ...publication.activities[0],
+        id: activityId,
+        source: "task" as const,
+        quiz: false,
+        title: "Essay",
+      },
+    ],
+  };
+  mock.state = {
+    ...mock.state!,
+    latest: current,
+    active: current,
+    published: { ...current, status: "published", publishedAt: 1 },
+  };
+  render(
+    element(undefined, undefined, "first", [
+      {
+        studentId,
+        grade: 4,
+        publishedGrade: 4,
+        canPublish: true,
+        issues: [],
+        drafts: [
+          {
+            studentId,
+            activityId,
+            previous: { points: 16, newSubmission: true },
+            score: {
+              assigned: true,
+              points: 16,
+              hasDraft: true,
+              needsReview: false,
+            },
+            contribution: {
+              assigned: true,
+              points: 16,
+              maxPoints: 20,
+              category: "assignment",
+            },
+          },
+        ],
+      },
+    ]),
+  );
+  expect(screen.getByText(/Essay · New submission · 16 \/ 20/)).toBeTruthy();
+  expect(screen.queryByText(messages.grading.newSubmission)).toBeNull();
 });

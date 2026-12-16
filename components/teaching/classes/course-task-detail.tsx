@@ -48,6 +48,8 @@ import { useCurrentTime } from "@/hooks/use-current-time";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useRetainedQueryResult } from "@/hooks/use-retained-query-result";
 import { MAX_TASK_SUBMISSION_FILES } from "@/lib/course-task-files";
+import { isQuizGradeScheduled } from "@/lib/course-quizzes";
+import { gradeToScale } from "@/lib/grading";
 import { cn } from "@/lib/utils";
 import {
   TaskAttachmentList,
@@ -601,27 +603,48 @@ function TeacherTaskSubmissions({
               cell: ({ row }: { row: { original: SubmissionRow } }) => {
                 const { grade, studentId, studentName, submissionRevision } =
                   row.original;
-                if (quiz)
+                if (quiz) {
+                  const current = grade?.draft ?? grade?.published;
+                  if (!current || !grade?.grading) return t("pending");
+                  const previous = grade.published;
                   return (
-                    <div className="flex flex-wrap items-center gap-2">
-                      {grade?.published && grade.grading ? (
+                    <div className="flex flex-col items-start gap-0.5 whitespace-normal">
+                      <div className="flex flex-wrap items-center gap-x-2">
                         <GradeValue
-                          points={grade.published.points}
+                          points={current.points}
                           grading={grade.grading}
                         />
-                      ) : (
-                        "—"
-                      )}
-                      {grade?.published && grade.availableAt !== undefined && (
-                        <Badge variant="outline">
+                        {grade.draft && (
+                          <span className="text-xs font-medium text-warning-foreground">
+                            {quizT("privateDraft")}
+                          </span>
+                        )}
+                      </div>
+                      {isQuizGradeScheduled(grade) && (
+                        <span className="text-xs text-muted-foreground">
                           {quizT("gradeScheduled")}
-                        </Badge>
+                        </span>
                       )}
-                      {grade?.draft && (
-                        <Badge variant="outline">{quizT("privateDraft")}</Badge>
+                      {previous && previous.points !== current.points && (
+                        <span className="text-xs text-muted-foreground">
+                          {quizT(
+                            grade.availableAt !== undefined
+                              ? "preparedGrade"
+                              : "gradePublished",
+                          )}
+                          {" · "}
+                          {format.number(
+                            gradeToScale(previous.points, grade.grading),
+                            {
+                              maximumFractionDigits:
+                                grade.grading.decimalPlaces,
+                            },
+                          )}
+                        </span>
                       )}
                     </div>
                   );
+                }
                 return grade?.grading && selectedStudent !== studentId ? (
                   <GradeEditor
                     key={`${taskId}:${studentId}`}
@@ -650,7 +673,8 @@ function TeacherTaskSubmissions({
               variant="outline"
               className="min-h-11"
               disabled={
-                (quiz || !canGrade) && row.original.submittedAt === undefined
+                (!canGrade || (quiz && !individualAccess)) &&
+                row.original.submittedAt === undefined
               }
               onClick={() => selectStudent(row.original.studentId)}
             >
@@ -670,6 +694,7 @@ function TeacherTaskSubmissions({
       gradingT,
       taskId,
       selectedStudent,
+      individualAccess,
       quiz,
       quizT,
     ],

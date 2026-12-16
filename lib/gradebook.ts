@@ -50,6 +50,18 @@ function isValidContribution({ points, maxPoints }: GradebookContribution) {
   );
 }
 
+export function availableCategoryWeight(
+  weights: GradingWeights,
+  categories: Iterable<string | undefined>,
+) {
+  const included = new Set(categories);
+  return weights.reduce(
+    (sum, { category, weightBps }) =>
+      included.has(category) ? sum + weightBps : sum,
+    0,
+  );
+}
+
 export function calculateGradebookTotal(
   contributions: readonly GradebookContribution[],
   weights: GradingWeights | null,
@@ -73,8 +85,11 @@ export function calculateGradebookTotal(
     categories.map((category) => [category.category, category.weightBps]),
   );
   const averages = new Map<string, { sum: GradingRatio; count: number }>();
+  const represented = new Set<string>();
   let provisional = false;
   for (const contribution of contributions) {
+    // A released activity can belong to the class without being assigned to this student.
+    if (contribution.category) represented.add(contribution.category);
     if (!contribution.assigned) continue;
     const weight = contribution.category
       ? configured.get(contribution.category)
@@ -98,10 +113,9 @@ export function calculateGradebookTotal(
     });
   }
   let total: GradingRatio = { numerator: 0n, denominator: 1n };
-  let availableWeight = 0;
+  const availableWeight = availableCategoryWeight(categories, averages.keys());
   for (const [category, average] of averages) {
     const weight = configured.get(category)!;
-    availableWeight += weight;
     total = add(total, {
       numerator: average.sum.numerator * BigInt(weight),
       denominator: average.sum.denominator * BigInt(average.count),
@@ -114,7 +128,10 @@ export function calculateGradebookTotal(
     grade: gradingRatioToScale(total, policy.scaleMax, policy.decimalPlaces),
     provisional:
       provisional ||
-      availableWeight < categories.reduce((sum, row) => sum + row.weightBps, 0),
+      categories.some(
+        ({ category, weightBps }) =>
+          weightBps > 0 && !represented.has(category),
+      ),
   };
 }
 

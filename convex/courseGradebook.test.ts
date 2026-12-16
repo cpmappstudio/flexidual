@@ -534,10 +534,10 @@ function manualDefinition(f: Fixture, patch: Record<string, unknown> = {}) {
   };
 }
 
-async function grantAdmin(f: Fixture) {
+async function grantAdmin(f: Fixture, userId = f.teacherId) {
   await f.t.run(({ db }) =>
     db.insert("roleAssignments", {
-      userId: f.teacherId,
+      userId,
       role: "admin",
       orgType: "school",
       orgId: f.schoolId,
@@ -546,6 +546,191 @@ async function grantAdmin(f: Fixture) {
     }),
   );
 }
+
+test("a graded file can count as a quiz and back without changing submissions or grades", async () => {
+  const f = await setup();
+  const taskId = f.assignmentId;
+  await setGrade(f, taskId, { published: 11, draft: 0 });
+  await setGrade(f, f.quizId, { published: 10 });
+  const snapshot = () =>
+    f.t.run(async ({ db }) => ({
+      task: await db.get("courseTasks", taskId),
+      grades: await db.query("courseTaskGrades").collect(),
+      recipients: await db.query("courseTaskRecipients").collect(),
+    }));
+  const before = await snapshot();
+  const report = () => f.teacher.query(api.courseGradebook.get, f.args);
+  const initial = await report();
+  expect(initial.activities.find((a) => a.id === taskId)).toMatchObject({
+    categoryVersion: now,
+  });
+  expect(initial.rows[0].total.grade).toBe(3);
+  const update = api.courseGradebook.setActivityCategory;
+  await f.teacher.mutation(update, {
+    taskId,
+    category: "quiz",
+    expectedUpdatedAt: now,
+  });
+  const changed = await snapshot();
+  const version = changed.task!.updatedAt;
+  expect(version).toBeGreaterThan(now);
+  expect(changed).toEqual({
+    ...before,
+    task: { ...before.task, gradingCategory: "quiz", updatedAt: version },
+  });
+  const result = await report();
+  expect(result.activities.find((a) => a.id === taskId)).toMatchObject({
+    category: "quiz",
+    quiz: false,
+  });
+  expect(result.rows[0].total).toMatchObject({ grade: 2.5, provisional: true });
+  await grantAdmin(f, f.outsiderId);
+  const admin = f.t.withIdentity({ subject: "outsider" });
+  await expect(
+    admin.mutation(update, {
+      taskId,
+      category: "assignment",
+      expectedUpdatedAt: now,
+    }),
+  ).rejects.toThrow("GRADING_CATEGORY_CHANGED");
+  await admin.mutation(update, {
+    taskId,
+    category: "quiz",
+    expectedUpdatedAt: version,
+  });
+  expect(await snapshot()).toEqual(changed);
+  await admin.mutation(update, {
+    taskId,
+    category: "assignment",
+    expectedUpdatedAt: version,
+  });
+  expect((await report()).rows).toEqual(initial.rows);
+});
+
+test("only course managers can classify gradable, non-draft activities in open courses", async () => {
+  const f = await setup(false);
+  const update = api.courseGradebook.setActivityCategory;
+  const args = {
+    taskId: f.quizId,
+    category: "assignment" as const,
+    expectedUpdatedAt: now,
+  };
+  for (const subject of ["ana", "outsider"]) {
+    await expect(
+      f.t.withIdentity({ subject }).mutation(update, args),
+    ).rejects.toThrow("PERMISSION_DENIED");
+  }
+  for (const taskId of [
+    await addTask(f, { grading: undefined, gradingCategory: undefined }),
+    await addTask(f, { isDraft: true }),
+  ]) {
+    await expect(
+      f.teacher.mutation(update, { ...args, taskId }),
+    ).rejects.toThrow("INVALID_GRADEBOOK_REQUEST");
+  }
+  await f.t.run(({ db }) =>
+    db.patch("courseTasks", f.quizId, { gradingCategory: undefined }),
+  );
+  await f.teacher.mutation(update, args);
+  const quiz = await f.t.run(({ db }) => db.get("courseTasks", f.quizId));
+  expect(quiz).toMatchObject({ kind: "quiz", gradingCategory: "assignment" });
+  await f.t.run(({ db }) => db.patch("classes", f.classId, { endDate: 1 }));
+  await expect(
+    f.teacher.mutation(update, {
+      ...args,
+      expectedUpdatedAt: quiz!.updatedAt,
+      category: "quiz",
+    }),
+  ).rejects.toThrow("COURSE_CLOSED");
+  const report = await f.teacher.query(api.courseGradebook.get, f.args);
+  expect(report.activities.find((a) => a.id === f.quizId)).not.toHaveProperty(
+    "categoryVersion",
+  );
+});
+
+test("legacy categories are previewed and applied in reviewed batches without touching grades", async () => {
+  const f = await setup(false);
+  const migrate = internal.migration.backfillGradebookCategories;
+  const args = { classId: f.classId };
+  await f.t.run(async ({ db }) => {
+    for (const id of [f.assignmentId, f.quizId, f.secondId, f.legacyId]) {
+      await db.patch("courseTasks", id, { gradingCategory: undefined });
+    }
+    await db.patch("courseTasks", f.legacyId, { grading: undefined });
+    await db.patch("courseTasks", f.secondId, { isDraft: true });
+  });
+  await addTask(f, {
+    academicPeriodGroup: undefined,
+    gradingCategory: undefined,
+  });
+  await setGrade(f, f.assignmentId, { draft: 0, published: 15 });
+  const read = () =>
+    f.t.run(async ({ db }) => ({
+      tasks: await db.query("courseTasks").collect(),
+      grades: await db.query("courseTaskGrades").collect(),
+    }));
+  const before = await read();
+  const preview = await f.t.mutation(migrate, args);
+  expect(await read()).toEqual(before);
+  expect(preview).toHaveLength(2);
+  expect(preview).toContainEqual({
+    taskId: f.assignmentId,
+    updatedAt: now,
+    category: "assignment",
+    hasGrades: true,
+  });
+  expect(preview).toContainEqual({
+    taskId: f.quizId,
+    updatedAt: now,
+    category: "quiz",
+    hasGrades: false,
+  });
+  for (const graded of [false, true]) {
+    const approved = preview.filter((t) => t.hasGrades === graded);
+    expect(await f.t.mutation(migrate, { ...args, approved })).toEqual(
+      approved,
+    );
+    expect(await f.t.mutation(migrate, { ...args, approved })).toEqual([]);
+  }
+  const after = await read();
+  expect(after.grades).toEqual(before.grades);
+  for (const task of before.tasks) {
+    const candidate = preview.find((row) => row.taskId === task._id);
+    const current = after.tasks.find((row) => row._id === task._id);
+    expect(current).toEqual(
+      candidate
+        ? {
+            ...task,
+            gradingCategory: candidate.category,
+            updatedAt: expect.any(Number),
+          }
+        : task,
+    );
+  }
+});
+
+test("a new grade requires a fresh migration preview, and teacher selections win", async () => {
+  const f = await setup(false);
+  const migrate = internal.migration.backfillGradebookCategories;
+  const args = { classId: f.classId };
+  await f.t.run(({ db }) =>
+    db.patch("courseTasks", f.assignmentId, { gradingCategory: undefined }),
+  );
+  const approved = await f.t.mutation(migrate, args);
+  await setGrade(f, f.assignmentId, { draft: 13 });
+  await expect(f.t.mutation(migrate, { ...args, approved })).rejects.toThrow(
+    "GRADING_CATEGORY_CHANGED",
+  );
+  await f.teacher.mutation(api.courseGradebook.setActivityCategory, {
+    taskId: f.assignmentId,
+    category: "quiz",
+    expectedUpdatedAt: now,
+  });
+  expect(await f.t.mutation(migrate, { ...args, approved })).toEqual([]);
+  expect(
+    await f.t.run(({ db }) => db.get("courseTasks", f.assignmentId)),
+  ).toMatchObject({ gradingCategory: "quiz" });
+});
 
 test("manual columns join the selected group, reuse normalization and keep zero distinct from pending", async () => {
   const f = await setup();

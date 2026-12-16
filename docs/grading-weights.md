@@ -56,9 +56,24 @@ especifica otra: `quiz` para quices y `assignment` para entregas calificables.
 Los formularios de creación y edición no muestran un selector de categoría.
 Activar la calificación de una actividad antes no calificable también
 asigna `assignment`. Editar una actividad ya calificable conserva su categoría
-guardada, incluida su ausencia en registros antiguos; no se reclasifica el
-historial ni se muestra la categoría en el resumen de la actividad. Una
-categoría asignada no se puede cambiar una vez creada una evaluación.
+guardada, incluida su ausencia en registros antiguos. Si ya hay evaluaciones,
+el editor de Actividades bloquea los cambios de una categoría asignada.
+
+En un curso abierto, el docente o administrador autorizado puede corregir la
+categoría desde la cabecera de la actividad en el Gradebook, incluso con notas.
+Un examen entregado en PDF puede contar como `quiz` y conservar su formato de
+entrega, los archivos y las evaluaciones. El cambio invalida la revisión en
+curso. El estudiante conserva la nota oficial anterior hasta la nueva publicación.
+
+Para cursos abiertos sin cortes, `migration.backfillGradebookCategories` con
+solo `classId` devuelve una vista previa de las actividades calificables ya
+disponibles y sin categoría. Excluye los cursos con una revisión activa o una
+publicación oficial. La propuesta usa el formato de la actividad, nunca el título.
+Revisar primero las filas con `hasGrades: false` y después las que tienen notas.
+Para aplicar un lote, enviar en `approved` las filas revisadas de ese curso.
+Se omiten las actividades ya clasificadas. Si cambió la versión, la propuesta
+o la presencia de evaluaciones, se cancela el lote y se debe repetir la consulta.
+
 La escala y `expectedGrading` no incluyen porcentajes ni categorías.
 Las categorías propias no amplían el validador de `courseTasks.gradingCategory`:
 los assignments y quizzes siguen usando sus categorías de plataforma. Las columnas manuales del Gradebook permiten registrar notas en estas categorías;
@@ -75,16 +90,19 @@ se muestra el periodo completo. No se reclasifican actividades por sus fechas.
 
 `lib/gradebook.ts` aplica esta regla:
 
-1. Usa las notas publicadas de actividades asignadas al alumno y las notas
+1. Usa la última calificación válida de las actividades asignadas al alumno y las notas
    manuales privadas de su curso. Normaliza cada puntaje por el máximo guardado
    con esa evaluación.
 2. Promedia los porcentajes con igual peso por actividad dentro de cada categoría.
 3. Aplica las ponderaciones actuales del curso o las institucionales heredadas.
-4. Excluye los borradores de actividades y las notas pendientes, sin convertirlas
-   en cero. Un cero publicado o registrado en una columna manual sí contribuye.
-5. Si una categoría no tiene notas computables, redistribuye proporcionalmente los
-   pesos disponibles. El resultado se conserva como provisional en los datos y
-   se explica en la ayuda del total, sin badge en la celda.
+4. Excluye las actividades sin publicar y las notas pendientes. La vista docente
+   incluye los borradores de calificaciones y los ceros registrados explícitamente.
+5. Si una categoría tiene actividades disponibles en el curso pero ninguna
+   asignada al estudiante, redistribuye su peso entre las demás categorías
+   con nota. La vista del estudiante muestra los porcentajes que se aplicaron
+   a su nota, calculados con las categorías de la publicación.
+   Si la categoría tiene peso y aún no hay actividades disponibles,
+   el total sigue siendo provisional. Sin notas con peso no hay definitiva.
 
 La aritmética conserva las proporciones exactas y solo redondea el porcentaje y
 la nota finales, reutilizando las conversiones de `lib/grading.ts`. La nota usa la
@@ -111,8 +129,13 @@ reglas de publicación y visibilidad existentes.
 Pulsar el puntaje de una actividad, incluido un assignment pendiente asignado al alumno, abre el
 mismo `CourseTaskTeacherReview` que usa el botón `Review` de la actividad. No hay
 un segundo editor ni otro mecanismo de guardado. Los quizzes conservan su revisión
-por preguntas y sus restricciones de entrega. Las actualizaciones de notas
-refrescan la matriz mediante la consulta reactiva existente.
+por preguntas y sus restricciones de entrega. Cuando vence el plazo general y
+el individual, si lo hay, un docente puede registrar un cero por ausencia de
+intento incluso después del cierre del curso. Conceder un nuevo plazo requiere
+que el curso siga abierto. El cero se guarda como borrador con origen `no_attempt`, sin crear respuestas
+ni entregas, y sigue la misma publicación que las demás notas. Guardar el cero
+impide conceder acceso individual, incluso si la nota sigue en borrador.
+Las actualizaciones de notas refrescan la matriz mediante la consulta reactiva existente.
 
 ## Columnas manuales
 
@@ -174,7 +197,13 @@ lotes reanudables, con límites de celdas y lectura; nunca limita la publicació
 a la página visible del Gradebook. La preparación es privada e idempotente.
 
 Las actividades usan su última revisión válida, incluido un borrador docente,
-sin publicar ni reemplazar la nota individual de la actividad. Los quizzes deben
+sin publicar ni reemplazar la nota individual de la actividad. La tabla y el
+editor comparan la evaluación con la última publicación del corte o, si aún no
+existe, con la publicación individual. Restaurar la nota y el comentario de la
+misma entrega elimina el borrador. Una nueva entrega conserva su borrador aunque
+reciba la misma nota. En los quizzes importan también los puntos por pregunta y
+el origen de la nota. Las columnas manuales comparan la nota y el comentario.
+Los quizzes deben
 estar completos y cumplir sus reglas existentes de disponibilidad. Las columnas
 manuales conservan puntajes, comentarios y escala. Una nota pendiente o inválida
 bloquea todo el corte; cero es una nota válida y una actividad no asignada no
@@ -196,30 +225,34 @@ depende de la publicación oficial del corte.
 
 ## Publicación docente y consulta estudiantil
 
-«Añadir nota» es la acción principal de la tabla y tiene texto visible.
-«Publicar corte» abre un único panel y prepara automáticamente la revisión de
-todo el curso. La lista paginada muestra totales y evaluaciones pendientes por
-estudiante. Cada pendiente abre el editor existente de su evaluación; al cerrarlo
-se vuelve a comprobar el corte. La acción final «Publicar corte» confirma la
-publicación sin un segundo diálogo. Cerrar el panel conserva la preparación.
-Una revisión abierta en otro corte permite continuarla o sustituirla explícitamente.
-Las actividades sin corte no se publican como un corte adicional cuando el
-periodo tiene agrupadores.
+«Ponderación» muestra los porcentajes del curso. Quienes pueden editar el curso
+pueden ajustarlos mientras esté abierto. Las actividades se clasifican desde
+su encabezado. «Añadir nota» crea una columna manual.
 
-La tabla distingue notas pendientes, actividades no asignadas y ceros, y marca
-los totales provisionales sin depender del cursor. El estado del corte y el
-progreso del periodo permanecen visibles. «Ver definitiva» aparece únicamente
-cuando hay una versión oficial y abre la consulta dentro del curso, con una
-acción para volver a calificaciones. Durante una actualización sigue accesible
-la versión oficial anterior. Un periodo con una sola opción no muestra un
-selector inactivo.
+La tabla muestra el promedio actual en la escala institucional y distingue
+«Pendiente», el cero y las actividades no asignadas (—). Un lápiz marca cada
+borrador, incluso si solo se editó el comentario o si toda la columna está en
+borrador. Actividades y Calificaciones usan la misma revisión del quiz y el
+plazo de cada estudiante. Una nota programada se identifica en el detalle de
+la celda. Publicar el periodo hace visibles la nota y el comentario, pero las
+respuestas correctas siguen bloqueadas hasta el cierre correspondiente. Si el
+promedio difiere de la nota publicada, la tabla muestra ambos valores.
+
+Al completar las notas, «Publicar corte» o «Publicar definitiva» prepara la
+revisión. Si ya existe una publicación, «Revisar borradores» permite comparar
+las versiones. Solo la confirmación explícita publica. El estudiante conserva
+la versión anterior hasta ese momento. Una revisión abierta en otro corte
+permite continuarla o sustituirla explícitamente. Las actividades sin corte
+no se publican como un corte adicional cuando el periodo tiene agrupadores.
 
 `courseGradebookCutStates` guarda solo metadatos de revisión y la referencia a
 la última publicación de cada corte. La fila con `groupId: null` también registra
 los cambios de matrícula comunes al curso. Estas marcas no se añaden al documento
 público del curso. Las mutaciones de origen actualizan las marcas en la misma
 transacción; guardar el mismo valor con otra versión invalida una revisión abierta
-sin inventar cambios de contenido. La configuración institucional se vuelve a
+sin inventar cambios de contenido. Cada nota que difiere del corte publicado
+cuenta una sola vez. Restaurarla descuenta únicamente esa diferencia.
+La configuración institucional se vuelve a
 comparar al consultar el estado y al publicar.
 
 Para publicaciones previas, `courseGradebookPublications.backfillCutStates`

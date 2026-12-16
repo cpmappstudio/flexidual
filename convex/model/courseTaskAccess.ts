@@ -29,15 +29,24 @@ export async function requireTaskManager(
   return course;
 }
 
-export async function requireOpenCourse(
+export async function getOpenCourseEndAt(
   ctx: QueryCtx | MutationCtx,
   course: Doc<"classes">,
   now: number,
 ) {
   const endAt = await getCourseEndAt(ctx, course);
-  if (!course.isActive || endAt === undefined || now > endAt) {
-    throw new ConvexError("COURSE_CLOSED");
-  }
+  return course.isActive && endAt !== undefined && now <= endAt
+    ? endAt
+    : undefined;
+}
+
+export async function requireOpenCourse(
+  ctx: QueryCtx | MutationCtx,
+  course: Doc<"classes">,
+  now: number,
+) {
+  const endAt = await getOpenCourseEndAt(ctx, course, now);
+  if (endAt === undefined) throw new ConvexError("COURSE_CLOSED");
   return endAt;
 }
 

@@ -51,7 +51,10 @@ vi.mock("convex/react", async () => {
       throw new Error(`Unexpected query ${name}`);
     },
     useMutation: (ref: Parameters<typeof getFunctionName>[0]) =>
-      getFunctionName(ref) === "courseQuizzes:saveReview"
+      [
+        "courseQuizzes:saveReview",
+        "courseTaskGrades:saveMissedQuizZero",
+      ].includes(getFunctionName(ref))
         ? state.save
         : state.publish,
     usePaginatedQuery: () => ({
@@ -459,9 +462,7 @@ test("a saved partial review cannot publish", () => {
   const { review, grade } = savedReview();
   render(editor(review, grade));
   expect(publishButton().disabled).toBe(true);
-  expect(
-    screen.getByText(es.courseQuizzes.reviewAwaitingPublication),
-  ).toBeTruthy();
+  expect(screen.getByText(es.courseQuizzes.privateDraft)).toBeTruthy();
 });
 test("publishes a complete saved review in one atomic review request", async () => {
   const { review, grade } = savedReview(1, true);
@@ -663,7 +664,38 @@ test("waits for matching reactive grade and review versions before publishing", 
   expect(publishButton().disabled).toBe(true);
   expect(score(2).readOnly).toBe(true);
 });
-test("reviewing an unsubmitted deep link does not request grading data", () => {
+test("a missed quiz offers individual access or a zero draft without opening the question editor", async () => {
+  state.submittedAt = undefined;
+  state.grade = { ...makeGrade(), missedQuiz: { canGrant: true } };
+  render(
+    wrap(
+      <CourseQuizTeacherReview
+        taskId={taskId}
+        studentId={studentId}
+        timeZone="UTC"
+        onClose={vi.fn()}
+      />,
+    ),
+  );
+  expect(
+    screen.getByRole("button", { name: es.courseQuizzes.access.action }),
+  ).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: es.courseQuizzes.gradeZero }),
+  );
+  await waitFor(() =>
+    expect(state.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        taskId,
+        studentId,
+        expectedVersion: 0,
+        expectedSubmissionRevision: 0,
+      }),
+    ),
+  );
+  expect(state.publish).not.toHaveBeenCalled();
+});
+test("reviewing an unsubmitted deep link does not request questions", () => {
   state.submittedAt = undefined;
   render(
     wrap(
@@ -963,7 +995,12 @@ test("a complete unsaved review can publish at closing without saving a draft fi
     name: es.courseQuizzes.publishAtClose,
   });
   expect(publish.disabled).toBe(false);
-  expect(screen.getByText(/Al publicar, guardas la revisión/)).toBeTruthy();
+  expect(screen.getByText(es.courseQuizzes.reviewUnsaved)).toBeTruthy();
+  expect(
+    screen.getByText(
+      /El quiz se cerrará el .*Entonces el estudiante verá su nota y las respuestas correctas/,
+    ),
+  ).toBeTruthy();
   fireEvent.click(publish);
   await waitFor(() => expect(state.save).toHaveBeenCalledTimes(1));
   expect(state.save.mock.calls[0][0]).toMatchObject({
@@ -987,7 +1024,11 @@ test("prepared grades show a scheduled status until the server releases them", (
   expect(screen.queryByText(es.courseQuizzes.preparedGrade)).toBeNull();
   const notice = /^Publicación programada para el 28 .*2026.*18:00/;
   expect(screen.getByText(notice)).toBeTruthy();
-  expect(screen.queryByText(/Al publicar, guardas la revisión/)).toBeNull();
+  expect(
+    screen.queryByText(
+      /El quiz se cerrará el .*Entonces el estudiante verá su nota y las respuestas correctas/,
+    ),
+  ).toBeNull();
   expect(screen.queryByText(es.courseQuizzes.publishedGrade)).toBeNull();
   const publishAtClose = () =>
     screen.queryByRole<HTMLButtonElement>("button", {

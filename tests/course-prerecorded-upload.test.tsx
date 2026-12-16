@@ -97,6 +97,7 @@ vi.mock("convex/react", () => ({
         };
       case "courseGradebookPublications:getMyGrades":
         return {
+          zeroWeightCategories: [],
           timeZone: "UTC",
           activities: [],
           cells: [],
@@ -399,7 +400,7 @@ test("the gradebook uses the plain course-tab layout without a card or redundant
   });
   const section = heading.closest("section")!;
   expect(heading.className).toBe("sr-only");
-  expect(section.classList.contains("space-y-5")).toBe(true);
+  expect(section.classList.contains("space-y-3")).toBe(true);
   expect(section.classList.contains("h-full")).toBe(false);
   expect(section.classList.contains("flex")).toBe(false);
   for (const cardClass of ["rounded-xl", "border", "bg-card", "p-5"]) {

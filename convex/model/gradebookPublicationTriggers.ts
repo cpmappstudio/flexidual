@@ -3,7 +3,24 @@ import type { Triggers } from "convex-helpers/server/triggers";
 import type { DataModel, Id, Doc } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { listActiveStudentClasses } from "./enrollments";
-import { getCutState } from "./gradebookCutState";
+import { getCutState, getStudentCutResult } from "./gradebookCutState";
+import { projectPublicationActivity } from "./gradebookPublication";
+import { matchesPublishedGrade, taskGradeContent } from "./grading";
+
+type Grade = Doc<"courseTaskGrades"> | Doc<"courseGradebookGrades">;
+type Activity = ReturnType<typeof projectPublicationActivity>;
+
+// Category labels come from the weights. Stored records omit undefined fields.
+function activityContent(activity?: Activity) {
+  return (
+    activity && {
+      ...activity,
+      categoryName: undefined,
+      category: activity.category,
+      dueAt: activity.dueAt,
+    }
+  );
+}
 
 async function invalidate(
   ctx: MutationCtx,
@@ -12,15 +29,49 @@ async function invalidate(
     activityId?: string;
     groupIds?: (string | null)[];
     trackChanges?: boolean;
+    gradeEdit?: { before: Grade; after: Grade };
+    activityEdit?: { id: string; before?: Activity; after?: Activity };
   },
 ) {
   if (scope?.trackChanges !== false) {
     if (scope?.groupIds) {
       for (const groupId of new Set(scope.groupIds)) {
         const state = await getCutState(ctx, classId, groupId);
-        if (state)
+        if (!state) continue;
+        let delta = 1;
+        if (state.publicationId && scope.gradeEdit) {
+          const { before, after } = scope.gradeEdit;
+          const result = await getStudentCutResult(
+            ctx,
+            { _id: state.publicationId },
+            after.studentId,
+          );
+          const cell = result?.cells.find(
+            (c) => c.activityId === scope.activityId && c.assigned,
+          );
+          // Count each differing grade once, even across edits and reversions.
+          if (cell)
+            delta =
+              Number(matchesPublishedGrade(before, cell)) -
+              Number(matchesPublishedGrade(after, cell));
+        } else if (state.publicationId && scope.activityEdit) {
+          const { id, before, after } = scope.activityEdit;
+          const publication = await ctx.db.get(
+            "courseGradebookPublications",
+            state.publicationId,
+          );
+          if (publication) {
+            const published = activityContent(
+              publication.activities.find((a) => a.id === id),
+            );
+            delta =
+              Number(compareValues(activityContent(before), published) === 0) -
+              Number(compareValues(activityContent(after), published) === 0);
+          }
+        }
+        if (delta)
           await ctx.db.patch("courseGradebookCutStates", state._id, {
-            sourceRevision: state.sourceRevision + 1,
+            sourceRevision: state.sourceRevision + delta,
           });
       }
     } else {
@@ -57,9 +108,7 @@ export function registerGradebookPublicationTriggers(
 ) {
   for (const table of ["courseTaskGrades", "courseGradebookGrades"] as const) {
     triggers.register(table, async (ctx, { oldDoc, newDoc }) => {
-      const values = (
-        row: Doc<"courseTaskGrades"> | Doc<"courseGradebookGrades"> | null,
-      ) => {
+      const values = (row: Grade | null) => {
         if (!row) return null;
         if ("columnId" in row)
           return { points: row.points, comment: row.comment };
@@ -67,12 +116,7 @@ export function registerGradebookPublicationTriggers(
         return grade
           ? {
               recipientId: row.recipientId,
-              points: grade.points,
-              comment: grade.comment,
-              institutionalScale: grade.institutionalScale,
-              submissionRevision: grade.submissionRevision,
-              quizScores: grade.quizScores,
-              source: grade.source,
+              ...taskGradeContent(grade),
             }
           : null;
       };
@@ -82,6 +126,8 @@ export function registerGradebookPublicationTriggers(
           continue;
         await invalidate(ctx, row.classId, {
           trackChanges,
+          gradeEdit:
+            oldDoc && newDoc ? { before: oldDoc, after: newDoc } : undefined,
           activityId: "taskId" in row ? row.taskId : row.columnId,
           groupIds: [
             ("taskId" in row
@@ -94,34 +140,37 @@ export function registerGradebookPublicationTriggers(
     });
   }
   for (const table of ["courseTasks", "courseGradebookColumns"] as const) {
-    triggers.register(table, async (ctx, { oldDoc, newDoc }) => {
-      const fields = (row: NonNullable<typeof oldDoc>) => ({
-        classId: row.classId,
-        title: row.title,
-        grading: row.grading,
-        category: "category" in row ? row.category : row.gradingCategory,
-        group: row.academicPeriodGroup,
-        ...(!("category" in row)
+    triggers.register(table, async (ctx, { id, oldDoc, newDoc }) => {
+      const entry = (row: typeof oldDoc) =>
+        row?.grading && ("category" in row || !row.isDraft)
           ? {
-              kind: row.kind,
-              isDraft: row.isDraft,
-              releasedAt: row.releasedAt,
-              dueAt: row.dueAt,
+              classId: row.classId,
+              groupId: row.academicPeriodGroup?.groupId ?? null,
+              releasedAt: "category" in row ? undefined : row.releasedAt,
+              activity: projectPublicationActivity(row),
             }
-          : {}),
-      });
-      if (
-        oldDoc &&
-        newDoc &&
-        compareValues(fields(oldDoc), fields(newDoc)) === 0
-      )
-        return;
-      for (const row of [oldDoc, newDoc]) {
-        if (!row?.grading) continue;
-        await invalidate(ctx, row.classId, {
-          groupIds: [row.academicPeriodGroup?.groupId ?? null],
+          : null;
+      const previous = entry(oldDoc);
+      const current = entry(newDoc);
+      if (compareValues(previous, current) === 0) return;
+      const sameCut =
+        previous?.classId === current?.classId &&
+        previous?.groupId === current?.groupId;
+      // Moving an activity removes it from one cut and adds it to the other.
+      if (previous && !sameCut)
+        await invalidate(ctx, previous.classId, {
+          groupIds: [previous.groupId],
+          activityEdit: { id, before: previous.activity },
         });
-      }
+      if (current)
+        await invalidate(ctx, current.classId, {
+          groupIds: [current.groupId],
+          activityEdit: {
+            id,
+            before: sameCut ? previous?.activity : undefined,
+            after: current.activity,
+          },
+        });
     });
   }
   triggers.register("courseTaskRecipients", async (ctx, { oldDoc, newDoc }) => {
@@ -136,15 +185,12 @@ export function registerGradebookPublicationTriggers(
       return;
     for (const row of [oldDoc, newDoc]) {
       if (!row || (row === newDoc && oldDoc?.taskId === row.taskId)) continue;
-      const classId =
-        row.classId ?? (await ctx.db.get("courseTasks", row.taskId))?.classId;
-      if (classId) {
-        const task = await ctx.db.get("courseTasks", row.taskId);
-        await invalidate(ctx, classId, {
-          activityId: row.taskId,
-          groupIds: [task?.academicPeriodGroup?.groupId ?? null],
-        });
-      }
+      const task = await ctx.db.get("courseTasks", row.taskId);
+      if (!task?.grading) continue;
+      await invalidate(ctx, task.classId, {
+        activityId: row.taskId,
+        groupIds: [task.academicPeriodGroup?.groupId ?? null],
+      });
     }
   });
   for (const table of ["courseQuizQuestions", "courseQuizAnswers"] as const) {

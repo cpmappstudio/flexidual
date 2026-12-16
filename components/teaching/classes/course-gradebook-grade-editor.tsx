@@ -9,6 +9,9 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { PencilLine } from "lucide-react";
+import { isGradebookDraft } from "@/lib/gradebook-report";
+import { cn } from "@/lib/utils";
 import { isValidPoints } from "@/lib/grading";
 import { parseConvexError, getErrorMessage } from "@/lib/error-utils";
 import { useGradebookGradeDraft } from "@/hooks/use-gradebook-grade-draft";
@@ -21,6 +24,15 @@ export type ManualGradebookColumn = Extract<
   { manual: true }
 >;
 export type GradebookScore = Report["rows"][number]["scores"][string];
+
+export function GradebookDraftMarker() {
+  return (
+    <PencilLine
+      aria-hidden="true"
+      className="-mr-5 size-3.5 shrink-0 text-amber-800 dark:text-amber-300"
+    />
+  );
+}
 
 export function CourseGradebookGradeEditor({
   column,
@@ -122,55 +134,68 @@ export function CourseGradebookGradeEditor({
     }
   }
 
+  const draft = isGradebookDraft(currentScore);
   const fields = (
     <div className="grid gap-2">
-      <Label htmlFor={id} className="sr-only">
-        {t("gradebook.manual.gradeFor", {
-          student: studentName,
-          name: column.title,
-        })}{" "}
-        · {t("gradebook.scaleGrade", { max: base.maxPoints })}
+      <Label htmlFor={id} className="min-h-11 cursor-text justify-center gap-1">
+        <span className="sr-only">
+          {t("gradebook.manual.gradeFor", {
+            student: studentName,
+            name: column.title,
+          })}{" "}
+          · {t("gradebook.scaleGrade", { max: base.maxPoints })}
+        </span>
+        <Input
+          id={id}
+          aria-description={draft ? t("gradebook.teacher.draft") : undefined}
+          placeholder={t("courseTasks.pending")}
+          className={cn(
+            "w-24 max-w-full appearance-none border-transparent bg-transparent px-0.5 text-center text-base font-semibold tabular-nums shadow-none placeholder:text-sm placeholder:text-primary hover:border-input focus-visible:border-primary focus-visible:bg-card md:text-base pointer-coarse:min-h-11 [&::-webkit-inner-spin-button]:appearance-none",
+            draft &&
+              "not-focus:w-14 not-focus:supports-[field-sizing:content]:w-auto field-sizing-content",
+          )}
+          type="number"
+          min={0}
+          max={base.maxPoints}
+          step={10 ** -base.decimalPlaces}
+          value={points}
+          readOnly={busy || waiting}
+          aria-busy={busy || waiting || undefined}
+          aria-invalid={!valid || undefined}
+          aria-describedby={
+            !valid || error || stale ? `${id}-error` : undefined
+          }
+          onChange={(event) => {
+            const next = event.target.value;
+            const badInput = event.target.validity.badInput;
+            setEdit(
+              !badInput &&
+                (next.trim() === "" ? null : Number(next)) ===
+                  currentScore.points
+                ? undefined
+                : {
+                    ...(edit ?? {
+                      score: {
+                        points: currentScore.points,
+                        comment: currentScore.comment,
+                        version: currentScore.version ?? 0,
+                      },
+                      column: {
+                        version: currentColumn.version,
+                        maxPoints: currentColumn.maxPoints,
+                        decimalPlaces: currentColumn.decimalPlaces,
+                      },
+                    }),
+                    points: next,
+                    badInput,
+                    operationId: crypto.randomUUID(),
+                  },
+            );
+            setError(undefined);
+          }}
+        />
+        {draft && <GradebookDraftMarker />}
       </Label>
-      <Input
-        id={id}
-        className="mx-auto w-[calc(6ch+2rem)] max-w-full px-2 tabular-nums pointer-coarse:min-h-11"
-        type="number"
-        min={0}
-        max={base.maxPoints}
-        step={10 ** -base.decimalPlaces}
-        value={points}
-        readOnly={busy || waiting}
-        aria-busy={busy || waiting || undefined}
-        aria-invalid={!valid || undefined}
-        aria-describedby={!valid || error || stale ? `${id}-error` : undefined}
-        onChange={(event) => {
-          const next = event.target.value;
-          const badInput = event.target.validity.badInput;
-          setEdit(
-            !badInput &&
-              (next.trim() === "" ? null : Number(next)) === currentScore.points
-              ? undefined
-              : {
-                  ...(edit ?? {
-                    score: {
-                      points: currentScore.points,
-                      comment: currentScore.comment,
-                      version: currentScore.version ?? 0,
-                    },
-                    column: {
-                      version: currentColumn.version,
-                      maxPoints: currentColumn.maxPoints,
-                      decimalPlaces: currentColumn.decimalPlaces,
-                    },
-                  }),
-                  points: next,
-                  badInput,
-                  operationId: crypto.randomUUID(),
-                },
-          );
-          setError(undefined);
-        }}
-      />
       {(!valid || error || stale) && (
         <div
           id={`${id}-error`}
@@ -181,7 +206,10 @@ export function CourseGradebookGradeEditor({
             {stale
               ? t("gradebook.manual.changed")
               : !valid
-                ? t("gradebook.manual.invalidGrade")
+                ? t("gradebook.manual.gradeRange", {
+                    max: base.maxPoints,
+                    decimalPlaces: base.decimalPlaces,
+                  })
                 : error}
           </p>
           {stale ? (
@@ -210,7 +238,7 @@ export function CourseGradebookGradeEditor({
   return (
     <>
       <form
-        className="p-2"
+        className="w-full min-w-0 px-1"
         data-pending-grade={dirty || busy || waiting || undefined}
         onSubmit={(event) => {
           event.preventDefault();

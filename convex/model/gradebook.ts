@@ -34,6 +34,7 @@ export const gradebookScoreValidator = v.object({
   comment: v.optional(v.string()),
   assigned: v.boolean(),
   hasDraft: v.boolean(),
+  publishedPoints: v.optional(v.number()),
   needsReview: v.boolean(),
   issue: v.optional(v.string()),
   availableAt: v.optional(v.number()),
@@ -46,6 +47,14 @@ export const gradebookCellRequest = v.object({
 });
 export const gradebookCellValidator = gradebookCellRequest.extend({
   score: gradebookScoreValidator,
+  publishedGrade: v.optional(v.number()),
+  previous: v.optional(
+    v.object({
+      points: v.number(),
+      comment: v.optional(v.string()),
+      newSubmission: v.optional(v.boolean()),
+    }),
+  ),
   contribution: v.object({
     category: v.optional(v.string()),
     points: v.union(v.number(), v.null()),
@@ -60,6 +69,7 @@ export const gradebookResponseValidator = v.object({
   periodName: v.union(v.string(), v.null()),
   ungroupedAvailable: v.boolean(),
   timeZone: v.string(),
+  closed: v.optional(v.boolean()),
   policy: gradingPolicyValidator,
   weights: v.union(gradingWeightsValidator, v.null()),
   cellBatches: v.array(v.array(gradebookCellRequest)),
@@ -71,6 +81,7 @@ export const gradebookResponseValidator = v.object({
         id: v.id("courseTasks"),
         quiz: v.boolean(),
         released: v.boolean(),
+        categoryVersion: v.optional(v.number()),
       }),
       v.object({
         ...activityFields,

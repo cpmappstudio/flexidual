@@ -59,6 +59,7 @@ export const publicationCell = v.object({
 export const storedPublicationCell = publicationCell.extend({
   quizPoints: v.optional(v.array(v.number())),
   automatic: v.optional(v.literal(true)),
+  noAttempt: v.optional(v.literal(true)),
 });
 export const publicationContext = v.object({
   className: v.string(),

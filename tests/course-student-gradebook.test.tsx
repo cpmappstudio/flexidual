@@ -4,6 +4,7 @@ import {
   render,
   screen,
   within,
+  waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
@@ -67,6 +68,7 @@ beforeEach(() => {
   });
 });
 const empty = {
+  zeroWeightCategories: [],
   timeZone: "America/Bogota",
   activities: [],
   cells: [],
@@ -142,11 +144,20 @@ test("students read the official total, zero grades and comments", () => {
   expect(screen.queryByText("Keep practicing")).toBeNull();
   expect(screen.queryByRole("columnheader", { name: "Comment" })).toBeNull();
   fireEvent.click(
-    screen.getByRole("button", { name: "View grade details for Attendance" }),
+    screen.getByRole("button", { name: "View details for Attendance" }),
   );
   expect(screen.getByText("Keep practicing")).toBeTruthy();
   expect(mock.details).not.toHaveBeenCalled();
   expect(screen.queryByRole("spinbutton")).toBeNull();
+});
+
+test("manual grades without comments do not open an empty review", () => {
+  mock.data = officialGrades();
+  delete mock.data.publication!.cells[0].comment;
+  view();
+  expect(screen.getByText("Attendance")).toBeTruthy();
+  expect(screen.getByText("0 / 20")).toBeTruthy();
+  expect(screen.queryByRole("button")).toBeNull();
 });
 
 test("the whole-period grade and activities use the same publication while the final catches up", () => {
@@ -173,7 +184,7 @@ test("the whole-period grade and activities use the same publication while the f
   expect(screen.getByText("3")).toBeTruthy();
   expect(screen.getByText("Published Dec 12, 2026")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Final grade/ })).toBeNull();
-  expect(screen.queryByText("100% of the period")).toBeNull();
+  expect(screen.queryByText("100% of the final grade")).toBeNull();
   expect(screen.getByRole("rowheader").textContent).toBe("Assignments · 100%");
 });
 
@@ -213,10 +224,8 @@ test("activities group by category with historical weights shown once", () => {
   }
   mock.data = data;
   view();
-  expect(
-    screen.getByRole("heading", { name: messages.gradebook.student.cutGrade }),
-  ).toBeTruthy();
-  expect(screen.getByText("35% of the period")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "First grade" })).toBeTruthy();
+  expect(screen.getByText("35% of the final grade")).toBeTruthy();
   expect(screen.getByText("Published Dec 12, 2026")).toBeTruthy();
   const table = within(screen.getByRole("table"));
   expect(
@@ -230,6 +239,35 @@ test("activities group by category with historical weights shown once", () => {
   ).toEqual(["Attendance", "Essay", "Speech"]);
   expect(screen.getAllByText(/60%/)).toHaveLength(1);
   expect(screen.getAllByText(/40%/)).toHaveLength(1);
+});
+
+test("published category weights reflect the student's assigned activities", () => {
+  const data = officialGrades();
+  data.publication!.context.weights = [
+    { category: "assignment", weightBps: 6000 },
+    { category: "quiz", weightBps: 4000 },
+  ];
+  mock.data = data;
+  view();
+  expect(screen.getByRole("rowheader").textContent).toBe("Assignments · 100%");
+});
+
+test("only mixed categories need an other activities group", () => {
+  const data = officialGrades();
+  const { activities } = data.publication!;
+  const activity = activities[0];
+  if (activity.source !== "manual") throw new Error("Expected a manual grade");
+  activities.push({
+    ...activity,
+    id: "observation" as Id<"courseGradebookColumns">,
+    category: undefined,
+    title: "Observation",
+  });
+  mock.data = data;
+  view();
+  expect(
+    screen.getAllByRole("rowheader").map((header) => header.textContent),
+  ).toEqual(["Assignments · 100%", "Other activities"]);
 });
 
 test("switching cuts queries the selected cut", async () => {
@@ -298,16 +336,18 @@ test("published activity grades remain available before the cut has an official 
   });
   view();
   expect(screen.getByRole("rowheader").textContent).toBe("Quizzes");
-  expect(screen.getByRole("status").textContent).toBe("Grade available");
+  expect(screen.getByRole("status").textContent).toBe(
+    "1 grade published · Final grade not yet published",
+  );
   expect(screen.getByText("7.5 / 10")).toBeTruthy();
   expect(
     screen.queryByRole("heading", {
-      name: messages.gradebook.student.cutGrade,
+      name: "First grade",
     }),
   ).toBeNull();
   expect(screen.queryByRole("button", { name: /Final grade/ })).toBeNull();
   fireEvent.click(
-    screen.getByRole("button", { name: "View grade details for Fractions" }),
+    screen.getByRole("button", { name: "View details for Fractions" }),
   );
   expect(
     within(screen.getByRole("dialog")).getByText("Published feedback"),
@@ -340,9 +380,49 @@ test.each([
     fireEvent.click(screen.getByRole("button", { name: /Fractions/ }));
     const panel = within(screen.getByRole("dialog"));
     expect(panel.getByText(expected)).toBeTruthy();
+    expect(
+      panel.getByText(
+        "submittedAt" in submission
+          ? messages.gradebook.student.quizSubmitted
+          : messages.gradebook.student.quizClosed,
+      ),
+    ).toBeTruthy();
     expect(mock.review).not.toHaveBeenCalled();
   },
 );
+
+test("an unclassified submission needs no group header or placeholder category", async () => {
+  quizGrades();
+  delete mock.data!.activities[0].category;
+  mock.data!.cells[0].points = null;
+  delete mock.data!.cells[0].comment;
+  activityDetails({ kind: "files" }, { submittedAt: 1, files: [] });
+  view();
+  expect(screen.queryByRole("rowheader")).toBeNull();
+  const trigger = screen.getByRole("button", { name: /Fractions/ });
+  fireEvent.click(trigger);
+  const panel = within(screen.getByRole("dialog"));
+  expect(panel.getByText(messages.gradebook.student.submitted)).toBeTruthy();
+  expect(panel.queryByText("—")).toBeNull();
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+});
+
+test("closed quizzes without an attempt distinguish zero weight from a zero grade", () => {
+  quizGrades();
+  mock.data!.zeroWeightCategories = ["quiz"];
+  mock.data!.cells[0].points = null;
+  delete mock.data!.cells[0].comment;
+  activityDetails(quizTask, {});
+  view();
+  expect(screen.getByRole("rowheader").textContent).toBe("Quizzes · 0%");
+  expect(screen.queryByText("0 / 10")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Fractions/ }));
+  const panel = within(screen.getByRole("dialog"));
+  expect(panel.getByText(messages.gradebook.student.quizClosed)).toBeTruthy();
+  expect(panel.getByText(/Doesn’t count/)).toBeTruthy();
+  expect(mock.review).not.toHaveBeenCalled();
+});
 
 function assignmentGrades() {
   const data = officialGrades();
@@ -442,14 +522,14 @@ test("unpublished individual grades show no fabricated zero or comments", () => 
     messages.gradebook.student.noGrades,
   );
   expect(
-    screen.getByRole("cell", { name: messages.gradebook.pendingValue }),
+    screen.getByRole("cell", { name: messages.gradebook.student.missingGrade }),
   ).toBeTruthy();
   expect(screen.queryByText("0 / 20")).toBeNull();
   expect(screen.queryByRole("spinbutton")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /Pending work/ }));
   expect(
     within(screen.getByRole("dialog")).getByText(
-      messages.gradebook.pendingValue,
+      messages.courseTasks.notSubmitted,
     ),
   ).toBeTruthy();
 });
@@ -476,13 +556,13 @@ test("partial results count published zeros and distinguish missing scores", () 
   };
   view();
   expect(screen.getByRole("status").textContent).toBe(
-    "1 of 2 grades available",
+    "1 of 2 grades published · Final grade not yet published",
   );
   expect(screen.getByText("0 / 10")).toBeTruthy();
   expect(
-    screen.getByTitle(messages.gradebook.pendingValue).textContent,
+    screen.getByTitle(messages.gradebook.student.missingGrade).textContent,
   ).toContain("—");
-  expect(screen.queryByText(messages.gradebook.student.cutGrade)).toBeNull();
+  expect(screen.queryByText("First grade")).toBeNull();
 });
 
 test("the activity limit is not presented as an empty cut", () => {
@@ -523,11 +603,11 @@ test("the student table shows every activity without staff actions or pagination
   mock.data = data;
   view();
   const table = within(
-    screen.getByRole("table", { name: messages.gradebook.wholePeriod }),
+    screen.getByRole("table", { name: messages.class.academicPeriod }),
   );
   expect(table.getAllByRole("button")).toHaveLength(30);
   expect(
-    table.getByRole("button", { name: "View grade details for Activity 30" }),
+    table.getByRole("button", { name: "View details for Activity 30" }),
   ).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Go to next page" })).toBeNull();
   expect(
@@ -567,8 +647,16 @@ test("the published final exposes its historical cut weights on demand", () => {
   };
   view();
   expect(screen.queryByText("35%")).toBeNull();
+  expect(
+    screen.getByRole("heading", {
+      name: messages.gradebook.workflow.courseFinal,
+    }),
+  ).toBeTruthy();
+  expect(screen.getByText("3.38")).toBeTruthy();
   fireEvent.click(
-    screen.getByRole("button", { name: "Final grade: 3.38 / 5" }),
+    screen.getByRole("button", {
+      name: messages.gradebook.student.calculation,
+    }),
   );
   const panel = within(screen.getByRole("dialog"));
   expect(panel.getByText("35%")).toBeTruthy();

@@ -15,6 +15,7 @@ import { createSystemNotification } from "./model/systemNotifications";
 import { getClassNotificationContext } from "./model/systemNotificationEvents";
 import { latestPublishedFinal, startFinal } from "./courseGradebookFinals";
 import {
+  activePublication,
   getCutState,
   latestPublished,
   getStudentCutResult,
@@ -55,19 +56,6 @@ const groupArgs = {
 };
 const publicationArgs = { publicationId: v.id("courseGradebookPublications") };
 const batchArgs = { ...publicationArgs, expectedBatch: v.number() };
-
-async function activePublication(ctx: QueryCtx, classId: Id<"classes">) {
-  for (const status of ["preparing", "ready"] as const) {
-    const record = await ctx.db
-      .query("courseGradebookPublications")
-      .withIndex("by_classId_and_status", (q) =>
-        q.eq("classId", classId).eq("status", status),
-      )
-      .unique();
-    if (record) return record;
-  }
-  return null;
-}
 
 async function target(
   ctx: QueryCtx,
@@ -320,6 +308,7 @@ export const getMyGrades = query({
     timeZone: v.string(),
     activities: v.array(publicationActivity),
     cells: v.array(publicationCell),
+    zeroWeightCategories: v.array(v.string()),
     tooManyActivities: v.boolean(),
     final: v.union(
       v.null(),
@@ -370,10 +359,15 @@ export const getMyGrades = query({
           .unique()
       : null;
     const live = result
-      ? { activities: [], cells: [], tooManyActivities: false }
+      ? {
+          activities: [],
+          cells: [],
+          zeroWeightCategories: [],
+          tooManyActivities: false,
+        }
       : await getStudentGradebookActivities(
           ctx,
-          classId,
+          course,
           groupId,
           user._id,
           !published,
@@ -422,6 +416,7 @@ export const getMyGrades = query({
                   const summary = { ...cell };
                   delete summary.quizPoints;
                   delete summary.automatic;
+                  delete summary.noAttempt;
                   return summary;
                 }),
               total: result.total,

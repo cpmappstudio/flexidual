@@ -60,7 +60,11 @@ export function CourseQuizAccessDialog({
   taskId,
   timeZone,
   onClose,
-}: Props & { onClose: () => void }) {
+  student,
+}: Props & {
+  onClose: () => void;
+  student?: { id: Id<"users">; name: string };
+}) {
   const t = useTranslations("courseQuizzes.access");
   const quizT = useTranslations("courseQuizzes");
   const common = useTranslations("common");
@@ -68,7 +72,7 @@ export function CourseQuizAccessDialog({
   const debouncedSearch = useDebouncedValue(search);
   const { results, status, loadMore } = usePaginatedQuery(
     api.courseQuizAccess.listStudents,
-    { taskId, search: debouncedSearch },
+    student ? "skip" : { taskId, search: debouncedSearch },
     { initialNumItems: 20 },
   );
   const grant = useMutation(api.courseQuizAccess.grant);
@@ -79,7 +83,7 @@ export function CourseQuizAccessDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const operation = useRef({ key: "", id: "" });
-  const selectionValid = selected.size > 0;
+  const selectionValid = !!student || selected.size > 0;
   const limitReached = selected.size >= MAX_QUIZ_ACCESS_STUDENTS;
   const searching = search !== debouncedSearch || status === "LoadingFirstPage";
 
@@ -105,7 +109,7 @@ export function CourseQuizAccessDialog({
       setError(quizT("invalidDates"));
       return;
     }
-    const studentIds = [...selected].sort();
+    const studentIds = student ? [student.id] : [...selected].sort();
     const key = JSON.stringify([studentIds, start, end]);
     if (operation.current.key !== key)
       operation.current = { key, id: crypto.randomUUID() };
@@ -162,103 +166,110 @@ export function CourseQuizAccessDialog({
           <DialogDescription>{t("description")}</DialogDescription>
         </DialogHeader>
         <form onSubmit={(event) => void submit(event)} className="space-y-4">
-          <fieldset disabled={busy} className="min-w-0 space-y-2">
-            <legend className="mb-2 text-sm font-medium">
-              {t("students")} <span className="text-destructive">*</span>
-            </legend>
-            <p
-              id="quiz-access-students-hint"
-              className="text-xs text-muted-foreground"
-            >
-              {t("studentsHint")}
-            </p>
-            <Label htmlFor="quiz-access-search" className="sr-only">
-              {t("search")}
-            </Label>
-            <div className="relative">
-              <Search
-                aria-hidden="true"
-                className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-              />
-              <Input
-                id="quiz-access-search"
-                type="search"
-                value={search}
-                placeholder={t("search")}
-                className="pl-9"
-                onChange={(event) => setSearch(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.nativeEvent.isComposing)
-                    event.preventDefault();
-                }}
-                aria-describedby="quiz-access-students-hint"
-              />
-            </div>
-            <div
-              className="max-h-48 overflow-y-auto"
-              aria-busy={searching || status === "LoadingMore"}
-            >
-              {searching ? (
-                <Spinner />
-              ) : results.length === 0 ? (
-                <p className="py-2 text-sm text-muted-foreground" role="status">
-                  {status === "CanLoadMore" || status === "LoadingMore" ? (
-                    <Spinner />
-                  ) : (
-                    t(debouncedSearch ? "noResults" : "empty")
-                  )}
-                </p>
-              ) : (
-                results.map((row) => (
-                  <Label
-                    key={row.studentId}
-                    className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-2 py-1 hover:bg-muted"
-                  >
-                    <Checkbox
-                      checked={selected.has(row.studentId)}
-                      disabled={!selected.has(row.studentId) && limitReached}
-                      aria-describedby={
-                        limitReached ? "quiz-access-limit" : undefined
-                      }
-                      onCheckedChange={(checked) =>
-                        setSelected((previous) => {
-                          const next = new Set(previous);
-                          if (checked) next.add(row.studentId);
-                          else next.delete(row.studentId);
-                          return next;
-                        })
-                      }
-                    />
-                    <span className="min-w-0 break-words">
-                      {row.studentName}
-                    </span>
-                  </Label>
-                ))
-              )}
-            </div>
-            {status === "CanLoadMore" && !searching && results.length > 0 && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => loadMore(20)}
-              >
-                {t("loadMore")}
-              </Button>
-            )}
-            <p className="text-xs text-muted-foreground" role="status">
-              {t("selected", { count: selected.size })}
-            </p>
-            {limitReached && (
+          {student ? (
+            <p className="font-medium">{student.name}</p>
+          ) : (
+            <fieldset disabled={busy} className="min-w-0 space-y-2">
+              <legend className="mb-2 text-sm font-medium">
+                {t("students")} <span className="text-destructive">*</span>
+              </legend>
               <p
-                id="quiz-access-limit"
+                id="quiz-access-students-hint"
                 className="text-xs text-muted-foreground"
-                role="status"
               >
-                {t("limit", { max: MAX_QUIZ_ACCESS_STUDENTS })}
+                {t("studentsHint")}
               </p>
-            )}
-          </fieldset>
+              <Label htmlFor="quiz-access-search" className="sr-only">
+                {t("search")}
+              </Label>
+              <div className="relative">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  id="quiz-access-search"
+                  type="search"
+                  value={search}
+                  placeholder={t("search")}
+                  className="pl-9"
+                  onChange={(event) => setSearch(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.nativeEvent.isComposing)
+                      event.preventDefault();
+                  }}
+                  aria-describedby="quiz-access-students-hint"
+                />
+              </div>
+              <div
+                className="max-h-48 overflow-y-auto"
+                aria-busy={searching || status === "LoadingMore"}
+              >
+                {searching ? (
+                  <Spinner />
+                ) : results.length === 0 ? (
+                  <p
+                    className="py-2 text-sm text-muted-foreground"
+                    role="status"
+                  >
+                    {status === "CanLoadMore" || status === "LoadingMore" ? (
+                      <Spinner />
+                    ) : (
+                      t(debouncedSearch ? "noResults" : "empty")
+                    )}
+                  </p>
+                ) : (
+                  results.map((row) => (
+                    <Label
+                      key={row.studentId}
+                      className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-2 py-1 hover:bg-muted"
+                    >
+                      <Checkbox
+                        checked={selected.has(row.studentId)}
+                        disabled={!selected.has(row.studentId) && limitReached}
+                        aria-describedby={
+                          limitReached ? "quiz-access-limit" : undefined
+                        }
+                        onCheckedChange={(checked) =>
+                          setSelected((previous) => {
+                            const next = new Set(previous);
+                            if (checked) next.add(row.studentId);
+                            else next.delete(row.studentId);
+                            return next;
+                          })
+                        }
+                      />
+                      <span className="min-w-0 break-words">
+                        {row.studentName}
+                      </span>
+                    </Label>
+                  ))
+                )}
+              </div>
+              {status === "CanLoadMore" && !searching && results.length > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => loadMore(20)}
+                >
+                  {t("loadMore")}
+                </Button>
+              )}
+              <p className="text-xs text-muted-foreground" role="status">
+                {t("selected", { count: selected.size })}
+              </p>
+              {limitReached && (
+                <p
+                  id="quiz-access-limit"
+                  className="text-xs text-muted-foreground"
+                  role="status"
+                >
+                  {t("limit", { max: MAX_QUIZ_ACCESS_STUDENTS })}
+                </p>
+              )}
+            </fieldset>
+          )}
           <fieldset disabled={busy} className="space-y-2">
             <legend
               id="quiz-access-start-label"

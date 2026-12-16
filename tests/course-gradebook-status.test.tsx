@@ -17,7 +17,6 @@ import {
 } from "@/components/teaching/classes/course-gradebook-status";
 const mock = vi.hoisted(() => ({
   retry: vi.fn(),
-  view: vi.fn(),
   review: vi.fn(),
 }));
 vi.mock("convex/react", () => ({ useMutation: () => mock.retry }));
@@ -50,7 +49,6 @@ function view(overview: Overview, groups = [{ id: "first", name: "First" }]) {
         overview={overview}
         groups={groups}
         students={[{ _id: "ana" as Id<"users">, fullName: "Ana" }]}
-        onFinal={mock.view}
         onReviewGroup={mock.review}
       />
     </NextIntlClientProvider>,
@@ -75,7 +73,7 @@ test("the first consolidation shows progress while the action stays hidden", () 
   );
   expect(screen.queryByRole("button", { name: "View final grade" })).toBeNull();
 });
-test("a whole-period publication is available before the first consolidation finishes", () => {
+test("whole-period consolidation shows progress without a separate final action", () => {
   view(
     {
       ...base,
@@ -85,11 +83,13 @@ test("a whole-period publication is available before the first consolidation fin
     },
     [],
   );
-  fireEvent.click(screen.getByRole("button", { name: "View final grade" }));
-  expect(mock.view).toHaveBeenCalledOnce();
+  expect(screen.getByRole("status").textContent).toBe(
+    messages.gradebook.workflow.calculatingFinal,
+  );
+  expect(screen.queryByRole("button")).toBeNull();
 });
 
-test("the previous official final stays accessible while its correction is being calculated", () => {
+test("recalculation reports its status without duplicating the final selector option", () => {
   view({
     ...base,
     publishedCuts: 3,
@@ -99,8 +99,7 @@ test("the previous official final stays accessible while its correction is being
   expect(screen.getByRole("status").textContent).toBe(
     messages.gradebook.workflow.updatingFinal,
   );
-  fireEvent.click(screen.getByRole("button", { name: "View final grade" }));
-  expect(mock.view).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("button")).toBeNull();
 });
 test.each([
   [
@@ -145,7 +144,7 @@ test("a failed consolidation offers an authorized retry rather than asking to re
       expectedFinalId: "final",
     }),
   );
-  expect(screen.getByRole("button", { name: "View final grade" })).toBeTruthy();
+  expect(screen.getAllByRole("button")).toHaveLength(1);
 });
 test("a whole-period error has no redundant review action", () => {
   view(
@@ -176,7 +175,11 @@ test("a missing historic student total leads to the affected cut instead of a bl
     },
   });
   expect(screen.getByText("Ana has no official grade in First.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Review affected cut" }));
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: messages.gradebook.workflow.resolveFinal,
+    }),
+  );
   expect(mock.review).toHaveBeenCalledWith("first");
   expect(
     screen.queryByRole("button", { name: "Retry calculation" }),

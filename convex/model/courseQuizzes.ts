@@ -20,6 +20,8 @@ import {
   MAX_QUIZ_QUESTIONS,
   MAX_QUIZ_TEXT_LENGTH,
   areQuizQuestionsValid,
+  areQuizResultsAvailable,
+  hasUnstartedQuizAttempt,
   isAutomaticQuizQuestion,
   isQuizAnswerPresent,
   isValidQuizDuration,
@@ -398,6 +400,22 @@ export function scoreQuizAnswers(
   });
 }
 
+export function missedClosedQuiz(
+  task: Doc<"courseTasks">,
+  recipient: Doc<"courseTaskRecipients">,
+) {
+  const effective = quizTaskForRecipient(task, recipient);
+  return (
+    task.kind === "quiz" &&
+    task.releasedAt !== undefined &&
+    hasUnstartedQuizAttempt(recipient) &&
+    areQuizResultsAvailable(task) &&
+    areQuizResultsAvailable(effective) &&
+    effective.dueAt !== undefined &&
+    effective.dueAt <= Date.now()
+  );
+}
+
 export async function isValidQuizGrade(
   ...args: Parameters<typeof validatedQuizPoints>
 ) {
@@ -413,6 +431,16 @@ export async function validatedQuizPoints(
   questions: Doc<"courseQuizQuestions">[],
 ) {
   const grading = task.grading;
+  if (result.source === "no_attempt") {
+    return grading &&
+      result.points === 0 &&
+      result.submissionRevision === 0 &&
+      !result.quizScores &&
+      !result.institutionalScale &&
+      missedClosedQuiz(task, recipient)
+      ? []
+      : null;
+  }
   if (
     !grading ||
     !recipient.quizAttempt ||

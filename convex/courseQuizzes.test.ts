@@ -3301,6 +3301,105 @@ async function closedForAccess(s: Awaited<ReturnType<typeof setup>>) {
   };
 }
 
+test.each([false, true])(
+  "a deadline at course end still allows grading but not access (individual=%s)",
+  async (individual) => {
+    const dueAt = NOW + 24 * HOUR;
+    const s = await setup(individual ? {} : { dueAt });
+    if (individual) await individualAccess(s, { dueAt });
+    vi.setSystemTime(dueAt + 1);
+    if (individual) {
+      await s.t.mutation(internal.courseQuizzes.closeAccess, {
+        recipientId: (await s.recipient())!._id,
+        operationId: "exception",
+      });
+    } else {
+      await s.t.mutation(internal.courseQuizzes.close, {
+        taskId: s.taskId,
+        expectedDueAt: dueAt,
+      });
+    }
+    expect((await preparedGrade(s)).missedQuiz).toEqual({ canGrant: false });
+    await expect(
+      s.teacher.mutation(api.courseQuizAccess.grant, {
+        taskId: s.taskId,
+        studentIds: [s.users.student],
+        dueAt: dueAt + HOUR,
+        operationId: "too-late",
+      }),
+    ).rejects.toThrow("COURSE_CLOSED");
+    await s.teacher.mutation(api.courseTaskGrades.saveMissedQuizZero, {
+      ...s.reviewArgs,
+      expectedSubmissionRevision: 0,
+    });
+    expect((await preparedGrade(s)).draft?.points).toBe(0);
+  },
+);
+
+test("a teacher can record a missed quiz only after closing, without creating an attempt", async () => {
+  const s = await setup();
+  const args = { ...s.reviewArgs, expectedSubmissionRevision: 0 };
+  const save = api.courseTaskGrades.saveMissedQuizZero;
+  await expect(s.teacher.mutation(save, args)).rejects.toThrow(
+    "QUIZ_ACCESS_NOT_ELIGIBLE",
+  );
+  const grant = await closedForAccess(s);
+  await expect(s.student.mutation(save, args)).rejects.toThrow(
+    "PERMISSION_DENIED",
+  );
+  expect((await preparedGrade(s)).missedQuiz).toEqual({ canGrant: true });
+  expect(await s.teacher.mutation(save, args)).toBe(1);
+  expect(await s.teacher.mutation(save, args)).toBe(1);
+  await expect(
+    s.teacher.mutation(api.courseQuizAccess.grant, grant),
+  ).rejects.toThrow("QUIZ_ACCESS_NOT_ELIGIBLE");
+  expect((await preparedGrade(s)).draft).toMatchObject({
+    source: "no_attempt",
+    points: 0,
+    authorId: s.users.teacher,
+  });
+  expect((await s.recipient())?.quizAttempt).toBeUndefined();
+  expect((await s.recipient())?.submittedAt).toBeUndefined();
+  await s.teacher.mutation(api.courseTaskGrades.publish, {
+    ...args,
+    expectedVersion: 1,
+    operationId: "publish-zero",
+  });
+  const result = await s.student.query(api.courseTaskGrades.get, {
+    taskId: s.taskId,
+  });
+  expect(result.published).toMatchObject({ points: 0, source: "no_attempt" });
+  await expect(
+    s.teacher.mutation(save, { ...args, operationId: "retry" }),
+  ).rejects.toThrow("GRADE_CHANGED");
+});
+
+test.each([true, false])(
+  "a personal deadline protects the quiz until close and an attempt rules out an absence (started=%s)",
+  async (started) => {
+    const s = await setup();
+    await individualAccess(s);
+    const save = () =>
+      s.teacher.mutation(api.courseTaskGrades.saveMissedQuizZero, {
+        ...s.reviewArgs,
+        expectedSubmissionRevision: 0,
+      });
+    await expect(save()).rejects.toThrow("QUIZ_ACCESS_NOT_ELIGIBLE");
+    if (started)
+      await s.student.mutation(api.courseQuizzes.start, { taskId: s.taskId });
+    vi.setSystemTime(NOW + HOUR);
+    await s.t.mutation(internal.courseQuizzes.closeAccess, {
+      recipientId: (await s.recipient())!._id,
+      operationId: "exception",
+    });
+    if (started) await expect(save()).rejects.toThrow();
+    else {
+      expect((await preparedGrade(s)).missedQuiz).toEqual({ canGrant: false });
+      expect(await save()).toBe(1);
+    }
+  },
+);
+
 test("granting access is private, idempotent and leaves the course quiz closed for classmates", async () => {
   const s = await setup();
   const args = await closedForAccess(s);
