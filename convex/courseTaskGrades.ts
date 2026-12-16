@@ -6,12 +6,22 @@ import { ConvexError, v } from "convex/values";
 import { query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation } from "./functions";
+import {
+  getTaskCut,
+  getTaskCutGrade,
+  requireIndividualPublication,
+} from "./model/gradebookCutState";
 import { getCurrentUserOrThrow } from "./users";
-import { getCourseTaskAccess } from "./model/courseTaskAccess";
+import { isActiveStudentEnrolled } from "./model/enrollments";
+import {
+  getCourseTaskAccess,
+  getOpenCourseEndAt,
+} from "./model/courseTaskAccess";
 import {
   findTaskGrade,
   gradeEditorStateValidator,
   gradeHistoryViewValidator,
+  individualDraft,
   manualGradeViewValidator,
   isValidTaskGrade,
   projectGrade,
@@ -23,10 +33,12 @@ import {
 } from "./model/grading";
 import {
   isValidQuizGrade,
+  missedClosedQuiz,
   listQuizQuestions,
   QUIZ_RECIPIENT_BATCH_SIZE,
 } from "./model/courseQuizzes";
 import { sameGradingConfiguration } from "../lib/grading";
+import { quizTaskForRecipient } from "../lib/course-quizzes";
 
 async function getTaskAccess(ctx: QueryCtx, taskId: Id<"courseTasks">) {
   const user = await getCurrentUserOrThrow(ctx);
@@ -70,21 +82,108 @@ async function getTarget(
   return { user, task, access, studentId, recipient, grade };
 }
 
+function individualHistory(ctx: QueryCtx, gradeId: Id<"courseTaskGrades">) {
+  return ctx.db
+    .query("courseTaskGradeHistory")
+    .withIndex("by_gradeId_and_version", (q) => q.eq("gradeId", gradeId))
+    .order("desc");
+}
+
 export const get = query({
   args: { taskId: v.id("courseTasks"), studentId: v.optional(v.id("users")) },
-  returns: gradeEditorStateValidator,
+  returns: gradeEditorStateValidator.extend({
+    hasIndividualHistory: v.optional(v.boolean()),
+    missedQuiz: v.optional(v.object({ canGrant: v.boolean() })),
+  }),
   handler: async (ctx, { taskId, studentId }) => {
     const { task, access, recipient, grade } = await getTarget(
       ctx,
       taskId,
       studentId,
     );
-    return projectGradeEditorState(
-      task,
+    const now = Date.now();
+    const state = projectGradeEditorState(
+      quizTaskForRecipient(task, recipient),
       grade,
       recipient.submissionRevision,
       access.kind === "manager",
+      await getTaskCutGrade(ctx, task, recipient.studentId),
     );
+    return {
+      ...state,
+      ...(access.kind === "manager" &&
+        task.grading &&
+        !task.isDraft &&
+        !grade &&
+        !state.published &&
+        missedClosedQuiz(task, recipient) &&
+        (await isActiveStudentEnrolled(
+          ctx,
+          access.course,
+          recipient.studentId,
+        )) && {
+          missedQuiz: {
+            canGrant:
+              !recipient.quizAccess &&
+              ((await getOpenCourseEndAt(ctx, access.course, now)) ?? 0) > now,
+          },
+        }),
+      ...(access.kind === "manager" &&
+        task.kind !== "quiz" &&
+        grade && {
+          hasIndividualHistory: !!(await individualHistory(
+            ctx,
+            grade._id,
+          ).first()),
+        }),
+    };
+  },
+});
+
+export const saveMissedQuizZero = mutation({
+  args: taskGradeWriteArgs,
+  returns: v.number(),
+  handler: async (ctx, args) => {
+    validateTaskGradeWrite(args);
+    const { task, user, access, recipient, grade } = await getTarget(
+      ctx,
+      args.taskId,
+      args.studentId,
+    );
+    const grading = requireGradableTask(task, access);
+    if (
+      grade?.lastOperationId === args.operationId &&
+      grade.lastOperationBy === user._id &&
+      grade.draft?.source === "no_attempt"
+    )
+      return grade.version;
+    if (!sameGradingConfiguration(grading, args.expectedGrading))
+      throw new ConvexError("TASK_GRADING_CHANGED");
+    if (
+      grade ||
+      args.expectedVersion !== 0 ||
+      (await getTaskCutGrade(ctx, task, args.studentId))?.cell
+    )
+      throw new ConvexError("GRADE_CHANGED");
+    if (
+      args.expectedSubmissionRevision !== 0 ||
+      !missedClosedQuiz(task, recipient) ||
+      !(await isActiveStudentEnrolled(ctx, access.course, args.studentId))
+    )
+      throw new ConvexError("QUIZ_ACCESS_NOT_ELIGIBLE");
+    return saveTaskGradeDraft(ctx, {
+      task,
+      recipient,
+      grade,
+      operationId: args.operationId,
+      draft: {
+        source: "no_attempt",
+        points: 0,
+        submissionRevision: 0,
+        authorId: user._id,
+        updatedAt: Date.now(),
+      },
+    });
   },
 });
 
@@ -196,13 +295,15 @@ export const publish = mutation({
     }
     if ((grade?.version ?? 0) !== args.expectedVersion)
       throw new ConvexError("GRADE_CHANGED");
-    if (!grade?.draft) throw new ConvexError("GRADE_DRAFT_REQUIRED");
+    await requireIndividualPublication(ctx, task);
+    const draft = grade && individualDraft(grade);
+    if (!draft) throw new ConvexError("GRADE_DRAFT_REQUIRED");
     if (
       recipient.submissionRevision !== args.expectedSubmissionRevision ||
-      grade.draft.submissionRevision !== recipient.submissionRevision
+      draft.submissionRevision !== recipient.submissionRevision
     )
       throw new ConvexError("TASK_SUBMISSION_CHANGED");
-    if (!isValidTaskGrade(grade.draft, grading))
+    if (!isValidTaskGrade(draft, grading))
       throw new ConvexError("INVALID_TASK_GRADE");
     if (
       task.kind === "quiz" &&
@@ -210,7 +311,7 @@ export const publish = mutation({
         ctx,
         task,
         recipient,
-        grade.draft,
+        draft,
         await listQuizQuestions(ctx, task._id),
       ))
     )
@@ -218,7 +319,7 @@ export const publish = mutation({
     return await publishTaskGrade(
       ctx,
       grade,
-      grade.draft,
+      draft,
       user._id,
       args.operationId,
     );
@@ -242,33 +343,24 @@ async function publishableDraft(
   task: Doc<"courseTasks">,
   questions: Doc<"courseQuizQuestions">[] | null,
 ) {
-  if (
-    !task.grading ||
-    !grade.draft ||
-    !isValidTaskGrade(grade.draft, task.grading)
-  )
+  const draft = individualDraft(grade);
+  if (!task.grading || !draft || !isValidTaskGrade(draft, task.grading))
     return undefined;
   const recipient = await ctx.db.get("courseTaskRecipients", grade.recipientId);
   if (
     !(
       recipient?.taskId === grade.taskId &&
       recipient.studentId === grade.studentId &&
-      recipient.submissionRevision === grade.draft.submissionRevision
+      recipient.submissionRevision === draft.submissionRevision
     )
   )
     return undefined;
   if (
     task.kind === "quiz" &&
-    !(await isValidQuizGrade(
-      ctx,
-      task,
-      recipient,
-      grade.draft,
-      questions ?? [],
-    ))
+    !(await isValidQuizGrade(ctx, task, recipient, draft, questions ?? []))
   )
     return undefined;
-  return grade.draft;
+  return draft;
 }
 
 export const hasPublishableDrafts = query({
@@ -277,6 +369,7 @@ export const hasPublishableDrafts = query({
   handler: async (ctx, { taskId }) => {
     const { task, access } = await getTaskAccess(ctx, taskId);
     requireGradableTask(task, access);
+    if (await getTaskCut(ctx, task)) return false;
     const questions =
       task.kind === "quiz" ? await listQuizQuestions(ctx, taskId) : null;
     for await (const grade of taskDrafts(ctx, taskId)) {
@@ -302,6 +395,7 @@ export const publishAll = mutation({
   handler: async (ctx, { taskId, operationId, continuation }) => {
     const { task, access, user } = await getTaskAccess(ctx, taskId);
     requireGradableTask(task, access);
+    await requireIndividualPublication(ctx, task);
     const now = Date.now();
     const before = continuation?.before ?? now;
     if (
@@ -356,11 +450,9 @@ export const history = query({
     if (access.kind !== "manager") throw new ConvexError("PERMISSION_DENIED");
     if (!grade || !grading)
       return { page: [], isDone: true, continueCursor: "" };
-    const page = await ctx.db
-      .query("courseTaskGradeHistory")
-      .withIndex("by_gradeId_and_version", (q) => q.eq("gradeId", grade._id))
-      .order("desc")
-      .paginate(args.paginationOpts);
+    const page = await individualHistory(ctx, grade._id).paginate(
+      args.paginationOpts,
+    );
     return {
       ...page,
       page: page.page.map((entry) => ({

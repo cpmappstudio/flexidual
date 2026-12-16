@@ -5,8 +5,15 @@ import { internal } from "./_generated/api";
 import schema from "./schema";
 import { query, type QueryCtx } from "./_generated/server";
 import { mutation, internalMutation } from "./functions";
+import {
+  requireIndividualPublication,
+  getTaskCutGrade,
+} from "./model/gradebookCutState";
 import { getCurrentUserOrThrow } from "./users";
-import { areQuizResultsAvailable } from "../lib/course-quizzes";
+import {
+  areQuizResultsAvailable,
+  quizTaskForRecipient,
+} from "../lib/course-quizzes";
 import { isValidPoints, sameGradingConfiguration } from "../lib/grading";
 import {
   canSubmitCourseTask,
@@ -37,6 +44,12 @@ import {
   courseQuizScoreValidator,
 } from "./model/courseQuizValidators";
 import { gradingCategoryValidator } from "./model/gradingWeights";
+import { createSystemNotification } from "./model/systemNotifications";
+import { getClassNotificationContext } from "./model/systemNotificationEvents";
+import {
+  resolveTaskAcademicPeriodGroup,
+  taskAcademicPeriodGroupSelectionValidator,
+} from "./model/academicPeriodGroups";
 import {
   finalizeQuiz,
   isValidQuizGrade,
@@ -85,6 +98,7 @@ export const create = mutation({
     shuffleQuestions: v.optional(v.boolean()),
     questions: v.array(courseQuizQuestionInputValidator),
     gradingCategory: v.optional(gradingCategoryValidator),
+    academicPeriodGroup: v.optional(taskAcademicPeriodGroupSelectionValidator),
   },
   returns: v.id("courseTasks"),
   handler: async (ctx, args) => {
@@ -112,6 +126,12 @@ export const create = mutation({
       policy.decimalPlaces,
     );
     const grading = await resolveTaskGrading(ctx, course, { maxPoints });
+    const academicPeriodGroup = await resolveTaskAcademicPeriodGroup(
+      ctx,
+      course,
+      true,
+      args.academicPeriodGroup,
+    );
     const taskId = await ctx.db.insert("courseTasks", {
       classId: course._id,
       createdBy: user._id,
@@ -125,6 +145,7 @@ export const create = mutation({
       description,
       grading,
       gradingCategory: args.gradingCategory ?? "quiz",
+      academicPeriodGroup,
       availableAt: args.availableAt,
       dueAt: args.dueAt,
       availabilitySortAt: args.availableAt,
@@ -208,14 +229,21 @@ async function readAttempt(
   if (!Number.isFinite(now)) throw new ConvexError("INVALID_QUIZ_TIME");
   const recipient = access.kind === "student" ? access.recipient : null;
   const attempt = recipient?.quizAttempt;
-  const open = await canSubmitCourseTask(ctx, access.course, task, now);
+  const effectiveTask = quizTaskForRecipient(task, recipient);
+  const open = await canSubmitCourseTask(
+    ctx,
+    access.course,
+    task,
+    Math.max(now, recipient?.quizAccess?.openedAt ?? 0),
+    recipient ?? undefined,
+  );
   const answers =
     recipient && attempt
       ? await listQuizAnswers(ctx, task._id, recipient._id)
       : [];
   return {
     durationMinutes: task.quiz.durationMinutes,
-    dueAt: task.dueAt,
+    dueAt: effectiveTask.dueAt!,
     canManage: access.kind === "manager",
     canStart: access.kind === "student" && !attempt && open,
     canAnswer:
@@ -297,13 +325,16 @@ export const start = mutation({
         serverNow: now,
       };
     }
-    if (!(await canSubmitCourseTask(ctx, access.course, task, now)))
+    if (!(await canSubmitCourseTask(ctx, access.course, task, now, recipient)))
       throw new ConvexError("TASK_SUBMISSION_CLOSED");
     const questionOrder = task.quiz.shuffleQuestions
       ? shuffleQuizQuestions(await listQuizQuestions(ctx, taskId))
       : undefined;
     const timeLimitAt = now + task.quiz.durationMinutes * 60_000;
-    const endsAt = Math.min(timeLimitAt, task.dueAt);
+    const endsAt = Math.min(
+      timeLimitAt,
+      quizTaskForRecipient(task, recipient).dueAt!,
+    );
     const expirationScheduledId = await ctx.scheduler.runAt(
       endsAt,
       internal.courseQuizzes.expire,
@@ -343,7 +374,7 @@ export const saveAnswers = mutation({
       throw new ConvexError("QUIZ_ALREADY_SUBMITTED");
     if (
       now >= quizEndsAt(task, recipient) ||
-      !(await canSubmitCourseTask(ctx, access.course, task, now))
+      !(await canSubmitCourseTask(ctx, access.course, task, now, recipient))
     )
       throw new ConvexError("QUIZ_TIME_EXPIRED");
     return await writeQuizAnswers(ctx, task, recipient, answers, now);
@@ -366,7 +397,9 @@ export const submit = mutation({
     const expired = now >= quizEndsAt(task, recipient);
     const questions = await listQuizQuestions(ctx, taskId);
     if (!expired) {
-      if (!(await canSubmitCourseTask(ctx, access.course, task, now)))
+      if (
+        !(await canSubmitCourseTask(ctx, access.course, task, now, recipient))
+      )
         throw new ConvexError("TASK_SUBMISSION_CLOSED");
       await writeQuizAnswers(ctx, task, recipient, answers ?? [], now);
     }
@@ -436,6 +469,88 @@ export const close = internalMutation({
   },
 });
 
+const accessTransitionArgs = {
+  recipientId: v.id("courseTaskRecipients"),
+  operationId: v.string(),
+};
+
+export const openAccess = internalMutation({
+  args: accessTransitionArgs,
+  returns: v.null(),
+  handler: async (ctx, { recipientId, operationId }) => {
+    const recipient = await ctx.db.get("courseTaskRecipients", recipientId);
+    const access = recipient?.quizAccess;
+    const now = Date.now();
+    if (
+      !recipient ||
+      !access ||
+      access.operationId !== operationId ||
+      access.state !== "scheduled" ||
+      now < access.availableAt ||
+      now >= access.dueAt
+    )
+      return null;
+    await ctx.db.patch("courseTaskRecipients", recipientId, {
+      quizAccess: { ...access, state: "open", openedAt: access.availableAt },
+    });
+    const task = await ctx.db.get("courseTasks", recipient.taskId);
+    const course = task && (await ctx.db.get("classes", task.classId));
+    if (
+      task &&
+      course?.isActive &&
+      (await canSubmitCourseTask(ctx, course, task, now, {
+        quizAccess: { ...access, state: "open", openedAt: access.availableAt },
+      })) &&
+      (await getCourseTaskAccess(ctx, task, recipient.studentId)).kind ===
+        "student"
+    ) {
+      await createSystemNotification(ctx, {
+        recipientId: recipient.studentId,
+        kind: "course_quiz_access",
+        taskId: task._id,
+        classId: course._id,
+        taskTitle: task.title,
+        className: course.name,
+        ...(await getClassNotificationContext(ctx, course)),
+        dedupeKey: `quiz_access:${recipientId}:${operationId}`,
+      });
+    }
+    return null;
+  },
+});
+
+export const closeAccess = internalMutation({
+  args: accessTransitionArgs,
+  returns: v.null(),
+  handler: async (ctx, { recipientId, operationId }) => {
+    const recipient = await ctx.db.get("courseTaskRecipients", recipientId);
+    const access = recipient?.quizAccess;
+    if (
+      !recipient ||
+      !access ||
+      access.operationId !== operationId ||
+      access.state === "closed" ||
+      Date.now() < access.dueAt
+    )
+      return null;
+    const task = await ctx.db.get("courseTasks", recipient.taskId);
+    if (!task || !(await ctx.db.get("classes", task.classId))) return null;
+    requireQuiz(task);
+    await ctx.db.patch("courseTaskRecipients", recipientId, {
+      quizAccess: { ...access, state: "closed", closedAt: access.dueAt },
+    });
+    if (recipient.quizAttempt && recipient.submittedAt === undefined)
+      await finalizeQuiz(ctx, {
+        task,
+        recipient,
+        questions: await listQuizQuestions(ctx, task._id),
+        now: Date.now(),
+        manual: false,
+      });
+    return null;
+  },
+});
+
 export const closeBatch = internalMutation({
   args: {
     taskId: v.id("courseTasks"),
@@ -461,7 +576,11 @@ export const closeBatch = internalMutation({
       )
       .paginate({ cursor, numItems: QUIZ_RECIPIENT_BATCH_SIZE });
     for (const recipient of page.page) {
-      if (recipient.quizAttempt && recipient.submittedAt === undefined) {
+      if (
+        recipient.quizAttempt &&
+        recipient.submittedAt === undefined &&
+        Date.now() >= quizEndsAt(task, recipient)
+      ) {
         await finalizeQuiz(ctx, {
           task,
           recipient,
@@ -511,24 +630,41 @@ export const getReview = query({
             .unique();
     if (!recipient?.quizAttempt) throw new ConvexError("QUIZ_NOT_STARTED");
     // The scheduled marker enforces the global close, even for grades published early.
-    if (access.kind === "student" && !areQuizResultsAvailable(task))
+    if (
+      access.kind === "student" &&
+      !areQuizResultsAvailable(quizTaskForRecipient(task, recipient))
+    )
       throw new ConvexError("QUIZ_REVIEW_LOCKED");
-    const grade = await findTaskGrade(ctx, taskId, targetId);
-    if (access.kind === "student" && !grade?.published) return null;
+    const manager = access.kind === "manager";
+    const cut = manager ? null : await getTaskCutGrade(ctx, task, targetId);
+    const cell = cut?.cell;
+    const points = cell?.quizPoints;
+    if (
+      cut &&
+      (!cell || cell.submissionRevision !== recipient.submissionRevision)
+    )
+      return null;
+    // Only older cuts need the original grade, and only its exact revision is safe.
+    const grade = points ? null : await findTaskGrade(ctx, taskId, targetId);
+    if (cell && !points && cell.version !== grade?.version) return null;
+    if (!manager && !cell && !grade?.published) return null;
+    const result =
+      manager || cell ? (grade?.draft ?? grade?.published) : grade?.published;
     const questions = await listQuizQuestions(ctx, taskId);
     const answers = await listQuizAnswers(ctx, taskId, recipient._id);
-    const result =
-      access.kind === "manager"
-        ? (grade?.draft ?? grade?.published)
-        : grade?.published;
-    const scores =
-      result?.quizScores ??
-      (access.kind === "manager"
-        ? scoreQuizAnswers(questions, answers)
-        : questions.map((question) => ({
-            questionId: question._id,
-            points: null,
-          })));
+    if (points && points.length !== questions.length) return null;
+    const scores = points
+      ? questions.map((question, i) => ({
+          questionId: question._id,
+          points: points[i],
+        }))
+      : (result?.quizScores ??
+        (manager
+          ? scoreQuizAnswers(questions, answers)
+          : questions.map((question) => ({
+              questionId: question._id,
+              points: null,
+            }))));
     return {
       questions: orderQuizQuestions(
         questions,
@@ -540,10 +676,10 @@ export const getReview = query({
         version,
       })),
       scores,
-      version: access.kind === "manager" ? (grade?.version ?? 0) : 0,
+      version: manager ? (grade?.version ?? 0) : 0,
       submissionRevision: recipient.submissionRevision,
       grading: task.grading,
-      comment: result?.comment,
+      comment: cell ? cell.comment : result?.comment,
     };
   },
 });
@@ -636,6 +772,7 @@ export const saveReview = mutation({
         throw new ConvexError("INVALID_GRADE_REQUEST");
       return grade.version;
     }
+    if (args.publish) await requireIndividualPublication(ctx, task);
     if ((grade?.version ?? 0) !== args.expectedVersion)
       throw new ConvexError("GRADE_CHANGED");
     if (

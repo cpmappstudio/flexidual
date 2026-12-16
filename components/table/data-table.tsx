@@ -69,6 +69,8 @@ export function DataTable<TData>({
   paginate = true,
   bordered = true,
   scrollLabel,
+  caption,
+  rowGroup,
   customFilter,
   createAction,
   onExport,
@@ -290,63 +292,82 @@ export function DataTable<TData>({
       </DropdownMenuContent>
     </DropdownMenu>
   ) : null;
+  const headerGroups = table.getHeaderGroups();
+  const rows = table.getRowModel().rows;
+  const groups = new Map<string, typeof rows>();
+  if (rowGroup && rows.length) {
+    for (const row of rows) {
+      const key = rowGroup.key(row.original);
+      const group = groups.get(key);
+      if (group) group.push(row);
+      else groups.set(key, [row]);
+    }
+  } else {
+    groups.set("", rows);
+  }
+
+  const hasToolbarActions = Boolean(
+    customFilter ||
+      columnVisibilityKey ||
+      filterConfigs?.length ||
+      onExport ||
+      createAction,
+  );
 
   return (
     <div className="min-w-0 w-full">
-      <div className="flex min-w-0 items-center gap-2 pb-4">
-        {filterColumnInstance ? (
-          <InputGroup className="w-auto min-w-0 flex-1 bg-card">
-            <InputGroupAddon>
-              <Search />
-            </InputGroupAddon>
-            <InputGroupInput
-              placeholder={filterPlaceholder}
-              value={(filterColumnInstance.getFilterValue() as string) ?? ""}
-              onChange={(event) =>
-                filterColumnInstance.setFilterValue(event.target.value)
-              }
-              className="max-w-sm"
-            />
-          </InputGroup>
-        ) : null}
-        {(customFilter ||
-          columnVisibilityKey ||
-          !!filterConfigs?.length ||
-          onExport ||
-          createAction) && (
-          <div className="ml-auto flex shrink-0 items-center gap-2">
-            {customFilter}
-
-            {filterConfigs && filterConfigs.length > 0 && (
-              <DataTableFilters
-                table={table}
-                filterConfigs={filterConfigs}
-                allLabel={filterAllLabel}
-                filtersMenuLabel={filtersMenuLabel ?? t("table.filters")}
-                clearFiltersLabel={t("table.clearFilters")}
+      {(filterColumnInstance || hasToolbarActions) && (
+        <div className="flex min-w-0 items-center gap-2 pb-4">
+          {filterColumnInstance ? (
+            <InputGroup className="w-auto min-w-0 flex-1 bg-card">
+              <InputGroupAddon>
+                <Search />
+              </InputGroupAddon>
+              <InputGroupInput
+                placeholder={filterPlaceholder}
+                value={(filterColumnInstance.getFilterValue() as string) ?? ""}
+                onChange={(event) =>
+                  filterColumnInstance.setFilterValue(event.target.value)
+                }
+                className="max-w-sm"
               />
-            )}
+            </InputGroup>
+          ) : null}
+          {hasToolbarActions && (
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              {customFilter}
 
-            {onExport && (
-              <Button variant="outline" onClick={exportRows}>
-                <Download className="size-3.5" />
-                <span className="hidden md:block mr-1">
-                  {exportButtonLabel}
-                </span>
-              </Button>
-            )}
+              {filterConfigs && filterConfigs.length > 0 && (
+                <DataTableFilters
+                  table={table}
+                  filterConfigs={filterConfigs}
+                  allLabel={filterAllLabel}
+                  filtersMenuLabel={filtersMenuLabel ?? t("table.filters")}
+                  clearFiltersLabel={t("table.clearFilters")}
+                />
+              )}
 
-            {createAction ? (
-              <ResponsivePageAction className="flex items-center gap-2">
-                {columnSelector}
-                {createAction}
-              </ResponsivePageAction>
-            ) : (
-              columnSelector
-            )}
-          </div>
-        )}
-      </div>
+              {onExport && (
+                <Button variant="outline" onClick={exportRows}>
+                  <Download className="size-3.5" />
+                  <span className="hidden md:block mr-1">
+                    {exportButtonLabel}
+                  </span>
+                </Button>
+              )}
+
+              {createAction ? (
+                <ResponsivePageAction className="flex items-center gap-2">
+                  {columnSelector}
+                  {createAction}
+                </ResponsivePageAction>
+              ) : (
+                columnSelector
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {resolvedResultsCountLabel && (
         <div className="pb-2 text-muted-foreground text-sm font-medium">
@@ -364,13 +385,16 @@ export function DataTable<TData>({
           aria-busy={server?.isLoading}
           scrollLabel={scrollLabel}
         >
+          {caption && <caption className="sr-only">{caption}</caption>}
           <TableHeader className="bg-primary/95 sticky top-0 z-10 ">
-            {table.getHeaderGroups().map((headerGroup) => (
+            {headerGroups.map((headerGroup) => (
               <TableRow
                 key={headerGroup.id}
                 className="hover:bg-transparent data-[state=selected]:bg-transparent"
               >
                 {headerGroup.headers.map((header) => {
+                  if (header.column.depth !== headerGroup.depth) return null;
+                  const leaf = header.column.columns.length === 0;
                   const meta = header.column.columnDef.meta as
                     | { className?: string }
                     | undefined;
@@ -378,13 +402,16 @@ export function DataTable<TData>({
                     <TableHead
                       className={`text-muted ${meta?.className || ""}`}
                       key={header.id}
+                      colSpan={header.colSpan}
+                      rowSpan={
+                        leaf ? headerGroups.length - headerGroup.depth : 1
+                      }
+                      scope={leaf ? "col" : "colgroup"}
                     >
-                      {header.isPlaceholder
-                        ? null
-                        : flexRender(
-                            header.column.columnDef.header,
-                            header.getContext(),
-                          )}
+                      {flexRender(
+                        header.column.columnDef.header,
+                        header.getContext(),
+                      )}
                     </TableHead>
                   );
                 })}
@@ -392,52 +419,65 @@ export function DataTable<TData>({
             ))}
           </TableHeader>
 
-          <TableBody>
-            {table.getRowModel().rows.length ? (
-              table.getRowModel().rows.map((row) => (
-                <TableRow
-                  key={row.id}
-                  data-state={row.getIsSelected() && "selected"}
-                  className={
-                    onRowClick
-                      ? "cursor-pointer transition-colors hover:bg-muted/50"
-                      : undefined
-                  }
-                  onClick={
-                    onRowClick
-                      ? (event) => handleRowContainerClick(event, row.original)
-                      : undefined
-                  }
-                >
-                  {row.getVisibleCells().map((cell) => {
-                    const meta = cell.column.columnDef.meta as
-                      | { className?: string }
-                      | undefined;
-                    return (
-                      <TableCell
-                        key={cell.id}
-                        className={meta?.className || ""}
-                      >
-                        {flexRender(
-                          cell.column.columnDef.cell,
-                          cell.getContext(),
-                        )}
-                      </TableCell>
-                    );
-                  })}
+          {Array.from(groups, ([key, group]) => (
+            <TableBody key={key}>
+              {rowGroup && group.length > 0 && (
+                <TableRow>
+                  <TableHead
+                    scope="rowgroup"
+                    colSpan={table.getVisibleLeafColumns().length}
+                  >
+                    {rowGroup.header(group[0].original)}
+                  </TableHead>
                 </TableRow>
-              ))
-            ) : (
-              <TableRow>
-                <TableCell
-                  colSpan={table.getVisibleLeafColumns().length}
-                  className="h-24 text-center"
-                >
-                  {server?.isLoading ? t("common.loading") : emptyMessage}
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
+              )}
+              {group.length ? (
+                group.map((row) => (
+                  <TableRow
+                    key={row.id}
+                    data-state={row.getIsSelected() && "selected"}
+                    className={
+                      onRowClick
+                        ? "cursor-pointer transition-colors hover:bg-muted/50"
+                        : undefined
+                    }
+                    onClick={
+                      onRowClick
+                        ? (event) =>
+                            handleRowContainerClick(event, row.original)
+                        : undefined
+                    }
+                  >
+                    {row.getVisibleCells().map((cell) => {
+                      const meta = cell.column.columnDef.meta as
+                        | { className?: string }
+                        | undefined;
+                      return (
+                        <TableCell
+                          key={cell.id}
+                          className={meta?.className || ""}
+                        >
+                          {flexRender(
+                            cell.column.columnDef.cell,
+                            cell.getContext(),
+                          )}
+                        </TableCell>
+                      );
+                    })}
+                  </TableRow>
+                ))
+              ) : (
+                <TableRow>
+                  <TableCell
+                    colSpan={table.getVisibleLeafColumns().length}
+                    className="h-24 text-center"
+                  >
+                    {server?.isLoading ? t("common.loading") : emptyMessage}
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          ))}
         </Table>
       </div>
 

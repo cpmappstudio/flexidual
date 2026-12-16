@@ -15,6 +15,7 @@ interface ConvexErrorData {
   grades?: string;
   canShare?: boolean;
   conflicts?: TeacherScheduleConflictDetails[];
+  invalidStudentIds?: string[];
 }
 
 export function parseConvexError(error: unknown): ConvexErrorData | null {
@@ -30,6 +31,27 @@ export function parseConvexError(error: unknown): ConvexErrorData | null {
     // If data is a string, check for known error codes
     if (typeof data === "string") {
       const knownCodes = [
+        "GRADEBOOK_FINAL_CHANGED",
+        "GRADEBOOK_PUBLICATION_NOT_FOUND",
+        "GRADEBOOK_PUBLICATION_NOT_READY",
+        "GRADEBOOK_PUBLICATION_IN_PROGRESS",
+        "GRADEBOOK_PUBLICATION_CHANGED",
+        "GRADEBOOK_PUBLICATION_EMPTY",
+        "GRADEBOOK_COLUMN_NOT_FOUND",
+        "GRADEBOOK_COLUMN_LOCKED",
+        "GRADEBOOK_COLUMN_LIMIT",
+        "GRADEBOOK_CATEGORY_CHANGED",
+        "GRADING_CATEGORY_CHANGED",
+        "GRADEBOOK_CHANGED",
+        "INVALID_GRADEBOOK_TITLE",
+        "INVALID_GRADEBOOK_REQUEST",
+        "GRADING_CATEGORY_IN_USE",
+        "INVALID_TASK_GRADE",
+        "TASK_GRADING_CHANGED",
+        "ACADEMIC_PERIOD_GROUPS_CHANGED",
+        "TASK_PERIOD_GROUP_REQUIRED",
+        "INVALID_TASK_PERIOD_GROUP",
+        "COURSE_CLOSED",
         "CLASS_NOT_FOUND",
         "TASK_HAS_GRADES",
         "COURSE_HAS_GRADES",
@@ -61,6 +83,7 @@ export function parseConvexError(error: unknown): ConvexErrorData | null {
         "INVALID_PARTIAL_SELECTION",
         "NO_CLASSES_TO_CANCEL",
         "INVALID_DATE_RANGE",
+        "INVALID_QUIZ_ACCESS_DATES",
         "TIME_ZONE_REQUIRED",
         "CHAT_MUTED",
         "CHAT_ARCHIVED",
@@ -104,6 +127,41 @@ export function getErrorMessage(
   locale?: string,
 ): string {
   switch (error.code) {
+    case "GRADEBOOK_FINAL_CHANGED":
+      return t("gradebook.publication.finalChanged");
+    case "GRADEBOOK_PUBLICATION_IN_PROGRESS":
+      return t("gradebook.publication.otherActive");
+    case "GRADEBOOK_PUBLICATION_EMPTY":
+      return t("gradebook.noActivities");
+    case "GRADEBOOK_PUBLICATION_NOT_FOUND":
+    case "GRADEBOOK_PUBLICATION_NOT_READY":
+    case "GRADEBOOK_PUBLICATION_CHANGED":
+      return t("gradebook.publication.changed");
+    case "GRADING_CATEGORY_IN_USE":
+      return t("gradebook.manual.categoryInUse");
+    case "GRADEBOOK_COLUMN_LOCKED":
+      return t("gradebook.manual.locked");
+    case "GRADEBOOK_COLUMN_LIMIT":
+      return t("gradebook.tooManyActivities", { max: "100" });
+    case "GRADING_CATEGORY_CHANGED":
+      return t("grading.weights.categoryChanged");
+    case "GRADEBOOK_CATEGORY_CHANGED":
+    case "TASK_GRADING_CHANGED":
+    case "ACADEMIC_PERIOD_GROUPS_CHANGED":
+    case "TASK_PERIOD_GROUP_REQUIRED":
+    case "INVALID_TASK_PERIOD_GROUP":
+      return t("gradebook.manual.configurationChanged");
+    case "GRADEBOOK_CHANGED":
+      return t("gradebook.manual.changed");
+    case "GRADEBOOK_COLUMN_NOT_FOUND":
+      return t("gradebook.manual.notFound");
+    case "INVALID_TASK_GRADE":
+      return t("gradebook.manual.invalidGrade");
+    case "INVALID_GRADEBOOK_TITLE":
+      return t("gradebook.manual.invalidName");
+    case "INVALID_GRADEBOOK_REQUEST":
+    case "COURSE_CLOSED":
+      return t("gradebook.manual.saveError");
     case "GRADING_WEIGHTS_CHANGED":
     case "INVALID_GRADING_WEIGHTS_VERSION":
       return t("grading.weights.stale");

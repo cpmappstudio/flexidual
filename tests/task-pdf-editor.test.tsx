@@ -156,6 +156,29 @@ function browserExitIsBlocked() {
   return event.defaultPrevented;
 }
 
+test("a confirmed cut allows saving PDF and grade corrections without publishing", async () => {
+  state.grade = {
+    grading: { maxPoints: 20, scaleMax: 100, decimalPlaces: 2 },
+    version: 1,
+    draft: null,
+    published: null,
+    needsReview: false,
+    cutPublished: true,
+  };
+  const close = vi.fn();
+  await openEditor({ onClose: close });
+  expect(screen.queryByRole("button", { name: "saveAndPublish" })).toBeNull();
+  fireEvent.change(screen.getByRole("spinbutton", { name: "points" }), {
+    target: { value: "85" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Draw" }));
+  fireEvent.click(screen.getByRole("button", { name: "saveAndReturn" }));
+  await waitFor(() => expect(close).toHaveBeenCalled());
+  expect(state.saveGrade).toHaveBeenCalledOnce();
+  expect(state.exportPdf).toHaveBeenCalledOnce();
+  expect(state.publishGrade).not.toHaveBeenCalled();
+});
+
 test("the PDF header saves a private grade and publishes only after a successful PDF save", async () => {
   state.grade = {
     grading: { maxPoints: 20, scaleMax: 100, decimalPlaces: 2 },

@@ -169,6 +169,17 @@ export async function listClassStudentIds(
   return enrollments.map((enrollment) => enrollment.studentId);
 }
 
+export async function isActiveStudentEnrolled(
+  ctx: QueryCtx,
+  course: Doc<"classes">,
+  studentId: Id<"users">,
+) {
+  return (
+    (await isStudentEnrolled(ctx, course, studentId)) &&
+    (await ctx.db.get("users", studentId))?.isActive === true
+  );
+}
+
 export async function isStudentEnrolled(
   ctx: QueryCtx | MutationCtx,
   classData: Doc<"classes">,

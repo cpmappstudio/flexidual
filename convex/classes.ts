@@ -39,6 +39,7 @@ import {
   gradingWeightsUpdate,
   gradingWeightsValidator,
   validateGradingWeights,
+  assertCourseCategoriesRetained,
 } from "./model/gradingWeights";
 import { assertAbekaClassLinkNotMigrating } from "./model/abekaAccess";
 import { getInstitutionGrades, validateGradeCodes } from "./model/grades";
@@ -2434,6 +2435,7 @@ export const update = mutation({
     approvedScheduleShareIds: v.optional(v.array(v.id("classes"))),
     gradingWeights: v.optional(v.union(gradingWeightsValidator, v.null())),
     expectedGradingWeightsVersion: v.optional(v.number()),
+    replaceCategories: v.optional(v.boolean()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -2460,7 +2462,9 @@ export const update = mutation({
       classData,
       args.gradingWeights,
       args.expectedGradingWeightsVersion,
+      args.replaceCategories,
     );
+    await assertCourseCategoriesRetained(ctx, classData, args.gradingWeights);
 
     if (
       args.curriculumId !== undefined &&
@@ -2864,10 +2868,20 @@ export const remove = mutation({
     );
 
     if (
-      await ctx.db
+      (await ctx.db
         .query("courseTaskGrades")
         .withIndex("by_classId", (q) => q.eq("classId", args.id))
-        .first()
+        .first()) ||
+      (await ctx.db
+        .query("courseGradebookGrades")
+        .withIndex("by_classId", (q) => q.eq("classId", args.id))
+        .first()) ||
+      (await ctx.db
+        .query("courseGradebookPublications")
+        .withIndex("by_classId_and_status", (q) =>
+          q.eq("classId", args.id).eq("status", "published"),
+        )
+        .first())
     )
       throw new ConvexError("COURSE_HAS_GRADES");
 
@@ -2937,6 +2951,11 @@ export const remove = mutation({
         ? enrollments.map((row) => row.studentId)
         : (classData.students ?? []),
     );
+    await ctx.scheduler.runAfter(
+      0,
+      internal.courseGradebookPublications.removeCutStatesByClass,
+      { classId: args.id },
+    );
     await ctx.scheduler.runAfter(0, internal.courseChatMessages.removeByClass, {
       classId: args.id,
     });
@@ -2946,6 +2965,11 @@ export const remove = mutation({
     await ctx.scheduler.runAfter(0, internal.courseTasks.removeByClass, {
       classId: args.id,
     });
+    await ctx.scheduler.runAfter(
+      0,
+      internal.courseGradebookColumns.removeByClass,
+      { classId: args.id },
+    );
     await ctx.scheduler.runAfter(
       0,
       internal.courseChatNotifications.removeByClass,

@@ -43,6 +43,11 @@ export interface DataTableProps<TData> {
   paginate?: boolean;
   bordered?: boolean;
   scrollLabel?: string;
+  caption?: string;
+  rowGroup?: {
+    key: (row: TData) => string;
+    header: (row: TData) => React.ReactNode;
+  };
   customFilter?: React.ReactNode;
   createAction?: React.ReactNode;
   onExport?: (rows: TData[]) => void;

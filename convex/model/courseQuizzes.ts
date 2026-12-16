@@ -20,12 +20,15 @@ import {
   MAX_QUIZ_QUESTIONS,
   MAX_QUIZ_TEXT_LENGTH,
   areQuizQuestionsValid,
+  areQuizResultsAvailable,
+  hasUnstartedQuizAttempt,
   isAutomaticQuizQuestion,
   isQuizAnswerPresent,
   isValidQuizDuration,
   sumQuizPoints,
   sameQuizAnswer,
   sameQuizOptionIds,
+  quizTaskForRecipient,
 } from "../../lib/course-quizzes";
 export { sumQuizPoints } from "../../lib/course-quizzes";
 // Leave read headroom when every student has 50 long text answers.
@@ -220,7 +223,10 @@ export function quizEndsAt(
   recipient: Doc<"courseTaskRecipients">,
 ) {
   if (!recipient.quizAttempt) throw new ConvexError("QUIZ_NOT_STARTED");
-  return Math.min(recipient.quizAttempt.timeLimitAt, task.dueAt);
+  return Math.min(
+    recipient.quizAttempt.timeLimitAt,
+    quizTaskForRecipient(task, recipient).dueAt!,
+  );
 }
 
 export function quizQuestionView(
@@ -394,7 +400,30 @@ export function scoreQuizAnswers(
   });
 }
 
+export function missedClosedQuiz(
+  task: Doc<"courseTasks">,
+  recipient: Doc<"courseTaskRecipients">,
+) {
+  const effective = quizTaskForRecipient(task, recipient);
+  return (
+    task.kind === "quiz" &&
+    task.releasedAt !== undefined &&
+    hasUnstartedQuizAttempt(recipient) &&
+    areQuizResultsAvailable(task) &&
+    areQuizResultsAvailable(effective) &&
+    effective.dueAt !== undefined &&
+    effective.dueAt <= Date.now()
+  );
+}
+
 export async function isValidQuizGrade(
+  ...args: Parameters<typeof validatedQuizPoints>
+) {
+  return (await validatedQuizPoints(...args)) !== null;
+}
+
+// The stored order is fixed after release, independent of each student's shuffle.
+export async function validatedQuizPoints(
   ctx: QueryCtx,
   task: Doc<"courseTasks">,
   recipient: Doc<"courseTaskRecipients">,
@@ -402,6 +431,16 @@ export async function isValidQuizGrade(
   questions: Doc<"courseQuizQuestions">[],
 ) {
   const grading = task.grading;
+  if (result.source === "no_attempt") {
+    return grading &&
+      result.points === 0 &&
+      result.submissionRevision === 0 &&
+      !result.quizScores &&
+      !result.institutionalScale &&
+      missedClosedQuiz(task, recipient)
+      ? []
+      : null;
+  }
   if (
     !grading ||
     !recipient.quizAttempt ||
@@ -413,7 +452,7 @@ export async function isValidQuizGrade(
     new Set(result.quizScores.map((score) => score.questionId)).size !==
       questions.length
   )
-    return false;
+    return null;
   const scores = new Map(
     result.quizScores.map((score) => [score.questionId, score.points]),
   );
@@ -426,19 +465,18 @@ export async function isValidQuizGrade(
       );
     })
   )
-    return false;
+    return null;
   const expected = scoreQuizAnswers(
     questions,
     await listQuizAnswers(ctx, task._id, recipient._id),
     result.quizScores,
   );
-  return (
-    expected.every((score) => score.points === scores.get(score.questionId)) &&
-    sumQuizPoints(
-      expected.map((score) => score.points ?? 0),
-      grading.decimalPlaces,
-    ) === result.points
-  );
+  if (expected.some((score) => score.points !== scores.get(score.questionId)))
+    return null;
+  const points = expected.map((score) => score.points ?? 0);
+  return sumQuizPoints(points, grading.decimalPlaces) === result.points
+    ? points
+    : null;
 }
 
 export async function finalizeQuiz(
@@ -487,7 +525,7 @@ export async function finalizeQuiz(
       submissionReason:
         now < deadline
           ? "manual"
-          : task.dueAt <= attempt.timeLimitAt
+          : quizTaskForRecipient(task, recipient).dueAt! <= attempt.timeLimitAt
             ? "quiz_close"
             : "time_limit",
     },

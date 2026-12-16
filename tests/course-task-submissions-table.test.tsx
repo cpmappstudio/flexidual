@@ -1,13 +1,16 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
+import { useTaskGradeDraft } from "@/hooks/use-task-grade-draft";
 
 const rows = vi.hoisted(() =>
   Array.from({ length: 30 }, (_, index) => ({
@@ -70,6 +73,9 @@ const queryState = vi.hoisted(() => ({
   statusLoading: false,
   submissionsLoading: false,
   hasPublishableDrafts: false,
+  cutPublished: false,
+  hasCorrection: false,
+  prepared: false,
 }));
 
 vi.mock("@clerk/nextjs", () => ({
@@ -144,9 +150,16 @@ vi.mock("convex/react", async () => {
             ...row,
             grade: {
               grading: detailState.task.grading,
+              cutPublished: queryState.cutPublished,
               version: 0,
-              draft: null,
-              published: null,
+              draft: queryState.hasCorrection
+                ? { points: 12, submissionRevision: 0 }
+                : null,
+              published:
+                queryState.prepared || queryState.cutPublished
+                  ? { points: 10, submissionRevision: 0 }
+                  : null,
+              availableAt: queryState.prepared ? 5000 : undefined,
             },
           }))
         : rows,
@@ -209,7 +222,10 @@ vi.mock("@/hooks/use-task-file-request", () => ({
   useTaskFileRequest: () => vi.fn(),
 }));
 
-import { CourseTaskDetail } from "@/components/teaching/classes/course-task-detail";
+import {
+  CourseTaskDetail,
+  CourseTaskTeacherReview,
+} from "@/components/teaching/classes/course-task-detail";
 
 vi.mock("@/components/teaching/classes/course-quiz-definition", () => ({
   CourseQuizDefinition: () => <p>quizDefinition</p>,
@@ -291,6 +307,9 @@ afterEach(() => {
   queryState.submissionsLoading = false;
   queryState.statusLoading = false;
   queryState.hasPublishableDrafts = false;
+  queryState.cutPublished = false;
+  queryState.hasCorrection = false;
+  queryState.prepared = false;
   detailState.status = {
     canManage: true,
     canSubmit: false,
@@ -388,68 +407,116 @@ test("graded activities allow reviewing an assigned student before a file is sub
   expect(screen.queryByLabelText("task-feedback")).toBeNull();
 });
 
-test("bulk publication uses all server drafts and blocks when a visible grade is invalid", async () => {
-  detailState.task.grading = { maxPoints: 20, scaleMax: 100, decimalPlaces: 2 };
-  const props = {
-    classId: "class-id" as Id<"classes">,
-    taskId: "task-id" as Id<"courseTasks">,
-    timeZone: "UTC",
-    onEdit: vi.fn(),
-    onDelete: vi.fn(),
-  };
-  const view = render(<CourseTaskDetail {...props} />);
-  const button = screen.getByRole<HTMLButtonElement>("button", {
-    name: "publishAll",
-  });
-  expect(button.disabled).toBe(true);
-  queryState.hasPublishableDrafts = true;
-  queryState.submissionsLoading = true;
-  view.rerender(<CourseTaskDetail {...props} />);
-  expect(button.disabled).toBe(true);
-  queryState.submissionsLoading = false;
-  view.rerender(<CourseTaskDetail {...props} />);
-  expect(button.disabled).toBe(false);
+test.each([false, true])(
+  "the shared review entry point reuses the existing drawer for its activity kind (quiz: %s)",
+  (quiz) => {
+    detailState.task.grading = {
+      maxPoints: 20,
+      scaleMax: 100,
+      decimalPlaces: 2,
+    };
+    render(
+      <CourseTaskTeacherReview
+        taskId={"task-id" as Id<"courseTasks">}
+        studentId={"student-0" as Id<"users">}
+        timeZone="UTC"
+        canGrade
+        quiz={quiz}
+        onClose={vi.fn()}
+      />,
+    );
+    if (quiz) {
+      expect(screen.getByText("quizReview")).toBeTruthy();
+      expect(screen.queryByRole("spinbutton")).toBeNull();
+    } else {
+      expect(screen.getByRole("dialog", { name: "Student 0" })).toBeTruthy();
+      expect(screen.getByRole("spinbutton", { name: "points" })).toBeTruthy();
+      expect(screen.getByText("Trabajo_de_Grado.pdf")).toBeTruthy();
+    }
+  },
+);
 
-  const row = within(screen.getByText("Student 0").closest("tr")!);
-  const input = row.getByRole("spinbutton", { name: "studentGrade" });
-  fireEvent.change(input, { target: { value: "101" } });
-  expect(input.getAttribute("aria-invalid")).toBe("true");
-  expect(row.queryByRole("alert")).toBeNull();
-  expect(row.queryByRole("button", { name: "discardLocal" })).toBeNull();
-  fireEvent.click(button);
-  expect(publishAllMutation).not.toHaveBeenCalled();
-  expect(gradeMutation).not.toHaveBeenCalled();
+test.each([false, true])(
+  "bulk publication checks all drafts with blocked storage: %s",
+  async (blockedStorage) => {
+    detailState.task.grading = {
+      maxPoints: 20,
+      scaleMax: 100,
+      decimalPlaces: 2,
+    };
+    const props = {
+      classId: "class-id" as Id<"classes">,
+      taskId: "task-id" as Id<"courseTasks">,
+      timeZone: "UTC",
+      onEdit: vi.fn(),
+      onDelete: vi.fn(),
+    };
+    const view = render(<CourseTaskDetail {...props} />);
+    const button = screen.getByRole<HTMLButtonElement>("button", {
+      name: "publishAll",
+    });
+    expect(button.disabled).toBe(true);
+    queryState.hasPublishableDrafts = true;
+    queryState.submissionsLoading = true;
+    view.rerender(<CourseTaskDetail {...props} />);
+    expect(button.disabled).toBe(true);
+    queryState.submissionsLoading = false;
+    view.rerender(<CourseTaskDetail {...props} />);
+    expect(button.disabled).toBe(false);
 
-  fireEvent.change(input, { target: { value: "" } });
-  expect(input.getAttribute("aria-invalid")).toBe("false");
-  const hiddenKey =
-    "flexidual:task-grade:teacher-test:task-id:student-unloaded";
-  window.sessionStorage.setItem(
-    hiddenKey,
-    JSON.stringify({
-      points: "90",
-      comment: "",
-      version: 1,
-      submissionRevision: 0,
-      operationId: "unloaded",
-    }),
-  );
-  fireEvent.click(button);
-  expect(publishAllMutation).not.toHaveBeenCalled();
-  window.sessionStorage.removeItem(hiddenKey);
-  const continuation = { cursor: "next", before: 1 };
-  publishAllMutation
-    .mockResolvedValueOnce({ published: 50, skipped: 0, continuation })
-    .mockResolvedValueOnce({ published: 1, skipped: 0, continuation: null });
-  fireEvent.click(button);
-  await waitFor(() => expect(publishAllMutation).toHaveBeenCalledTimes(2));
-  const { operationId } = publishAllMutation.mock.calls[0][0];
-  expect(publishAllMutation).toHaveBeenLastCalledWith({
-    taskId: "task-id",
-    operationId,
-    continuation,
-  });
-});
+    const row = within(screen.getByText("Student 0").closest("tr")!);
+    const input = row.getByRole("spinbutton", { name: "studentGrade" });
+    fireEvent.change(input, { target: { value: "101" } });
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(row.queryByRole("alert")).toBeNull();
+    expect(row.queryByRole("button", { name: "discardLocal" })).toBeNull();
+    fireEvent.click(button);
+    expect(publishAllMutation).not.toHaveBeenCalled();
+    expect(gradeMutation).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "" } });
+    expect(input.getAttribute("aria-invalid")).toBe("false");
+    const hiddenKey =
+      "flexidual:task-grade:teacher-test:task-id:student-unloaded";
+    const hidden = renderHook(() =>
+      useTaskGradeDraft("task-id", "student-unloaded"),
+    );
+    if (blockedStorage)
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new DOMException("Storage full", "QuotaExceededError");
+      });
+    act(() =>
+      hidden.result.current.setDraft({
+        points: "90",
+        comment: "",
+        version: 1,
+        submissionRevision: 0,
+        operationId: "unloaded",
+      }),
+    );
+    if (blockedStorage) expect(sessionStorage.getItem(hiddenKey)).toBeNull();
+    hidden.unmount();
+    fireEvent.click(button);
+    expect(publishAllMutation).not.toHaveBeenCalled();
+    const recovered = renderHook(() =>
+      useTaskGradeDraft("task-id", "student-unloaded"),
+    );
+    act(() => recovered.result.current.setDraft(undefined));
+    recovered.unmount();
+    const continuation = { cursor: "next", before: 1 };
+    publishAllMutation
+      .mockResolvedValueOnce({ published: 50, skipped: 0, continuation })
+      .mockResolvedValueOnce({ published: 1, skipped: 0, continuation: null });
+    fireEvent.click(button);
+    await waitFor(() => expect(publishAllMutation).toHaveBeenCalledTimes(2));
+    const { operationId } = publishAllMutation.mock.calls[0][0];
+    expect(publishAllMutation).toHaveBeenLastCalledWith({
+      taskId: "task-id",
+      operationId,
+      continuation,
+    });
+  },
+);
 
 test("shows relevant empty assignment fields without an empty instructions block", () => {
   render(
@@ -1200,6 +1267,57 @@ test.each([true, false])(
     expect(screen.getByText("new-guide.pdf")).toBeTruthy();
   },
 );
+
+test("a published cut shows one hint only when submissions have corrections", () => {
+  queryState.cutPublished = true;
+  detailState.task.grading = { maxPoints: 20, scaleMax: 100, decimalPlaces: 2 };
+  const detail = () => (
+    <CourseTaskDetail
+      classId={"class-id" as Id<"classes">}
+      taskId={"task-id" as Id<"courseTasks">}
+      timeZone="UTC"
+      onEdit={vi.fn()}
+      onDelete={vi.fn()}
+    />
+  );
+  const view = render(detail());
+  expect(screen.queryByRole("button", { name: "publishAll" })).toBeNull();
+  expect(screen.queryByText("cutUpdateHint")).toBeNull();
+  queryState.hasCorrection = true;
+  view.rerender(detail());
+  expect(screen.getByText("cutUpdateHint")).toBeTruthy();
+});
+
+test("quiz rows show the latest correction and distinguish scheduled from published grades", () => {
+  detailState.task = {
+    ...detailState.task,
+    kind: "quiz",
+    quiz: { durationMinutes: 10 },
+    grading: { maxPoints: 20, scaleMax: 100, decimalPlaces: 2 },
+  };
+  const detail = () => (
+    <CourseTaskDetail
+      classId={"class-id" as Id<"classes">}
+      taskId={"task-id" as Id<"courseTasks">}
+      timeZone="UTC"
+      onEdit={vi.fn()}
+      onDelete={vi.fn()}
+    />
+  );
+  queryState.prepared = true;
+  const view = render(detail());
+  const row = () => within(screen.getByText("Student 1").closest("tr")!);
+  expect(row().getByText("50 / 100")).toBeTruthy();
+  expect(row().getByText("gradeScheduled")).toBeTruthy();
+  queryState.prepared = false;
+  queryState.cutPublished = true;
+  queryState.hasCorrection = true;
+  view.rerender(detail());
+  expect(row().getByText("60 / 100")).toBeTruthy();
+  expect(row().getByText("privateDraft")).toBeTruthy();
+  expect(row().getByText("gradePublished · 50")).toBeTruthy();
+  expect(row().queryByText("gradeScheduled")).toBeNull();
+});
 
 test("quiz bulk publication guards pending reviews in portals", async () => {
   detailState.task = {

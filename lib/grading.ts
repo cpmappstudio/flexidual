@@ -94,18 +94,35 @@ export function gradeToScale(
   points: number,
   configuration: GradingConfiguration,
 ) {
-  const factor = 10 ** configuration.decimalPlaces;
-  // Preserve legacy maxima and projected scores; round only the final ratio.
+  return gradingRatioToScale(
+    gradeToRatio(points, configuration.maxPoints),
+    configuration.scaleMax,
+    configuration.decimalPlaces,
+  );
+}
+
+export type GradingRatio = { numerator: bigint; denominator: bigint };
+
+export function gradeToRatio(points: number, maxPoints: number): GradingRatio {
   const earned = decimalParts(points);
-  const maximum = decimalParts(configuration.maxPoints);
-  const scale = decimalParts(configuration.scaleMax);
-  const shift =
-    earned.exponent +
-    scale.exponent -
-    maximum.exponent +
-    configuration.decimalPlaces;
+  const maximum = decimalParts(maxPoints);
+  const shift = earned.exponent - maximum.exponent;
+  return {
+    numerator: earned.coefficient * 10n ** BigInt(Math.max(shift, 0)),
+    denominator: maximum.coefficient * 10n ** BigInt(Math.max(-shift, 0)),
+  };
+}
+
+export function gradingRatioToScale(
+  ratio: GradingRatio,
+  scaleMax: number,
+  decimalPlaces: number,
+) {
+  const scale = decimalParts(scaleMax);
+  const shift = scale.exponent + decimalPlaces;
   const numerator =
-    earned.coefficient * scale.coefficient * 10n ** BigInt(Math.max(shift, 0));
-  const denominator = maximum.coefficient * 10n ** BigInt(Math.max(-shift, 0));
-  return Number((numerator + denominator / 2n) / denominator) / factor;
+    ratio.numerator * scale.coefficient * 10n ** BigInt(Math.max(shift, 0));
+  const denominator =
+    ratio.denominator * 10n ** BigInt(Math.max(-shift, 0));
+  return Number((numerator + denominator / 2n) / denominator) / 10 ** decimalPlaces;
 }

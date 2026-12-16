@@ -33,6 +33,7 @@ import {
   LoaderCircle,
   Pencil,
   LayoutList,
+  ClipboardCheck,
   Users,
 } from "lucide-react";
 
@@ -59,6 +60,9 @@ import type { CurriculumLessonProgress } from "@/lib/course-progress";
 import { getExternalClassPlatform } from "@/lib/class-session";
 import { getCalendarEventPrimaryAction } from "@/lib/calendar-event-action";
 import { CourseTasksTab } from "@/components/teaching/classes/course-tasks-tab";
+import { CourseGradebook } from "@/components/teaching/classes/course-gradebook";
+import { gradebookEditsSaved } from "@/components/teaching/classes/course-gradebook-edits";
+import { CourseStudentGradebook } from "@/components/teaching/classes/course-student-gradebook";
 import { CourseNotebook } from "@/components/whiteboard/course-notebook";
 import {
   PrerecordedIndicator,
@@ -100,9 +104,14 @@ export default function ClassDetailPage() {
 
   const classData = useQuery(api.classes.get, { id: classId });
   const currentUser = useQuery(api.users.getCurrentUser);
-  const canViewStudentProfiles =
+  const canManageActivities =
     canManageClass ||
     Boolean(classData && isCourseTeacher(classData, currentUser?._id));
+  const gradebookView = canManageActivities
+    ? "teacher"
+    : currentUser && classData?.students?.includes(currentUser._id)
+      ? "student"
+      : null;
   const pendingTaskResult = useQuery(api.courseTasks.listMyPending, {
     classIds: [classId],
     now: queryNow,
@@ -135,6 +144,13 @@ export default function ClassDetailPage() {
   );
   const lessons = curriculumProgress?.lessons ?? [];
 
+  const gradebookLink = searchParams.get("tab") === "gradebook";
+  const [previousGradebookLink, setPreviousGradebookLink] = useState(false);
+  if (gradebookLink !== previousGradebookLink) {
+    setPreviousGradebookLink(gradebookLink);
+    if (gradebookLink) setActiveTab("gradebook");
+  }
+
   const taskId = searchParams.get("task");
   const [previousTaskId, setPreviousTaskId] = useState<
     string | null | undefined
@@ -148,15 +164,28 @@ export default function ClassDetailPage() {
   }
 
   function handleTabChange(value: string) {
+    if (
+      activeTab === "gradebook" &&
+      value !== activeTab &&
+      !gradebookEditsSaved(
+        tabsRef.current,
+        t("gradebook.manual.pendingChanges"),
+      )
+    )
+      return;
     setActiveTab(value);
-    if (value !== "tasks") return;
-
-    setLinkedTaskId(undefined);
     const url = new URL(window.location.href);
-    if (!url.searchParams.has("task")) return;
-    url.searchParams.delete("task");
-    url.searchParams.delete("student");
-    window.history.replaceState(null, "", url);
+    if (value !== "gradebook") {
+      url.searchParams.delete("tab");
+      url.searchParams.delete("group");
+    }
+    if (value === "tasks") {
+      setLinkedTaskId(undefined);
+      url.searchParams.delete("task");
+      url.searchParams.delete("student");
+    }
+    if (url.href !== window.location.href)
+      window.history.replaceState(null, "", url);
   }
 
   if (
@@ -269,34 +298,34 @@ export default function ClassDetailPage() {
     <div className="grid gap-5 xl:min-h-[calc(100svh-var(--header-height)-2rem)] xl:grid-cols-[minmax(0,1fr)_360px] has-[[data-quiz-active=true]]:xl:grid-cols-1 has-[[data-quiz-active=true]]:[&>aside]:hidden has-[[data-quiz-active=true]]:[&_[data-course-overview]]:hidden">
       <div className="min-w-0 space-y-6">
         {/* Header Area */}
-        <div
+        <header
           data-course-overview
-          className="flex items-center justify-between gap-3"
+          className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]"
         >
-          <div className="flex min-w-0 items-center gap-3">
-            <CurriculumIcon
-              iconKey={classData.curriculumIconKey}
-              size={64}
-              className="size-16"
-            />
-            <div className="min-w-0 space-y-1">
-              <h1 className="text-3xl font-bold">{classData.name}</h1>
-              <p className="text-muted-foreground">
-                <span className="font-medium text-foreground">
-                  {classData.curriculumTitle}
-                </span>
-                {(classData.gradeName || classData.gradeCode) && (
-                  <>
-                    <span aria-hidden="true"> · </span>
-                    <span className="font-medium text-foreground">
-                      {classData.gradeName ?? classData.gradeCode}
-                    </span>
-                  </>
-                )}
-              </p>
-            </div>
+          <CurriculumIcon
+            iconKey={classData.curriculumIconKey}
+            size={64}
+            className="size-12 sm:size-16"
+          />
+          <div className="col-span-2 row-start-2 min-w-0 space-y-1 sm:col-span-1 sm:col-start-2 sm:row-start-1">
+            <h1 className="text-2xl leading-tight font-bold tracking-tight [overflow-wrap:anywhere] sm:text-3xl">
+              {classData.name}
+            </h1>
+            <p className="text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere] sm:text-base">
+              <span className="font-medium text-foreground">
+                {classData.curriculumTitle}
+              </span>
+              {(classData.gradeName || classData.gradeCode) && (
+                <>
+                  <span aria-hidden="true"> · </span>
+                  <span className="font-medium text-foreground">
+                    {classData.gradeName ?? classData.gradeCode}
+                  </span>
+                </>
+              )}
+            </p>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="col-start-2 row-start-1 flex items-center justify-end gap-2 sm:col-start-3">
             {classData.chatArchivedAt !== undefined ? (
               canManageClass ? (
                 <DropdownMenu>
@@ -306,7 +335,7 @@ export default function ClassDetailPage() {
                       size="icon"
                       aria-label={t("classroom.archivedChat")}
                       title={t("classroom.archivedChat")}
-                      className="size-10 border-0 p-0 opacity-50 shadow-none hover:bg-transparent"
+                      className="size-11 border-0 p-0 opacity-50 shadow-none hover:bg-transparent sm:size-10"
                     >
                       <Image
                         src="/chat-icon.svg"
@@ -339,7 +368,7 @@ export default function ClassDetailPage() {
                   disabled
                   aria-label={t("classroom.archivedChat")}
                   title={t("classroom.archivedChat")}
-                  className="size-10 border-0 p-0 opacity-50 shadow-none"
+                  className="size-11 border-0 p-0 opacity-50 shadow-none sm:size-10"
                 >
                   <Image
                     src="/chat-icon.svg"
@@ -356,7 +385,7 @@ export default function ClassDetailPage() {
                 asChild
                 variant="ghost"
                 size="icon"
-                className="size-10 border-0 p-0 shadow-none hover:bg-transparent"
+                className="size-11 border-0 p-0 shadow-none hover:bg-transparent sm:size-10"
               >
                 <Link
                   href={`/${orgSlug}/chats/${classData._id}`}
@@ -375,7 +404,7 @@ export default function ClassDetailPage() {
               </Button>
             )}
             {canManageClass && (
-              <Button asChild>
+              <Button asChild className="max-sm:size-11 max-sm:p-0">
                 <Link
                   href={`/${orgSlug}/classes/new?edit=${classData._id}`}
                   aria-label={t("class.edit")}
@@ -386,7 +415,7 @@ export default function ClassDetailPage() {
               </Button>
             )}
           </div>
-        </div>
+        </header>
 
         <div ref={tabsRef} className="w-full min-w-0">
           <Tabs
@@ -425,6 +454,15 @@ export default function ClassDetailPage() {
                     </>
                   )}
                 </TabsTrigger>
+                {gradebookView && (
+                  <TabsTrigger
+                    value="gradebook"
+                    className={classTabTriggerClassName}
+                  >
+                    <ClipboardCheck className="size-4" aria-hidden="true" />
+                    {t("gradebook.tab")}
+                  </TabsTrigger>
+                )}
                 <TabsTrigger
                   value="curriculum"
                   className={classTabTriggerClassName}
@@ -570,9 +608,7 @@ export default function ClassDetailPage() {
             <TabsContent value="tasks" className="mt-0">
               <CourseTasksTab
                 classId={classId}
-                canManage={
-                  canManageClass || isCourseTeacher(classData, currentUser?._id)
-                }
+                canManage={canManageActivities}
                 timeZone={
                   classData.timeZone ??
                   Intl.DateTimeFormat().resolvedOptions().timeZone ??
@@ -581,6 +617,24 @@ export default function ClassDetailPage() {
                 initialTaskId={linkedTaskId}
               />
             </TabsContent>
+
+            {gradebookView && (
+              <TabsContent value="gradebook" className="mt-0">
+                {gradebookView === "teacher" ? (
+                  <CourseGradebook
+                    key={classId}
+                    classId={classId}
+                    canManageClass={canManageClass}
+                  />
+                ) : (
+                  <CourseStudentGradebook
+                    key={`${classId}:${searchParams.get("group") ?? ""}`}
+                    classId={classId}
+                    initialGroupId={searchParams.get("group") ?? undefined}
+                  />
+                )}
+              </TabsContent>
+            )}
 
             <TabsContent value="notebook" className="mt-0">
               {activeTab === "notebook" && (
@@ -591,7 +645,7 @@ export default function ClassDetailPage() {
               <StudentManager
                 classId={classId}
                 canManage={canManageClass}
-                canViewProfiles={canViewStudentProfiles}
+                canViewProfiles={canManageActivities}
               />
             </TabsContent>
           </Tabs>

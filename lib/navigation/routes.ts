@@ -15,5 +15,7 @@ export const ROUTES = {
       taskId: string,
       studentId: string,
     ) => `/${orgSlug}/classes/${classId}?task=${taskId}&student=${studentId}`,
+    activity: (orgSlug: string, classId: string, taskId: string) =>
+      `/${orgSlug}/classes/${classId}?task=${encodeURIComponent(taskId)}`,
   },
 };

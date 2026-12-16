@@ -2,6 +2,11 @@ import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import schema from "./schema";
 import { modules } from "./test.setup";
+import {
+  hasUnstartedQuizAttempt,
+  quizTaskForRecipient,
+} from "../lib/course-quizzes";
+import { quizEndsAt, requireQuiz } from "./model/courseQuizzes";
 
 async function setup() {
   const t = convexTest(schema, modules);
@@ -44,6 +49,66 @@ async function setup() {
   });
   return { t, ...ids };
 }
+
+test("individual availability changes only the student's view and preserves the attempt time limit", async () => {
+  const s = await setup();
+  await s.t.run(async (ctx) => {
+    await ctx.db.patch("courseTasks", s.taskId, {
+      kind: "quiz",
+      quiz: { durationMinutes: 30, closedAt: 100 },
+      grading: { maxPoints: 1, scaleMax: 100, decimalPlaces: 2 },
+      releasedAt: 1,
+      dueAt: 100,
+    });
+    const task = (await ctx.db.get("courseTasks", s.taskId))!;
+    const recipient = (await ctx.db.get(
+      "courseTaskRecipients",
+      s.recipientId,
+    ))!;
+    expect(quizTaskForRecipient(task, recipient)).toBe(task);
+    expect(hasUnstartedQuizAttempt(recipient)).toBe(true);
+    const individual = {
+      ...recipient,
+      quizAccess: {
+        operationId: "grant",
+        availableAt: 200,
+        dueAt: 400,
+        grantedAt: 150,
+        grantedBy: s.userId,
+        state: "scheduled" as const,
+      },
+    };
+    await ctx.db.patch("courseTaskRecipients", s.recipientId, {
+      quizAccess: individual.quizAccess,
+    });
+    expect(quizTaskForRecipient(task, individual)).toMatchObject({
+      dueAt: 400,
+      availableAt: 200,
+      quiz: { closedAt: undefined },
+      releasedAt: undefined,
+    });
+    requireQuiz(task);
+    const started = {
+      ...individual,
+      quizAttempt: { startedAt: 250, timeLimitAt: 350 },
+    };
+    expect(quizEndsAt(task, started)).toBe(350);
+    expect(
+      quizEndsAt(task, {
+        ...started,
+        quizAttempt: { startedAt: 390, timeLimitAt: 500 },
+      }),
+    ).toBe(400);
+    expect(hasUnstartedQuizAttempt(started)).toBe(false);
+    expect(
+      hasUnstartedQuizAttempt({ ...recipient, submissionRevision: 1 }),
+    ).toBe(false);
+    expect(hasUnstartedQuizAttempt({ ...recipient, submittedAt: 50 })).toBe(
+      false,
+    );
+    expect(await ctx.db.get("courseTasks", s.taskId)).toEqual(task);
+  });
+});
 
 test("legacy activities and recipients coexist with quiz configuration and fixed individual limits", async () => {
   const s = await setup();

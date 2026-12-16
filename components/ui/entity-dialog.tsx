@@ -24,6 +24,8 @@ interface EntityDialogProps {
   isSubmitting?: boolean;
   submitDisabled?: boolean;
   submitLabel?: string;
+  cancelLabel?: string;
+  showSubmit?: boolean;
   children: React.ReactNode;
   leftActions?: React.ReactNode;
   maxWidth?: string;
@@ -39,6 +41,8 @@ export function EntityDialog({
   isSubmitting = false,
   submitDisabled = false,
   submitLabel = "Save",
+  cancelLabel,
+  showSubmit = true,
   children,
   leftActions,
   maxWidth = "sm:max-w-[600px]",
@@ -61,41 +65,48 @@ export function EntityDialog({
     <Dialog open={effectiveOpen} onOpenChange={handleOpenChange}>
       {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
       <DialogContent
+        closeLabel={t("common.close")}
         className={`${maxWidth} flex flex-col max-h-[90vh] gap-0 p-0`}
+        {...(description ? {} : { "aria-describedby": undefined })}
       >
         <DialogHeader className="p-4 border-b">
-          <DialogTitle className="text-center">{title}</DialogTitle>
+          <DialogTitle className="px-6 text-center [overflow-wrap:anywhere]">{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
 
-        <form onSubmit={onSubmit} className="flex flex-col flex-1 overflow-auto">
-          <ScrollArea className="flex-1 p-6">
-            {children}
-          </ScrollArea>
+        <form
+          onSubmit={onSubmit}
+          className="flex flex-col flex-1 overflow-auto"
+        >
+          <ScrollArea className="flex-1 p-6">{children}</ScrollArea>
 
           <div className="p-4 border-t bg-muted/10">
             {/* Mobile: stacked — Cancel+Save grid, then Delete below */}
             <div className="flex flex-col gap-2 md:hidden">
-              <div className="grid grid-cols-2 gap-2">
+              <div
+                className={`grid ${showSubmit ? "grid-cols-2" : "grid-cols-1"} gap-2`}
+              >
                 <Button
                   type="button"
                   variant="outline"
-                  className="w-full"
+                  className="h-full min-h-9 w-full px-2 whitespace-normal"
                   onClick={() => handleOpenChange(false)}
                   disabled={isSubmitting}
                 >
-                  {t("common.cancel")}
+                  {cancelLabel ?? t("common.cancel")}
                 </Button>
-                <Button
-                  type="submit"
-                  className="w-full"
-                  disabled={isSubmitting || submitDisabled}
-                >
-                  {isSubmitting && (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  )}
-                  {submitLabel}
-                </Button>
+                {showSubmit && (
+                  <Button
+                    type="submit"
+                    className="h-full min-h-9 w-full px-2 whitespace-normal"
+                    disabled={isSubmitting || submitDisabled}
+                  >
+                    {isSubmitting && (
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    )}
+                    {submitLabel}
+                  </Button>
+                )}
               </div>
               {leftActions && (
                 <div className="[&>button]:w-full mt-2">{leftActions}</div>
@@ -111,17 +122,19 @@ export function EntityDialog({
                   onClick={() => handleOpenChange(false)}
                   disabled={isSubmitting}
                 >
-                  {t("common.cancel")}
+                  {cancelLabel ?? t("common.cancel")}
                 </Button>
-                <Button
-                  type="submit"
-                  disabled={isSubmitting || submitDisabled}
-                >
-                  {isSubmitting && (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  )}
-                  {submitLabel}
-                </Button>
+                {showSubmit && (
+                  <Button
+                    type="submit"
+                    disabled={isSubmitting || submitDisabled}
+                  >
+                    {isSubmitting && (
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    )}
+                    {submitLabel}
+                  </Button>
+                )}
               </div>
             </div>
           </div>

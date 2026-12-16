@@ -51,7 +51,10 @@ vi.mock("convex/react", async () => {
       throw new Error(`Unexpected query ${name}`);
     },
     useMutation: (ref: Parameters<typeof getFunctionName>[0]) =>
-      getFunctionName(ref) === "courseQuizzes:saveReview"
+      [
+        "courseQuizzes:saveReview",
+        "courseTaskGrades:saveMissedQuizZero",
+      ].includes(getFunctionName(ref))
         ? state.save
         : state.publish,
     usePaginatedQuery: () => ({
@@ -459,9 +462,7 @@ test("a saved partial review cannot publish", () => {
   const { review, grade } = savedReview();
   render(editor(review, grade));
   expect(publishButton().disabled).toBe(true);
-  expect(
-    screen.getByText(es.courseQuizzes.reviewAwaitingPublication),
-  ).toBeTruthy();
+  expect(screen.getByText(es.courseQuizzes.privateDraft)).toBeTruthy();
 });
 test("publishes a complete saved review in one atomic review request", async () => {
   const { review, grade } = savedReview(1, true);
@@ -524,6 +525,65 @@ test("unanswered text is zero without a grading input", async () => {
     { questionId: q3, points: 0 },
   ]);
 });
+test("a timed-out quiz with blank answers can be saved once after cut publication", async () => {
+  const review = state.review!;
+  review.answers = [];
+  for (const score of review.scores) score.points = 0;
+  const grade = { ...state.grade!, cutPublished: true as const };
+  const view = render(editor(review, grade));
+  const save = () =>
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: es.courseQuizzes.save,
+    });
+  fireEvent.click(save());
+  await waitFor(() => expect(state.save).toHaveBeenCalledOnce());
+  expect(state.save.mock.calls[0][0]).toMatchObject({
+    publish: false,
+    scores: [
+      { questionId: q2, points: 0 },
+      { questionId: q3, points: 0 },
+    ],
+  });
+  const saved = savedReview(1, true);
+  view.rerender(
+    editor(
+      { ...review, version: 1 },
+      {
+        ...grade,
+        version: 1,
+        draft: { ...saved.grade.draft!, points: 0 },
+      },
+    ),
+  );
+  expect(save().disabled).toBe(true);
+  expect(screen.getByText(es.grading.cutUpdateHint)).toBeTruthy();
+});
+
+test("a correction to a published cut is saved privately from the quiz review", async () => {
+  const { review, grade } = savedReview(1, true);
+  render(
+    editor(review, {
+      ...grade,
+      cutPublished: true,
+      published: grade.draft,
+      draft: null,
+    }),
+  );
+  expect(screen.queryByRole("button", { name: es.grading.publish })).toBeNull();
+  expect(screen.queryByText(es.grading.cutUpdateHint)).toBeNull();
+  fireEvent.change(score(2), { target: { value: "2" } });
+  expect(screen.getByText(es.grading.cutUpdateHint)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: es.courseQuizzes.save }));
+  await waitFor(() =>
+    expect(state.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        publish: false,
+        expectedVersion: 1,
+      }),
+    ),
+  );
+});
+
 test("leaving without publishing discards local edits when the panel is reopened", () => {
   const view = render(editor());
   fireEvent.change(score(2), { target: { value: "3" } });
@@ -604,7 +664,38 @@ test("waits for matching reactive grade and review versions before publishing", 
   expect(publishButton().disabled).toBe(true);
   expect(score(2).readOnly).toBe(true);
 });
-test("reviewing an unsubmitted deep link does not request grading data", () => {
+test("a missed quiz offers individual access or a zero draft without opening the question editor", async () => {
+  state.submittedAt = undefined;
+  state.grade = { ...makeGrade(), missedQuiz: { canGrant: true } };
+  render(
+    wrap(
+      <CourseQuizTeacherReview
+        taskId={taskId}
+        studentId={studentId}
+        timeZone="UTC"
+        onClose={vi.fn()}
+      />,
+    ),
+  );
+  expect(
+    screen.getByRole("button", { name: es.courseQuizzes.access.action }),
+  ).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: es.courseQuizzes.gradeZero }),
+  );
+  await waitFor(() =>
+    expect(state.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        taskId,
+        studentId,
+        expectedVersion: 0,
+        expectedSubmissionRevision: 0,
+      }),
+    ),
+  );
+  expect(state.publish).not.toHaveBeenCalled();
+});
+test("reviewing an unsubmitted deep link does not request questions", () => {
   state.submittedAt = undefined;
   render(
     wrap(
@@ -904,7 +995,12 @@ test("a complete unsaved review can publish at closing without saving a draft fi
     name: es.courseQuizzes.publishAtClose,
   });
   expect(publish.disabled).toBe(false);
-  expect(screen.getByText(/Al publicar, guardas la revisión/)).toBeTruthy();
+  expect(screen.getByText(es.courseQuizzes.reviewUnsaved)).toBeTruthy();
+  expect(
+    screen.getByText(
+      /El quiz se cerrará el .*Entonces el estudiante verá su nota y las respuestas correctas/,
+    ),
+  ).toBeTruthy();
   fireEvent.click(publish);
   await waitFor(() => expect(state.save).toHaveBeenCalledTimes(1));
   expect(state.save.mock.calls[0][0]).toMatchObject({
@@ -923,25 +1019,32 @@ test("prepared grades show a scheduled status until the server releases them", (
   const { review, grade } = savedReview(2, true);
   grade.published = grade.draft;
   grade.draft = null;
-  grade.availableAt = 5000;
+  grade.availableAt = Date.UTC(2026, 11, 28, 18);
   const view = render(editor(review, grade));
   expect(screen.queryByText(es.courseQuizzes.preparedGrade)).toBeNull();
-  expect(screen.getByText(es.courseQuizzes.review.scheduled)).toBeTruthy();
+  const notice = /^Publicación programada para el 28 .*2026.*18:00/;
+  expect(screen.getByText(notice)).toBeTruthy();
   expect(
-    screen.getByText(
-      /La calificación y las respuestas correctas se mostrarán al cerrar el quiz/,
+    screen.queryByText(
+      /El quiz se cerrará el .*Entonces el estudiante verá su nota y las respuestas correctas/,
     ),
-  ).toBeTruthy();
+  ).toBeNull();
   expect(screen.queryByText(es.courseQuizzes.publishedGrade)).toBeNull();
-  expect(
-    screen.getByRole<HTMLButtonElement>("button", {
+  const publishAtClose = () =>
+    screen.queryByRole<HTMLButtonElement>("button", {
       name: es.courseQuizzes.publishAtClose,
-    }).disabled,
-  ).toBe(true);
+    });
+  expect(publishAtClose()).toBeNull();
+  fireEvent.change(score(2), { target: { value: "2" } });
+  expect(screen.queryByText(notice)).toBeNull();
+  expect(publishAtClose()?.disabled).toBe(false);
+  fireEvent.change(score(2), { target: { value: "3" } });
+  expect(screen.getByText(notice)).toBeTruthy();
+  expect(publishAtClose()).toBeNull();
   view.rerender(editor(review, { ...grade, availableAt: undefined }));
   expect(screen.queryByText(es.courseQuizzes.publishedGrade)).toBeNull();
   expect(screen.getByText(es.courseQuizzes.gradePublished)).toBeTruthy();
-  expect(screen.queryByText(es.courseQuizzes.review.scheduled)).toBeNull();
+  expect(screen.queryByText(notice)).toBeNull();
 });
 
 test.each([false, true])(

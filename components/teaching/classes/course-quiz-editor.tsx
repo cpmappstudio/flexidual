@@ -50,6 +50,12 @@ import {
 import { useAuthenticatedFileRequest } from "@/hooks/use-authenticated-file-request";
 import { cn } from "@/lib/utils";
 import { TaskContentFields, TaskDateFields } from "./course-task-fields";
+import { useCurrentMinute } from "@/hooks/use-current-minute";
+import {
+  TaskPeriodGroupField,
+  taskPeriodGroupErrorKey,
+  useTaskPeriodGroup,
+} from "./course-task-period-group";
 import {
   QuizAttemptSummary,
   QuizDurationField,
@@ -77,6 +83,8 @@ export function CourseQuizEditor({
   const t = useTranslations("courseQuizzes");
   const taskT = useTranslations("courseTasks");
   const gradingT = useTranslations("grading");
+  const groupT = useTranslations("grading.periodGroup");
+  const now = useCurrentMinute();
   const policy = useQuery(api.academicSettings.getGradingForCourse, {
     classId,
   });
@@ -100,6 +108,14 @@ export function CourseQuizEditor({
   const [dueAt, setDueAt] = useState(
     task?.dueAt ? utcToLocalDateTime(task.dueAt, timeZone) : "",
   );
+  const periodGroup = useTaskPeriodGroup({
+    configuration: policy?.periodGroups,
+    active: !task,
+    dueAt,
+    availableAt,
+    timeZone,
+    now,
+  });
   const [duration, setDuration] = useState(
     String(task?.quiz?.durationMinutes ?? 10),
   );
@@ -241,6 +257,8 @@ export function CourseQuizEditor({
         : error instanceof Error
           ? error.message
           : "";
+    const groupError = taskPeriodGroupErrorKey(code);
+    if (groupError) return groupT(groupError);
     if (code === "QUIZ_DURATION_LOCKED") return t("durationLocked");
     if (code === "QUIZ_SHUFFLE_LOCKED") return t("shuffleLocked");
     if (code === "QUIZ_SETTINGS_CHANGED") return t("settingsChanged");
@@ -345,6 +363,10 @@ export function CourseQuizEditor({
       showError(t("invalidDates"), dateTarget);
       return;
     }
+    if (periodGroup.error) {
+      showError(groupT(periodGroup.error), periodGroup.controlId);
+      return;
+    }
     savingRef.current = true;
     setSaving(true);
     try {
@@ -407,6 +429,9 @@ export function CourseQuizEditor({
           shuffleQuestions,
           questions: savedQuestions,
           gradingCategory: "quiz",
+          ...(periodGroup.selection
+            ? { academicPeriodGroup: periodGroup.selection }
+            : {}),
         });
       }
       setDirty(false);
@@ -696,6 +721,11 @@ export function CourseQuizEditor({
                         }}
                       />
                     </div>
+                    <TaskPeriodGroupField
+                      state={periodGroup}
+                      disabled={disabled}
+                      onChangeAction={() => setDirty(true)}
+                    />
                   </section>
                   {task && (
                     <section

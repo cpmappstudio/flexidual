@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type FormEvent,
+} from "react";
 import { useSearchParams } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
 import type { FunctionReturnType } from "convex/server";
@@ -41,6 +48,8 @@ import { useCurrentTime } from "@/hooks/use-current-time";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useRetainedQueryResult } from "@/hooks/use-retained-query-result";
 import { MAX_TASK_SUBMISSION_FILES } from "@/lib/course-task-files";
+import { isQuizGradeScheduled } from "@/lib/course-quizzes";
+import { gradeToScale } from "@/lib/grading";
 import { cn } from "@/lib/utils";
 import {
   TaskAttachmentList,
@@ -53,13 +62,15 @@ import {
 } from "./course-task-attachments";
 import { useTaskFileRequest } from "@/hooks/use-task-file-request";
 import { useTaskFeedbackDraft } from "@/hooks/use-task-feedback-draft";
-import { hasUnloadedTaskGradeDraft } from "@/hooks/use-task-grade-draft";
+import { hasTaskGradeDraft } from "@/hooks/use-task-grade-draft";
 import { TaskPreviousCorrection } from "./course-task-previous-correction";
 import { CourseTaskGrade, GradeEditor, GradeValue } from "./course-task-grade";
 import { CourseTaskHeader } from "./course-task-header";
+import { StudentSubmissionDetails } from "./course-student-submission";
 import { CourseTaskSummary } from "./course-task-summary";
 import { CourseQuizDetail } from "./course-quiz-detail";
 import { CourseQuizTeacherReview } from "./course-quiz-teacher-review";
+import { CourseQuizAccessButton } from "./course-quiz-access-dialog";
 
 type SubmissionRow = FunctionReturnType<
   typeof api.courseTaskSubmissions.listForTask
@@ -120,6 +131,9 @@ export function CourseTaskDetail({
             timeZone={timeZone}
             canGrade={!!task.grading}
             quiz
+            individualAccess={
+              task.dueAt !== undefined && task.quiz?.closedAt === task.dueAt
+            }
           />
         )}
       </CourseQuizDetail>
@@ -353,27 +367,7 @@ function StudentTaskSubmission({
   );
 
   return (
-    <section className="min-w-0 space-y-4 rounded-xl border bg-muted/40 p-4 sm:p-5">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="font-semibold text-foreground">{t("yourSubmission")}</h3>
-        {hasSubmission && (
-          <Badge
-            variant={submission.submittedLate ? "outline" : "active"}
-            className={
-              submission.submittedLate
-                ? "border-warning/40 bg-warning/15 text-warning-foreground"
-                : undefined
-            }
-          >
-            {t(submission.submittedLate ? "submittedLate" : "submittedOnTime")}
-          </Badge>
-        )}
-      </div>
-      {hasSubmission ? (
-        <TaskAttachmentList files={submission.files} plain submission compact />
-      ) : (
-        <p className="text-sm text-muted-foreground">{t("notSubmitted")}</p>
-      )}
+    <StudentSubmissionDetails submission={submission} timeZone={timeZone}>
       {hasSubmission ? (
         canSubmit || isEditingSubmission ? (
           <Dialog
@@ -420,28 +414,7 @@ function StudentTaskSubmission({
       ) : (
         <p className="text-sm text-muted-foreground">{t("submissionClosed")}</p>
       )}
-      {hasSubmission && submission.feedback && (
-        <div className="flex max-w-2xl min-w-0 items-start gap-3 rounded-2xl rounded-tl-sm bg-primary/5 px-4 py-3">
-          <MessageSquareText
-            className="mt-0.5 size-5 shrink-0 text-primary"
-            aria-hidden="true"
-          />
-          <div className="min-w-0 space-y-1">
-            <h4 className="text-sm font-semibold text-primary">
-              {t("teacherFeedback")}
-            </h4>
-            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground [overflow-wrap:anywhere]">
-              {submission.feedback.text}
-            </p>
-          </div>
-        </div>
-      )}
-      <TaskPreviousCorrection
-        correction={submission.previousCorrection}
-        timeZone={timeZone}
-        compactFiles
-      />
-    </section>
+    </StudentSubmissionDetails>
   );
 }
 
@@ -450,11 +423,13 @@ function TeacherTaskSubmissions({
   timeZone,
   canGrade,
   quiz = false,
+  individualAccess = false,
 }: {
   taskId: Id<"courseTasks">;
   timeZone: string;
   canGrade: boolean;
   quiz?: boolean;
+  individualAccess?: boolean;
 }) {
   const t = useTranslations("courseTasks");
   const common = useTranslations("common");
@@ -470,11 +445,12 @@ function TeacherTaskSubmissions({
     { taskId },
     { initialNumItems: 20 },
   );
+  const cutPublished = results.some(({ grade }) => grade?.cutPublished);
   const publicationScheduled =
     quiz && results.some(({ grade }) => grade?.availableAt !== undefined);
   const hasPublishableDrafts = useQuery(
     api.courseTaskGrades.hasPublishableDrafts,
-    canGrade ? { taskId } : "skip",
+    canGrade && !cutPublished ? { taskId } : "skip",
   );
   const publishAll = useMutation(api.courseTaskGrades.publishAll);
   const publishing = useRef(false);
@@ -485,6 +461,7 @@ function TeacherTaskSubmissions({
 
   async function publishAllGrades() {
     if (!canPublishAll || publishing.current) return;
+    const loaded = new Set<string>(results.map(({ studentId }) => studentId));
     if (
       submissionsRef.current?.querySelector("[data-pending-grade]") ||
       (quiz &&
@@ -494,10 +471,9 @@ function TeacherTaskSubmissions({
           (element) =>
             element.getAttribute("data-pending-quiz-review") === taskId,
         )) ||
-      hasUnloadedTaskGradeDraft(
+      hasTaskGradeDraft(
         userId,
-        taskId,
-        new Set(results.map(({ studentId }) => studentId)),
+        (id, studentId) => id === taskId && !loaded.has(studentId),
       )
     ) {
       toast.warning(gradingT("publishAllPending"));
@@ -573,6 +549,17 @@ function TeacherTaskSubmissions({
         cell: ({ row }) => (
           <div className="min-w-0 whitespace-normal break-words font-medium">
             {row.original.studentName}
+            {row.original.quizAccess && (
+              <p className="mt-1 text-xs font-normal text-muted-foreground">
+                {quizT("access.until", {
+                  date: format.dateTime(row.original.quizAccess.dueAt, {
+                    dateStyle: "short",
+                    timeStyle: "short",
+                    timeZone,
+                  }),
+                })}
+              </p>
+            )}
           </div>
         ),
       },
@@ -616,27 +603,48 @@ function TeacherTaskSubmissions({
               cell: ({ row }: { row: { original: SubmissionRow } }) => {
                 const { grade, studentId, studentName, submissionRevision } =
                   row.original;
-                if (quiz)
+                if (quiz) {
+                  const current = grade?.draft ?? grade?.published;
+                  if (!current || !grade?.grading) return t("pending");
+                  const previous = grade.published;
                   return (
-                    <div className="flex flex-wrap items-center gap-2">
-                      {grade?.published && grade.grading ? (
+                    <div className="flex flex-col items-start gap-0.5 whitespace-normal">
+                      <div className="flex flex-wrap items-center gap-x-2">
                         <GradeValue
-                          points={grade.published.points}
+                          points={current.points}
                           grading={grade.grading}
                         />
-                      ) : (
-                        "—"
-                      )}
-                      {grade?.published && grade.availableAt !== undefined && (
-                        <Badge variant="outline">
+                        {grade.draft && (
+                          <span className="text-xs font-medium text-warning-foreground">
+                            {quizT("privateDraft")}
+                          </span>
+                        )}
+                      </div>
+                      {isQuizGradeScheduled(grade) && (
+                        <span className="text-xs text-muted-foreground">
                           {quizT("gradeScheduled")}
-                        </Badge>
+                        </span>
                       )}
-                      {grade?.draft && (
-                        <Badge variant="outline">{quizT("privateDraft")}</Badge>
+                      {previous && previous.points !== current.points && (
+                        <span className="text-xs text-muted-foreground">
+                          {quizT(
+                            grade.availableAt !== undefined
+                              ? "preparedGrade"
+                              : "gradePublished",
+                          )}
+                          {" · "}
+                          {format.number(
+                            gradeToScale(previous.points, grade.grading),
+                            {
+                              maximumFractionDigits:
+                                grade.grading.decimalPlaces,
+                            },
+                          )}
+                        </span>
                       )}
                     </div>
                   );
+                }
                 return grade?.grading && selectedStudent !== studentId ? (
                   <GradeEditor
                     key={`${taskId}:${studentId}`}
@@ -665,7 +673,8 @@ function TeacherTaskSubmissions({
               variant="outline"
               className="min-h-11"
               disabled={
-                (quiz || !canGrade) && row.original.submittedAt === undefined
+                (!canGrade || (quiz && !individualAccess)) &&
+                row.original.submittedAt === undefined
               }
               onClick={() => selectStudent(row.original.studentId)}
             >
@@ -685,6 +694,7 @@ function TeacherTaskSubmissions({
       gradingT,
       taskId,
       selectedStudent,
+      individualAccess,
       quiz,
       quizT,
     ],
@@ -694,19 +704,31 @@ function TeacherTaskSubmissions({
     <section ref={submissionsRef} className="space-y-3 border-t pt-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="font-semibold">{t("submissions")}</h4>
-        {canGrade && (!quiz || hasPublishableDrafts || publishingAll) && (
-          <Button
-            type="button"
-            size="sm"
-            disabled={!canPublishAll}
-            onClick={() => void publishAllGrades()}
-          >
-            {publishingAll && <Spinner aria-hidden="true" />}
-            {publicationScheduled
-              ? quizT("publishAllAtClose")
-              : gradingT("publishAll")}
-          </Button>
+        {individualAccess && (
+          <CourseQuizAccessButton taskId={taskId} timeZone={timeZone} />
         )}
+        {canGrade &&
+          cutPublished &&
+          results.some(({ grade }) => grade?.draft) && (
+            <p className="text-xs text-muted-foreground">
+              {gradingT("cutUpdateHint")}
+            </p>
+          )}
+        {canGrade &&
+          !cutPublished &&
+          (!quiz || hasPublishableDrafts || publishingAll) && (
+            <Button
+              type="button"
+              size="sm"
+              disabled={!canPublishAll}
+              onClick={() => void publishAllGrades()}
+            >
+              {publishingAll && <Spinner aria-hidden="true" />}
+              {publicationScheduled
+                ? quizT("publishAllAtClose")
+                : gradingT("publishAll")}
+            </Button>
+          )}
       </div>
       {status === "LoadingFirstPage" ? (
         <Skeleton className="h-56 w-full" />
@@ -723,26 +745,30 @@ function TeacherTaskSubmissions({
           {t("loadMore")}
         </Button>
       )}
-      {selectedStudent &&
-        (quiz ? (
-          <CourseQuizTeacherReview
-            key={selectedStudent}
-            taskId={taskId}
-            studentId={selectedStudent}
-            timeZone={timeZone}
-            onClose={() => selectStudent()}
-          />
-        ) : (
-          <TeacherSubmissionReview
-            key={selectedStudent}
-            taskId={taskId}
-            studentId={selectedStudent}
-            timeZone={timeZone}
-            canGrade={canGrade}
-            onClose={() => selectStudent()}
-          />
-        ))}
+      {selectedStudent && (
+        <CourseTaskTeacherReview
+          key={selectedStudent}
+          taskId={taskId}
+          studentId={selectedStudent}
+          timeZone={timeZone}
+          canGrade={canGrade}
+          quiz={quiz}
+          onClose={() => selectStudent()}
+        />
+      )}
     </section>
+  );
+}
+
+export function CourseTaskTeacherReview({
+  quiz = false,
+  canGrade,
+  ...props
+}: ComponentProps<typeof TeacherSubmissionReview> & { quiz?: boolean }) {
+  return quiz ? (
+    <CourseQuizTeacherReview {...props} />
+  ) : (
+    <TeacherSubmissionReview {...props} canGrade={canGrade} />
   );
 }
 

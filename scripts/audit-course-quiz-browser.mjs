@@ -1483,7 +1483,7 @@ async function auditReview() {
     "individual confirmation keeps grades and comments private until closing",
     async () => {
       await publish().click();
-      await expect(publish()).toBeDisabled();
+      await expect(publish()).toHaveCount(0);
       await expect
         .poll(
           async () =>
@@ -1527,7 +1527,7 @@ async function auditReview() {
       await expect(input).toHaveValue("2.5");
       await expect(publish()).toBeEnabled();
       await input.fill("2");
-      await expect(publish()).toBeDisabled();
+      await expect(publish()).toHaveCount(0);
     },
   );
   await check(
@@ -1717,8 +1717,9 @@ async function auditReview() {
         student.page.getByText("75 / 100", { exact: true }),
       ).toHaveCount(0);
       await expect(
-        panel().getByText("Publicación programada", { exact: true }),
+        panel().getByText(/^Publicación programada para el /),
       ).toBeVisible();
+      await expect(publish()).toHaveCount(0);
       await teacher.client.mutation(api.courseTasks.update, {
         taskId: openId,
         dueAt: Date.now() + 3000,

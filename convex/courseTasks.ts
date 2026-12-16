@@ -1,5 +1,8 @@
 import { isCourseTeacher } from "./model/courseAssignments";
-import { MAX_QUIZ_QUESTIONS } from "../lib/course-quizzes";
+import {
+  MAX_QUIZ_QUESTIONS,
+  quizTaskForRecipient,
+} from "../lib/course-quizzes";
 import {
   paginationOptsValidator,
   paginationResultValidator,
@@ -54,6 +57,11 @@ import {
   gradingCategoryValidator,
   resolveTaskGradingCategory,
 } from "./model/gradingWeights";
+import {
+  resolveTaskAcademicPeriodGroup,
+  taskAcademicPeriodGroupFields,
+  taskAcademicPeriodGroupSelectionValidator,
+} from "./model/academicPeriodGroups";
 
 const taskValidator = v.object({
   _id: v.id("courseTasks"),
@@ -67,6 +75,7 @@ const taskValidator = v.object({
   description: v.optional(v.string()),
   grading: v.optional(gradingConfigurationValidator),
   gradingCategory: v.optional(gradingCategoryValidator),
+  ...taskAcademicPeriodGroupFields,
   availableAt: v.optional(v.number()),
   availabilitySortAt: v.optional(v.number()),
   releasedAt: v.optional(v.number()),
@@ -299,6 +308,7 @@ export const create = mutation({
     draft: v.optional(v.boolean()),
     grading: v.optional(v.union(v.null(), v.object({ maxPoints: v.number() }))),
     gradingCategory: v.optional(gradingCategoryValidator),
+    academicPeriodGroup: v.optional(taskAcademicPeriodGroupSelectionValidator),
   },
   returns: v.id("courseTasks"),
   handler: async (ctx, args) => {
@@ -329,6 +339,12 @@ export const create = mutation({
       requireFutureDue: true,
     });
 
+    const academicPeriodGroup = await resolveTaskAcademicPeriodGroup(
+      ctx,
+      course,
+      grading !== undefined,
+      args.academicPeriodGroup,
+    );
     const taskId = await ctx.db.insert("courseTasks", {
       classId: course._id,
       createdBy: user._id,
@@ -337,6 +353,7 @@ export const create = mutation({
       description,
       grading,
       gradingCategory,
+      academicPeriodGroup,
       availableAt: args.availableAt,
       availabilitySortAt:
         !args.draft && args.availableAt !== undefined && args.availableAt > now
@@ -382,6 +399,7 @@ export const update = mutation({
     expectedUpdatedAt: v.optional(v.number()),
     grading: v.optional(v.union(v.null(), v.object({ maxPoints: v.number() }))),
     gradingCategory: v.optional(v.union(gradingCategoryValidator, v.null())),
+    academicPeriodGroup: v.optional(taskAcademicPeriodGroupSelectionValidator),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -391,6 +409,11 @@ export const update = mutation({
     const course = await requireTaskManager(ctx, task.classId, user._id);
     const now = Date.now();
     const courseEndAt = await requireOpenCourse(ctx, course, now);
+    if (
+      args.academicPeriodGroup !== undefined &&
+      args.expectedUpdatedAt !== task.updatedAt
+    )
+      throw new ConvexError("TASK_PERIOD_GROUP_CHANGED");
     if (
       args.gradingCategory !== undefined &&
       args.expectedUpdatedAt !== task.updatedAt
@@ -482,6 +505,13 @@ export const update = mutation({
       grading !== undefined,
       task,
     );
+    const academicPeriodGroup = await resolveTaskAcademicPeriodGroup(
+      ctx,
+      course,
+      grading !== undefined,
+      args.academicPeriodGroup,
+      task,
+    );
     const updatedAt = Math.max(now, task.updatedAt + 1);
     const updatedTask = {
       ...task,
@@ -501,6 +531,7 @@ export const update = mutation({
         : task.quiz,
       grading,
       gradingCategory,
+      academicPeriodGroup,
       title,
       description,
       availableAt,
@@ -523,6 +554,7 @@ export const update = mutation({
       quiz: updatedTask.quiz,
       grading,
       gradingCategory,
+      academicPeriodGroup,
       title,
       description,
       availableAt,
@@ -610,6 +642,12 @@ export const publish = mutation({
     const now = Date.now();
     const courseEndAt = await requireOpenCourse(ctx, course, now);
     if (!task.isDraft) throw new ConvexError("TASK_ALREADY_PUBLISHED");
+    await resolveTaskAcademicPeriodGroup(
+      ctx,
+      course,
+      task.grading !== undefined,
+      task.academicPeriodGroup,
+    );
     validateTaskDates({
       availableAt: task.availableAt,
       dueAt: task.dueAt,
@@ -751,6 +789,10 @@ export const get = query({
     if (!task) return null;
     const access = await getCourseTaskAccess(ctx, task, user._id);
     if (access.kind === "none") throw new ConvexError("PERMISSION_DENIED");
+    const viewTask = quizTaskForRecipient(
+      task,
+      access.kind === "student" ? access.recipient : undefined,
+    );
     if (
       task.kind === "quiz" &&
       task.quiz &&
@@ -761,11 +803,11 @@ export const get = query({
         .withIndex("by_taskId_and_order", (q) => q.eq("taskId", taskId))
         .take(MAX_QUIZ_QUESTIONS);
       return {
-        ...task,
-        quiz: { ...task.quiz, questionCount: questions.length },
+        ...viewTask,
+        quiz: { ...viewTask.quiz!, questionCount: questions.length },
       };
     }
-    return task;
+    return viewTask;
   },
 });
 
@@ -788,6 +830,7 @@ export const getStatus = query({
       access.course,
       task,
       now,
+      access.kind === "student" ? access.recipient : undefined,
     );
     let canSubmit = access.kind === "student" && submissionsOpen;
     if (task.kind === "quiz" && access.kind === "student") {
@@ -865,12 +908,36 @@ export const listMyPending = query({
       )
       .order("desc")
       .take(PENDING_RECIPIENTS_PER_CLASS_LIMIT);
-    const recipients = [
-      ...recipientGroups.flat(),
-      ...legacyRecipients.filter(
-        (recipient) => recipient.submittedAt === undefined,
+    const exceptions = await Promise.all(
+      [...allowedClassIds].map((classId) =>
+        ctx.db
+          .query("courseTaskRecipients")
+          .withIndex(
+            "by_studentId_and_classId_and_quizAccess_state_and_submittedAt",
+            (q) =>
+              q
+                .eq("studentId", targetStudentId)
+                .eq("classId", classId)
+                .eq("quizAccess.state", "open")
+                .eq("submittedAt", undefined),
+          )
+          .take(PENDING_RECIPIENTS_PER_CLASS_LIMIT),
       ),
+    );
+    const recipients = [
+      ...new Map(
+        [
+          ...recipientGroups.flat(),
+          ...exceptions.flat(),
+          ...legacyRecipients.filter(
+            (recipient) => recipient.submittedAt === undefined,
+          ),
+        ].map((recipient) => [recipient.taskId, recipient]),
+      ).values(),
     ];
+    const recipientByTask = new Map(
+      recipients.map((recipient) => [recipient.taskId, recipient]),
+    );
     const tasks = await Promise.all(
       recipients.map((recipient) =>
         ctx.db.get("courseTasks", recipient.taskId),
@@ -906,10 +973,11 @@ export const listMyPending = query({
     );
     const pending = await Promise.all(
       relevantTasks.map(async (task) => {
+        const recipient = recipientByTask.get(task._id)!;
         const entry = accessibleCourses.get(task.classId);
         if (
           !entry ||
-          !(await canSubmitCourseTask(ctx, entry.course, task, now))
+          !(await canSubmitCourseTask(ctx, entry.course, task, now, recipient))
         )
           return null;
         return {
@@ -918,7 +986,7 @@ export const listMyPending = query({
           className: entry.course.name,
           title: task.title,
           description: task.description,
-          dueAt: task.dueAt,
+          dueAt: quizTaskForRecipient(task, recipient).dueAt,
           timeZone: entry.timeZone,
         };
       }),
@@ -963,13 +1031,13 @@ async function toStudentTaskSummary(
   return {
     taskId: task._id,
     title: task.title,
-    dueAt: task.dueAt,
+    dueAt: quizTaskForRecipient(task, recipient).dueAt,
     submittedAt: recipient.submittedAt,
     submittedLate: recipient.submittedLate,
     status:
       recipient.submittedAt !== undefined
         ? ("submitted" as const)
-        : (await canSubmitCourseTask(ctx, course, task, now))
+        : (await canSubmitCourseTask(ctx, course, task, now, recipient))
           ? ("pending" as const)
           : ("closed" as const),
   };
@@ -1131,7 +1199,7 @@ export const listForClass = query({
               q.eq("taskId", task._id).eq("studentId", user._id),
             )
             .unique();
-          return recipient ? task : null;
+          return recipient ? quizTaskForRecipient(task, recipient) : null;
         }),
       );
       return { ...result, page: page.filter((task) => task !== null) };
@@ -1145,9 +1213,10 @@ export const listForClass = query({
       .order("desc")
       .paginate(args.paginationOpts);
     const page = await Promise.all(
-      result.page.map((recipient) =>
-        ctx.db.get("courseTasks", recipient.taskId),
-      ),
+      result.page.map(async (recipient) => {
+        const task = await ctx.db.get("courseTasks", recipient.taskId);
+        return task ? quizTaskForRecipient(task, recipient) : null;
+      }),
     );
     return { ...result, page: page.filter((task) => task !== null) };
   },

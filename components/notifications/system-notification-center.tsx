@@ -62,7 +62,8 @@ function getNotificationTone(notification: SystemNotification) {
   if (notification.kind === "recording_available") return "success";
   if (
     notification.kind === "course_task" ||
-    notification.kind === "course_task_reminder"
+    notification.kind === "course_task_reminder" ||
+    notification.kind === "course_quiz_access"
   )
     return "primary";
   if (notification.kind === "announcement") return "primary";
@@ -88,7 +89,9 @@ function NotificationIcon({ kind }: Pick<SystemNotification, "kind">) {
       />
     );
   const Icon =
-    kind === "survey_invitation"
+    kind === "survey_invitation" ||
+    kind === "gradebook_published" ||
+    kind === "gradebook_final_published"
       ? ClipboardList
       : kind === "class_starting_soon"
         ? AlarmClock
@@ -113,6 +116,11 @@ function NotificationIcon({ kind }: Pick<SystemNotification, "kind">) {
 }
 
 function getTranslationKey(notification: SystemNotification) {
+  if (
+    notification.kind === "gradebook_published" &&
+    !notification.gradebookGroupId
+  )
+    return "gradebook_final_published";
   if (notification.kind === "event_schedule")
     return notification.action === "removed"
       ? "eventDateCancelled"
@@ -165,6 +173,7 @@ function NotificationItem({
   const organizationName =
     notification.campusName ?? notification.schoolName ?? "";
   const bodyValues = {
+    groupName: notification.gradebookGroupName ?? "",
     count: notification.chatMessageCount ?? 0,
     className: notification.className ?? t("fallbackClassName"),
     eventTitle: notification.eventTitle ?? t("fallbackEventTitle"),
@@ -181,7 +190,8 @@ function NotificationItem({
   const isCourseEvent = Boolean(notification.messageId);
   const isActivity =
     notification.kind === "course_task" ||
-    notification.kind === "course_task_reminder";
+    notification.kind === "course_task_reminder" ||
+    notification.kind === "course_quiz_access";
 
   return (
     <button
@@ -219,19 +229,21 @@ function NotificationItem({
             isUnread ? "font-semibold" : "font-normal",
           )}
         >
-          {isActivity
-            ? activityT(
-                getCourseActivityEventKey(
-                  notification.taskKind,
-                  notification.kind === "course_task_reminder"
-                    ? "course_task_reminder"
-                    : "course_task",
-                ),
-              )
-            : notification.kind === "announcement" &&
-                notification.announcementTitle
-              ? notification.announcementTitle
-              : t(`items.${translationKey}.title`)}
+          {notification.kind === "course_quiz_access"
+            ? t("items.course_quiz_access.title")
+            : isActivity
+              ? activityT(
+                  getCourseActivityEventKey(
+                    notification.taskKind,
+                    notification.kind === "course_task_reminder"
+                      ? "course_task_reminder"
+                      : "course_task",
+                  ),
+                )
+              : notification.kind === "announcement" &&
+                  notification.announcementTitle
+                ? notification.announcementTitle
+                : t(`items.${translationKey}.title`)}
           {isUnread && <span className="sr-only"> {t("unread")}</span>}
         </span>
         {isActivity ? (

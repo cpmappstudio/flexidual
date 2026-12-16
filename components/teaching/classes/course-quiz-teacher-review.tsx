@@ -37,10 +37,11 @@ import {
 } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { isValidPoints, sameGradingConfiguration } from "@/lib/grading";
-import { sumQuizPoints } from "@/lib/course-quizzes";
+import { isQuizGradeScheduled, sumQuizPoints } from "@/lib/course-quizzes";
 import { cn } from "@/lib/utils";
 import type { QuizReview } from "./course-quiz-review-question";
 import { CourseQuizTeacherQuestions } from "./course-quiz-teacher-questions";
+import { CourseQuizAccessDialog } from "./course-quiz-access-dialog";
 import { GradeValue } from "./course-task-grade";
 
 type ReviewChanges = {
@@ -120,9 +121,14 @@ export function CourseQuizTeacherReview({
               <Skeleton className="h-40 w-full" />
             </div>
           ) : submission.submittedAt === undefined ? (
-            <p className="p-5 text-sm text-muted-foreground">
-              {t("reviewAfterSubmission")}
-            </p>
+            <UnsubmittedQuiz
+              taskId={taskId}
+              studentId={studentId}
+              studentName={submission.studentName}
+              timeZone={timeZone}
+              busy={busy}
+              setBusy={setBusy}
+            />
           ) : (
             <QuizReviewLoader
               taskId={taskId}
@@ -151,6 +157,97 @@ export function CourseQuizTeacherReview({
         </AlertDialogContent>
       </AlertDialog>
     </>
+  );
+}
+
+function UnsubmittedQuiz({
+  taskId,
+  studentId,
+  studentName,
+  timeZone,
+  busy,
+  setBusy,
+}: Omit<Props, "onClose"> & {
+  studentName: string;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
+}) {
+  const t = useTranslations("courseQuizzes");
+  const grading = useTranslations("grading");
+  const grade = useQuery(api.courseTaskGrades.get, { taskId, studentId });
+  const saveZero = useMutation(api.courseTaskGrades.saveMissedQuizZero);
+  const publish = useMutation(api.courseTaskGrades.publish);
+  const [accessOpen, setAccessOpen] = useState(false);
+  if (!grade) return <Skeleton className="m-5 h-20" />;
+  const result = grade.draft ?? grade.published;
+  if (!grade.grading || (!grade.missedQuiz && result?.source !== "no_attempt"))
+    return (
+      <p className="p-5 text-sm text-muted-foreground">
+        {t("reviewAfterSubmission")}
+      </p>
+    );
+
+  async function recordZero() {
+    if (busy || !grade?.grading) return;
+    setBusy(true);
+    try {
+      const write = grade.draft ? publish : saveZero;
+      await write({
+        taskId,
+        studentId,
+        expectedGrading: grade.grading,
+        expectedVersion: grade.version,
+        expectedSubmissionRevision: 0,
+        operationId: crypto.randomUUID(),
+      });
+    } catch {
+      toast.error(grading("saveError"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="space-y-4 p-5">
+      <p className="text-sm">
+        {t("missed")} {grade.missedQuiz?.canGrant && t("zeroAccessHint")}
+      </p>
+      {result && (
+        <div className="flex items-center gap-2">
+          <GradeValue points={result.points} grading={grade.grading} />
+          <span className="text-sm">
+            {grade.draft ? t("privateDraft") : grading("published")}
+          </span>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {grade.missedQuiz?.canGrant && (
+          <Button disabled={busy} onClick={() => setAccessOpen(true)}>
+            {t("access.action")}
+          </Button>
+        )}
+        {grade.missedQuiz && (
+          <Button disabled={busy} variant="outline" onClick={recordZero}>
+            {t("gradeZero")}
+          </Button>
+        )}
+        {grade.draft &&
+          (grade.cutPublished ? (
+            <p className="text-sm">{grading("cutUpdateHint")}</p>
+          ) : (
+            <Button disabled={busy} onClick={recordZero}>
+              {grading("publish")}
+            </Button>
+          ))}
+      </div>
+      {accessOpen && (
+        <CourseQuizAccessDialog
+          taskId={taskId}
+          student={{ id: studentId, name: studentName }}
+          timeZone={timeZone}
+          onClose={() => setAccessOpen(false)}
+        />
+      )}
+    </div>
   );
 }
 
@@ -205,7 +302,7 @@ export function QuizReviewEditor({
   const inFlight = useRef(false);
   const [pendingVersion, setPendingVersion] = useState(0);
   const [saveFailed, setSaveFailed] = useState(false);
-  const publishOperation = useRef<{ version: number; id: string } | undefined>(
+  const saveOperation = useRef<{ version: number; id: string } | undefined>(
     undefined,
   );
   const commentId = useId();
@@ -275,16 +372,29 @@ export function QuizReviewEditor({
     (contextChanged || (draft.version !== review.version && !recovered));
   const waiting =
     review.version < pendingVersion || grade.version !== review.version;
-  const canPublish =
+  const canSubmit =
     !busy &&
     !waiting &&
     !stale &&
     !incomplete &&
     valid &&
     (hasChanges ||
-      grade.draft?.submissionRevision === review.submissionRevision ||
-      !grade.published);
+      (!grade.draft && !grade.published) ||
+      (!grade.cutPublished &&
+        (grade.draft?.submissionRevision === review.submissionRevision ||
+          !grade.published)));
   const pending = busy || waiting || stale || hasChanges;
+  const closingDate =
+    grade.availableAt !== undefined
+      ? format.dateTime(grade.availableAt, {
+          dateStyle: "medium",
+          timeStyle: "short",
+          timeZone,
+        })
+      : undefined;
+  const publishAtClose = closingDate !== undefined;
+  const scheduledDate =
+    isQuizGradeScheduled(grade) && !hasChanges ? closingDate : undefined;
   useEffect(() => {
     onPendingChange(pending);
   }, [pending, onPendingChange]);
@@ -319,7 +429,7 @@ export function QuizReviewEditor({
 
   function edit(patch: Partial<Pick<ReviewChanges, "scores" | "comment">>) {
     setSaveFailed(false);
-    publishOperation.current = undefined;
+    saveOperation.current = undefined;
     setDraft({
       scores,
       comment,
@@ -332,19 +442,19 @@ export function QuizReviewEditor({
     });
   }
 
-  async function publishReview() {
-    if (inFlight.current || !canPublish) return;
+  async function submitReview() {
+    if (inFlight.current || !canSubmit) return;
     inFlight.current = true;
     setBusy(true);
     onBusyChange(true);
     try {
       const localOperationId = draft?.operationId;
-      if (publishOperation.current?.version !== review.version)
-        publishOperation.current = {
+      if (saveOperation.current?.version !== review.version)
+        saveOperation.current = {
           version: review.version,
           id: crypto.randomUUID(),
         };
-      const operationId = publishOperation.current.id;
+      const operationId = saveOperation.current.id;
       const version = await saveReview({
         taskId,
         studentId,
@@ -355,17 +465,14 @@ export function QuizReviewEditor({
           draft?.submissionRevision ?? review.submissionRevision,
         expectedGrading: draft?.grading ?? review.grading,
         operationId,
-        publish: true,
+        publish: !grade.cutPublished,
       });
       setDraft((current) =>
         current?.operationId === localOperationId ? undefined : current,
       );
       setSaveFailed(false);
-      toast.success(
-        grade.availableAt !== undefined
-          ? t("review.scheduled")
-          : gradingT("published"),
-      );
+      if (!grade.cutPublished && !publishAtClose)
+        toast.success(gradingT("published"));
       setPendingVersion(version);
     } catch {
       setSaveFailed(true);
@@ -382,7 +489,7 @@ export function QuizReviewEditor({
       data-pending-quiz-review={pending ? taskId : undefined}
       onSubmit={(event) => {
         event.preventDefault();
-        void publishReview();
+        void submitReview();
       }}
     >
       <div
@@ -395,11 +502,7 @@ export function QuizReviewEditor({
           (!valid || incomplete > 0 || grade.published.points !== total) && (
             <div className="flex flex-wrap items-center gap-2 pt-3 text-sm">
               <span>
-                {t(
-                  grade.availableAt !== undefined
-                    ? "preparedGrade"
-                    : "publishedGrade",
-                )}
+                {t(publishAtClose ? "preparedGrade" : "publishedGrade")}
               </span>
               <GradeValue
                 points={grade.published.points}
@@ -470,43 +573,35 @@ export function QuizReviewEditor({
             </span>
           )}
           <span className="text-xs text-muted-foreground">
-            {t(
-              hasChanges
-                ? "reviewUnsaved"
-                : grade.draft
-                  ? "reviewAwaitingPublication"
-                  : grade.published
-                    ? grade.availableAt !== undefined
-                      ? "review.scheduled"
-                      : "gradePublished"
-                    : "reviewNotSaved",
-            )}
+            {scheduledDate
+              ? t("review.scheduled", { date: scheduledDate })
+              : t(
+                  hasChanges
+                    ? "reviewUnsaved"
+                    : grade.draft
+                      ? "privateDraft"
+                      : grade.published
+                        ? "gradePublished"
+                        : "reviewNotSaved",
+                )}
           </span>
         </div>
         {(waiting ||
           hasChanges ||
           incomplete ||
-          canPublish ||
-          grade.availableAt !== undefined) && (
+          (grade.cutPublished
+            ? !!grade.draft
+            : canSubmit || (publishAtClose && !scheduledDate))) && (
           <p className="text-xs text-muted-foreground">
             {waiting
               ? t("reviewUpdating")
               : incomplete
                 ? t("partialReviewHint")
-                : grade.availableAt !== undefined
-                  ? t(
-                      grade.published && !grade.draft && !hasChanges
-                        ? "gradeAvailableAt"
-                        : "publishAtCloseHint",
-                      {
-                        date: format.dateTime(grade.availableAt, {
-                          dateStyle: "medium",
-                          timeStyle: "short",
-                          timeZone,
-                        }),
-                      },
-                    )
-                  : t("publishNowHint")}
+                : grade.cutPublished
+                  ? gradingT("cutUpdateHint")
+                  : publishAtClose
+                    ? t("publishAtCloseHint", { date: closingDate })
+                    : t("publishNowHint")}
           </p>
         )}
         {stale || saveFailed ? (
@@ -516,7 +611,9 @@ export function QuizReviewEditor({
                 ? contextChanged
                   ? "reviewContextChanged"
                   : "reviewChanged"
-                : "reviewPublishError",
+                : grade.cutPublished
+                  ? "saveError"
+                  : "reviewPublishError",
             )}
           </p>
         ) : null}
@@ -548,14 +645,18 @@ export function QuizReviewEditor({
             )}
           </div>
         )}
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button type="submit" disabled={!canPublish}>
-            {busy && <Spinner aria-hidden="true" />}
-            {grade.availableAt !== undefined
-              ? t("publishAtClose")
-              : gradingT("publish")}
-          </Button>
-        </div>
+        {!scheduledDate && (
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="submit" disabled={!canSubmit}>
+              {busy && <Spinner aria-hidden="true" />}
+              {grade.cutPublished
+                ? t("save")
+                : publishAtClose
+                  ? t("publishAtClose")
+                  : gradingT("publish")}
+            </Button>
+          </div>
+        )}
       </div>
     </form>
   );
