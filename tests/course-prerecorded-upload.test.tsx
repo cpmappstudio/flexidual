@@ -447,6 +447,28 @@ test("removing enrollment hides an open student's gradebook", () => {
   ).toBeNull();
 });
 
+test.each(["teacher", "admin", "student"])(
+  "production hides the gradebook and ignores direct links for %s",
+  (role) => {
+    vi.stubEnv("NEXT_PUBLIC_VERCEL_ENV", "production");
+    try {
+      state.userId = role;
+      state.canManageCampus = role === "admin";
+      state.students = ["student"];
+      state.search = "tab=gradebook&group=first";
+      render(<ClassDetailPage />);
+      expect(screen.queryByRole("tab", { name: "gradebook.tab" })).toBeNull();
+      expect(screen.getByRole("tab", { selected: true }).textContent).toContain(
+        "schedule.sessions",
+      );
+      expect(screen.getByRole("tab", { name: "courseTasks.tab" })).toBeTruthy();
+      expect(state.gradebookQueries).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
+
 test("publication notification links open the student gradebook directly", () => {
   state.userId = "student";
   state.students = ["student"];

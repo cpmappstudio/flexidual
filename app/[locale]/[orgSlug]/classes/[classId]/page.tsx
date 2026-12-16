@@ -112,6 +112,10 @@ export default function ClassDetailPage() {
     : currentUser && classData?.students?.includes(currentUser._id)
       ? "student"
       : null;
+  const showGradebook =
+    gradebookView !== null &&
+    (process.env.NEXT_PUBLIC_VERCEL_ENV ?? process.env.NODE_ENV) !==
+      "production";
   const pendingTaskResult = useQuery(api.courseTasks.listMyPending, {
     classIds: [classId],
     now: queryNow,
@@ -144,7 +148,8 @@ export default function ClassDetailPage() {
   );
   const lessons = curriculumProgress?.lessons ?? [];
 
-  const gradebookLink = searchParams.get("tab") === "gradebook";
+  const gradebookLink =
+    showGradebook && searchParams.get("tab") === "gradebook";
   const [previousGradebookLink, setPreviousGradebookLink] = useState(false);
   if (gradebookLink !== previousGradebookLink) {
     setPreviousGradebookLink(gradebookLink);
@@ -454,7 +459,7 @@ export default function ClassDetailPage() {
                     </>
                   )}
                 </TabsTrigger>
-                {gradebookView && (
+                {showGradebook && (
                   <TabsTrigger
                     value="gradebook"
                     className={classTabTriggerClassName}
@@ -618,7 +623,7 @@ export default function ClassDetailPage() {
               />
             </TabsContent>
 
-            {gradebookView && (
+            {showGradebook && (
               <TabsContent value="gradebook" className="mt-0">
                 {gradebookView === "teacher" ? (
                   <CourseGradebook
