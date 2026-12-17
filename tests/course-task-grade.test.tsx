@@ -117,7 +117,7 @@ test("teachers can save but cannot publish an assignment correction outside the 
   ).toBeNull();
   expect(screen.queryByRole("button", { name: "publish" })).toBeNull();
   fireEvent.change(screen.getByLabelText("points"), {
-    target: { value: "16" },
+    target: { value: "80" },
   });
   expect(screen.getByText("cutUpdateHint")).toBeTruthy();
   fireEvent.blur(screen.getByLabelText("points"));
@@ -138,7 +138,7 @@ test("zero is valid; blur saves it privately without a save button", async () =>
   fireEvent.blur(screen.getByLabelText("points"));
   await waitFor(() => expect(saveDraft).toHaveBeenCalledOnce());
   expect(saveDraft.mock.calls[0][0]).toMatchObject({
-    points: 0,
+    institutionalPoints: 0,
     expectedVersion: 0,
     expectedSubmissionRevision: 0,
     expectedGrading: { maxPoints: 20, scaleMax: 100, decimalPlaces: 2 },
@@ -155,13 +155,13 @@ test("a burst of edits autosaves only the last value and never publishes", async
     const input = screen.getByLabelText("points");
     fireEvent.change(input, { target: { value: "8" } });
     await act(async () => vi.advanceTimersByTimeAsync(500));
-    fireEvent.change(input, { target: { value: "17" } });
+    fireEvent.change(input, { target: { value: "85" } });
     await act(async () => vi.advanceTimersByTimeAsync(500));
     expect(saveDraft).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTimeAsync(250));
     expect(saveDraft).toHaveBeenCalledOnce();
     expect(saveDraft).toHaveBeenCalledWith(
-      expect.objectContaining({ points: 17 }),
+      expect.objectContaining({ institutionalPoints: 85 }),
     );
     expect(publish).not.toHaveBeenCalled();
   } finally {
@@ -185,8 +185,8 @@ test("students see the published value, never the private draft or editing actio
     updatedAt: 2,
   };
   const view = render(<CourseTaskGrade taskId={taskId} timeZone="UTC" />);
-  expect(screen.getByText("10 / 20", { exact: true })).toBeTruthy();
-  expect(screen.queryByText(/50 \/ 100/)).toBeNull();
+  expect(screen.getByText("50 / 100", { exact: true })).toBeTruthy();
+  expect(screen.queryByText(/10 \/ 20/)).toBeNull();
   expect(screen.getByText("Published comment")).toBeTruthy();
   expect(screen.queryByText("Private comment")).toBeNull();
   expect(screen.queryByText("passed")).toBeNull();
@@ -199,12 +199,15 @@ test("students see the published value, never the private draft or editing actio
     institutionalPoints: 85.17,
   };
   view.rerender(<CourseTaskGrade taskId={taskId} timeZone="UTC" />);
-  expect(screen.getByText("17.034 / 20", { exact: true })).toBeTruthy();
+  expect(screen.getByText("85.17 / 100", { exact: true })).toBeTruthy();
 });
 
-test.each([0, 1e-10])(
+test.each([
+  [0, 0],
+  [1e-10, 100],
+])(
   "students can read a historical sub-unit maximum with score %s",
-  (points) => {
+  (points, expected) => {
     state.grade.grading.maxPoints = 1e-10;
     state.grade.published = {
       points,
@@ -213,7 +216,7 @@ test.each([0, 1e-10])(
       updatedAt: 1,
     };
     render(<CourseTaskGrade taskId={taskId} timeZone="UTC" />);
-    expect(screen.getByText(`${points} / 1e-10`, { exact: true })).toBeTruthy();
+    expect(screen.getByText(`${expected} / 100`, { exact: true })).toBeTruthy();
     expect(saveDraft).not.toHaveBeenCalled();
     expect(publish).not.toHaveBeenCalled();
   },
@@ -292,7 +295,7 @@ test.each(["Feedback", ""])(
   },
 );
 
-test("teacher edits on the activity scale without rewriting the old score when only the comment changes", async () => {
+test("teacher edits on the institutional scale without rewriting the old score when only the comment changes", async () => {
   state.grade.grading.scaleMax = 10;
   state.grade.grading.decimalPlaces = 1;
   state.grade.grading.passingPercentage = 70;
@@ -304,8 +307,8 @@ test("teacher edits on the activity scale without rewriting the old score when o
   };
   render(<CourseTaskGrade {...props} />);
   const input = screen.getByLabelText<HTMLInputElement>("points");
-  expect(input.max).toBe("20");
-  expect(input.value).toBe("13.9");
+  expect(input.max).toBe("10");
+  expect(input.value).toBe("7");
   expect(screen.queryByText("7 / 10")).toBeNull();
   expect(screen.getByText("failed")).toBeTruthy();
   fireEvent.change(screen.getByLabelText("comment"), {
@@ -413,7 +416,7 @@ test("a late save preserves a newer draft that can be kept and saved privately",
   );
   expect(saveDraft).toHaveBeenLastCalledWith(
     expect.objectContaining({
-      points: 16,
+      institutionalPoints: 16,
       comment: "New private comment",
       expectedVersion: 1,
       expectedSubmissionRevision: 0,
@@ -427,7 +430,7 @@ test("opening another grading view during a save accepts the matching server con
   saveDraft.mockReturnValueOnce(response.promise);
   const first = render(<CourseTaskGrade {...props} />);
   const input = screen.getByLabelText("points");
-  fireEvent.change(input, { target: { value: "17" } });
+  fireEvent.change(input, { target: { value: "85" } });
   fireEvent.blur(input);
   first.unmount();
   const next = render(<CourseTaskGrade {...props} />);
@@ -442,7 +445,7 @@ test("opening another grading view during a save accepts the matching server con
   await act(async () => response.resolve(1));
   next.rerender(<CourseTaskGrade {...props} />);
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.getByLabelText<HTMLInputElement>("points").value).toBe("17");
+  expect(screen.getByLabelText<HTMLInputElement>("points").value).toBe("85");
   expect(
     screen.getByRole<HTMLButtonElement>("button", { name: "publish" }).disabled,
   ).toBe(false);
@@ -470,7 +473,7 @@ test("remote edits and new submissions cannot silently reuse an unsaved local gr
   expect(screen.getByLabelText<HTMLInputElement>("points").readOnly).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "loadCurrent" }));
   expect((screen.getByLabelText("points") as HTMLInputElement).value).toBe(
-    "15",
+    "75",
   );
   expect(saveDraft).not.toHaveBeenCalled();
 });
@@ -548,14 +551,25 @@ test("legacy drafts without a grading snapshot remain recoverable but require re
   expect(screen.getByLabelText<HTMLInputElement>("points").readOnly).toBe(true);
 });
 
-test.each([false, true])(
-  "recovered drafts require activity units (old institutional=%s)",
-  async (institutionalScale) => {
+test.each([
+  {
+    storedPoints: "17",
+    institutionalScale: undefined,
+    request: { points: 17 },
+  },
+  {
+    storedPoints: "85",
+    institutionalScale: true,
+    request: { institutionalPoints: 85 },
+  },
+])(
+  "reopens a local draft without changing its scale ($storedPoints)",
+  async ({ storedPoints, institutionalScale, request }) => {
     sessionStorage.setItem(
-      "flexidual:task-grade:teacher-1:" + taskId + ":" + studentId,
+      `flexidual:task-grade:teacher-1:${taskId}:${studentId}`,
       JSON.stringify({
-        points: institutionalScale ? "85" : "17",
-        institutionalScale: institutionalScale ? true : undefined,
+        points: storedPoints,
+        institutionalScale,
         comment: "Earlier draft",
         version: 0,
         submissionRevision: 0,
@@ -564,22 +578,16 @@ test.each([false, true])(
       }),
     );
     render(<CourseTaskGrade {...props} />);
-    expect(screen.getByLabelText<HTMLInputElement>("points").value).toBe(
-      institutionalScale ? "85" : "17",
+    expect(screen.getByLabelText<HTMLInputElement>("points").value).toBe("85");
+    await act(async () =>
+      fireEvent.submit(screen.getByLabelText("points").closest("form")!),
     );
-    fireEvent.submit(screen.getByLabelText("points").closest("form")!);
-    if (institutionalScale) {
-      expect(screen.getByRole("alert").textContent).toBe("stale");
-      expect(
-        screen.queryByRole("button", { name: "keepLocalDraft" }),
-      ).toBeNull();
-      expect(saveDraft).not.toHaveBeenCalled();
-    } else
-      await waitFor(() =>
-        expect(saveDraft).toHaveBeenCalledWith(
-          expect.objectContaining({ points: 17, operationId: "earlier-draft" }),
-        ),
-      );
+    expect(saveDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ...request,
+        operationId: "earlier-draft",
+      }),
+    );
   },
 );
 
@@ -620,9 +628,9 @@ test("history is fetched only when expanded and publishing requires a saved, cur
   expect(history).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "history" }));
   expect(history).toHaveBeenCalled();
-  expect(screen.getByText("18 / 20", { exact: true })).toBeTruthy();
-  expect(screen.getByText("10 / 20", { exact: true })).toBeTruthy();
-  expect(screen.getByLabelText<HTMLInputElement>("points").max).toBe("20");
+  expect(screen.getByText("90 / 100", { exact: true })).toBeTruthy();
+  expect(screen.getByText("50 / 100", { exact: true })).toBeTruthy();
+  expect(screen.getByLabelText<HTMLInputElement>("points").max).toBe("100");
   expect(screen.getByText("Latest publication")).toBeTruthy();
   expect(screen.getByText("First publication")).toBeTruthy();
   expect(consoleError).not.toHaveBeenCalled();
@@ -638,7 +646,7 @@ test("history is fetched only when expanded and publishing requires a saved, cur
 
 test("out-of-range and excessive-precision grades cannot be saved", () => {
   render(<CourseTaskGrade {...props} />);
-  for (const value of ["-1", "20.01", "1.234", ""]) {
+  for (const value of ["-1", "101", "1.234", ""]) {
     fireEvent.change(screen.getByLabelText("points"), { target: { value } });
     fireEvent.blur(screen.getByLabelText("points"));
     fireEvent.submit(screen.getByLabelText("points").closest("form")!);
@@ -656,8 +664,8 @@ test("reverting an assignment before autosave leaves no local publication blocke
   };
   const view = render(<CourseTaskGrade {...props} />);
   const input = screen.getByLabelText("points");
-  fireEvent.change(input, { target: { value: "18" } });
-  fireEvent.change(input, { target: { value: "16" } });
+  fireEvent.change(input, { target: { value: "90" } });
+  fireEvent.change(input, { target: { value: "80" } });
   fireEvent.blur(input);
   view.unmount();
   expect(saveDraft).not.toHaveBeenCalled();
@@ -666,38 +674,4 @@ test("reverting an assignment before autosave leaves no local publication blocke
       `flexidual:task-grade:teacher-1:${taskId}:${studentId}`,
     ),
   ).toBeNull();
-});
-
-test("CPCA assignments use their configured maximum in the input and write activity points", async () => {
-  state.grade.grading.maxPoints = 5;
-  render(<CourseTaskGrade {...props} />);
-  const input = screen.getByLabelText<HTMLInputElement>("points");
-  expect(input.max).toBe("5");
-  fireEvent.change(input, { target: { value: "5" } });
-  fireEvent.blur(input);
-  await waitFor(() => expect(saveDraft).toHaveBeenCalledOnce());
-  expect(saveDraft.mock.calls[0][0]).toMatchObject({
-    points: 5,
-    expectedGrading: { maxPoints: 5, scaleMax: 100 },
-  });
-  expect(saveDraft.mock.calls[0][0]).not.toHaveProperty("institutionalPoints");
-});
-test("a comment-only edit preserves the exact legacy institutional projection", async () => {
-  state.grade.published = {
-    points: 17.034,
-    institutionalPoints: 85.17,
-    authorId: "teacher-1",
-    submissionRevision: 0,
-    updatedAt: 1,
-  };
-  render(<CourseTaskGrade {...props} />);
-  fireEvent.change(screen.getByLabelText("comment"), {
-    target: { value: "Comment only" },
-  });
-  fireEvent.blur(screen.getByLabelText("comment"));
-  await waitFor(() => expect(saveDraft).toHaveBeenCalledOnce());
-  expect(saveDraft.mock.calls[0][0]).toMatchObject({
-    points: 17.034,
-    comment: "Comment only",
-  });
 });
