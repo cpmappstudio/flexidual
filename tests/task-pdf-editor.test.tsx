@@ -42,9 +42,13 @@ vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
     useQuery: (ref: Parameters<typeof getFunctionName>[0]) =>
-      getFunctionName(ref) === "courseTaskGrades:get" ? state.grade : state.latest,
+      getFunctionName(ref) === "courseTaskGrades:get"
+        ? state.grade
+        : state.latest,
     useMutation: (ref: Parameters<typeof getFunctionName>[0]) =>
-      getFunctionName(ref) === "courseTaskGrades:publish" ? state.publishGrade : state.saveGrade,
+      getFunctionName(ref) === "courseTaskGrades:publish"
+        ? state.publishGrade
+        : state.saveGrade,
   };
 });
 vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ userId: "teacher" }) }));
@@ -169,7 +173,7 @@ test("a confirmed cut allows saving PDF and grade corrections without publishing
   await openEditor({ onClose: close });
   expect(screen.queryByRole("button", { name: "saveAndPublish" })).toBeNull();
   fireEvent.change(screen.getByRole("spinbutton", { name: "points" }), {
-    target: { value: "85" },
+    target: { value: "17" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Draw" }));
   fireEvent.click(screen.getByRole("button", { name: "saveAndReturn" }));
@@ -192,18 +196,30 @@ test("the PDF header saves a private grade and publishes only after a successful
   const points = screen.getByRole("spinbutton", { name: "points" });
   const publishButton = screen.getByRole("button", { name: "saveAndPublish" });
   expect(points.closest("form")).toBe(publishButton.closest("form"));
-  expect(points.compareDocumentPosition(publishButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  fireEvent.change(points, { target: { value: "85" } });
+  expect(
+    points.compareDocumentPosition(publishButton) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  fireEvent.change(points, { target: { value: "17" } });
   fireEvent.blur(points);
-  await waitFor(() => expect(state.saveGrade).toHaveBeenCalledWith(expect.objectContaining({
-    institutionalPoints: 85,
-    expectedSubmissionRevision: 1,
-  })));
+  await waitFor(() =>
+    expect(state.saveGrade).toHaveBeenCalledWith(
+      expect.objectContaining({
+        points: 17,
+        expectedSubmissionRevision: 1,
+      }),
+    ),
+  );
   expect(state.publishGrade).not.toHaveBeenCalled();
   expect(state.exportPdf).not.toHaveBeenCalled();
-  state.grade = { ...state.grade, version: 1, draft: {
-    points: 17, institutionalPoints: 85, submissionRevision: 1,
-  } };
+  state.grade = {
+    ...state.grade,
+    version: 1,
+    draft: {
+      points: 17,
+      submissionRevision: 1,
+    },
+  };
   view.rerender(<Editor onClose={close} />);
   fireEvent.click(screen.getByRole("button", { name: "Draw" }));
   state.request.mockRejectedValueOnce(new Error("offline"));
@@ -213,10 +229,12 @@ test("the PDF header saves a private grade and publishes only after a successful
   expect(close).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "saveAndPublish" }));
   await waitFor(() => expect(close).toHaveBeenCalledOnce());
-  expect(state.publishGrade).toHaveBeenCalledWith(expect.objectContaining({
-    expectedVersion: 1,
-    expectedSubmissionRevision: 1,
-  }));
+  expect(state.publishGrade).toHaveBeenCalledWith(
+    expect.objectContaining({
+      expectedVersion: 1,
+      expectedSubmissionRevision: 1,
+    }),
+  );
   expect(state.exportPdf).toHaveBeenCalledOnce();
 });
 

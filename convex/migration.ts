@@ -18,6 +18,7 @@ import {
   setTaskCategory,
 } from "./model/gradingWeights";
 import { hasTaskGrades } from "./model/grading";
+import { isValidPoints } from "../lib/grading";
 
 const ACADEMIC_CLEANUP_CONFIRMATION =
   "DELETE_LEGACY_ACADEMIC_TEST_DATA" as const;
@@ -282,6 +283,102 @@ export const backfillGradebookCategories = internalMutation({
       });
     }
     return result;
+  },
+});
+
+// Reviewed records only. Previous publications remain in history as evidence.
+export const repairAssignmentScales = internalMutation({
+  args: {
+    schoolId: v.id("schools"),
+    classId: v.id("classes"),
+    approved: v.array(
+      v.object({
+        gradeId: v.id("courseTaskGrades"),
+        version: v.number(),
+        taskUpdatedAt: v.number(),
+      }),
+    ),
+  },
+  returns: v.array(v.id("courseTaskGrades")),
+  handler: async (ctx, { schoolId, classId, approved }) => {
+    const course = await ctx.db.get("classes", classId);
+    if (!course || course.schoolId !== schoolId)
+      throw new ConvexError("CLASS_NOT_FOUND");
+    await requireOpenCourse(ctx, course, Date.now());
+    if (await getCoursePeriodGroups(ctx, course))
+      throw new ConvexError("INVALID_GRADEBOOK_REQUEST");
+    if (await latestPublished(ctx, classId, null))
+      throw new ConvexError("GRADEBOOK_CUT_PUBLISHED");
+    if (await activePublication(ctx, classId))
+      throw new ConvexError("GRADEBOOK_PUBLICATION_IN_PROGRESS");
+    if (
+      approved.length > 50 ||
+      new Set(approved.map((r) => r.gradeId)).size !== approved.length
+    )
+      throw new ConvexError("INVALID_GRADE_REQUEST");
+    const changed: Id<"courseTaskGrades">[] = [];
+    for (const expected of approved) {
+      const grade = await ctx.db.get("courseTaskGrades", expected.gradeId);
+      if (!grade || grade.classId !== classId)
+        throw new ConvexError("GRADE_CHANGED");
+      if (
+        !grade.draft?.institutionalScale &&
+        !grade.published?.institutionalScale
+      )
+        continue;
+      const task = await ctx.db.get("courseTasks", grade.taskId);
+      if (
+        grade.version !== expected.version ||
+        !task ||
+        task.classId !== classId ||
+        task.updatedAt !== expected.taskUpdatedAt
+      )
+        throw new ConvexError("GRADE_CHANGED");
+      if (
+        task.kind === "quiz" ||
+        task.isDraft ||
+        task.releasedAt === undefined ||
+        !task.grading
+      )
+        throw new ConvexError("INVALID_TASK_GRADE");
+      const grading = task.grading;
+      if (grading.maxPoints === grading.scaleMax)
+        throw new ConvexError("INVALID_TASK_GRADE");
+      for (const result of [grade.draft, grade.published])
+        if (
+          result?.institutionalScale &&
+          !isValidPoints(
+            result.points,
+            grading.maxPoints,
+            grading.decimalPlaces,
+          )
+        )
+          throw new ConvexError("INVALID_TASK_GRADE");
+      const version = grade.version + 1;
+      const now = Date.now();
+      const draft = grade.draft?.institutionalScale
+        ? { ...grade.draft, institutionalScale: undefined, updatedAt: now }
+        : grade.draft;
+      const published = grade.published?.institutionalScale
+        ? { ...grade.published, institutionalScale: undefined, updatedAt: now }
+        : grade.published;
+      await ctx.db.patch("courseTaskGrades", grade._id, {
+        draft,
+        published,
+        version,
+        lastOperationId: "repair-activity-scale:" + grade.version,
+        lastOperationKind: draft ? "draft" : "publish",
+        lastOperationBy: grade.lastOperationBy,
+      });
+      if (grade.published?.institutionalScale)
+        await ctx.db.insert("courseTaskGradeHistory", {
+          ...published!,
+          gradeId: grade._id,
+          version,
+        });
+      changed.push(grade._id);
+    }
+    return changed;
   },
 });
 

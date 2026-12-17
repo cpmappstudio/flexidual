@@ -211,15 +211,17 @@ export const saveDraft = mutation({
     )
       throw new ConvexError("INVALID_TASK_GRADE");
 
+    if (args.institutionalPoints !== undefined)
+      throw new ConvexError("TASK_GRADING_CHANGED");
+
     const previous = grade?.draft ?? grade?.published;
     // A client can save only a comment with the exact points it received.
     // Keep the institutional score instead of treating its projection as new.
-    const institutionalPoints =
-      args.institutionalPoints ??
-      (previous?.institutionalScale &&
-      args.points === projectGrade(previous, grading).points
-        ? previous.points
-        : undefined);
+    const institutionalPoints = [grade?.draft, grade?.published].find(
+      (result) =>
+        result?.institutionalScale &&
+        args.points === projectGrade(result, grading).points,
+    )?.points;
     const points = institutionalPoints ?? args.points;
     const institutionalScale: true | undefined =
       institutionalPoints === undefined ? undefined : true;
