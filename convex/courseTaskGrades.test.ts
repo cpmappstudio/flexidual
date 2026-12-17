@@ -1,6 +1,6 @@
 import { convexTest } from "convex-test";
 import { expect, test, vi } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { modules } from "./test.setup";
@@ -390,14 +390,14 @@ test("drafts remain private; publication and correction preserve previous publis
   await expect(
     s.student.mutation(api.courseTaskGrades.saveDraft, {
       ...s.args,
-      institutionalPoints: 85.17,
+      points: 17.03,
       expectedVersion: 2,
     }),
   ).rejects.toThrow("PERMISSION_DENIED");
   await expect(
     s.teacher.mutation(api.courseTaskGrades.saveDraft, {
       ...s.args,
-      institutionalPoints: 100.01,
+      points: 20.01,
       expectedVersion: 2,
     }),
   ).rejects.toThrow("INVALID_TASK_GRADE");
@@ -405,7 +405,7 @@ test("drafts remain private; publication and correction preserve previous publis
     ...s.args,
     expectedVersion: 2,
     operationId: "save-2",
-    institutionalPoints: 85.17,
+    points: 17.03,
   });
   expect(
     await s.student.query(api.courseTaskGrades.get, { taskId: s.taskId }),
@@ -422,8 +422,7 @@ test("drafts remain private; publication and correction preserve previous publis
   });
   expect(history.page).toHaveLength(1);
   expect(history.page[0]).toMatchObject({
-    points: expect.closeTo(17.034, 10),
-    institutionalPoints: 85.17,
+    points: 17.03,
     version: 4,
   });
   const updated = await s.student.query(api.courseTaskGrades.get, {
@@ -431,13 +430,12 @@ test("drafts remain private; publication and correction preserve previous publis
   });
   expect(updated).toMatchObject({
     published: {
-      points: expect.closeTo(17.034, 10),
-      institutionalPoints: 85.17,
+      points: 17.03,
     },
     draft: null,
   });
   // An earlier tab ignores the new field and normalizes activity points itself.
-  expect(gradeToScale(updated.published!.points, updated.grading!)).toBe(85.17);
+  expect(gradeToScale(updated.published!.points, updated.grading!)).toBe(85.15);
   expect(history.isDone).toBe(false);
   const next = await s.teacher.query(api.courseTaskGrades.history, {
     taskId: s.taskId,
@@ -572,7 +570,13 @@ test("neither publication path can expose an invalid stored draft", async () => 
   const s = await setup();
   await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
     ...s.args,
-    institutionalPoints: 85,
+    points: 17,
+  });
+  await s.t.run(async ({ db }) => {
+    const grade = await db.query("courseTaskGrades").first();
+    await db.patch("courseTaskGrades", grade!._id, {
+      draft: { ...grade!.draft!, points: 85, institutionalScale: true },
+    });
   });
   await s.t.run(async (ctx) => {
     const grade = await ctx.db
@@ -615,7 +619,13 @@ test("an older client can keep the exact institutional score in a private commen
   const s = await setup();
   await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
     ...s.args,
-    institutionalPoints: 85.17,
+    points: 17,
+  });
+  await s.t.run(async ({ db }) => {
+    const grade = await db.query("courseTaskGrades").first();
+    await db.patch("courseTaskGrades", grade!._id, {
+      draft: { ...grade!.draft!, points: 85.17, institutionalScale: true },
+    });
   });
   await s.teacher.mutation(api.courseTaskGrades.publish, {
     ...s.args,
@@ -660,7 +670,13 @@ test("only task managers receive inline draft grades on the current submissions 
   const s = await setup();
   await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
     ...s.args,
-    institutionalPoints: 82.5,
+    points: 17,
+  });
+  await s.t.run(async ({ db }) => {
+    const grade = await db.query("courseTaskGrades").first();
+    await db.patch("courseTaskGrades", grade!._id, {
+      draft: { ...grade!.draft!, points: 82.5, institutionalScale: true },
+    });
   });
   const args = {
     taskId: s.taskId,
@@ -1971,4 +1987,169 @@ test("new graded file tasks default to assignment without reclassifying legacy o
   expect(
     await s.teacher.query(api.courseTasks.get, { taskId: s.taskId }),
   ).not.toHaveProperty("gradingCategory");
+});
+
+async function scaleRepairFixture(published = false, points = 5) {
+  const s = await setup();
+  await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
+    ...s.args,
+    points,
+  });
+  if (published)
+    await s.teacher.mutation(api.courseTaskGrades.publish, {
+      ...s.args,
+      expectedVersion: 1,
+      operationId: "old-publish",
+    });
+  const expected = await s.t.run(async ({ db }) => {
+    const task = (await db.get("courseTasks", s.taskId))!;
+    await db.patch("courseTasks", s.taskId, {
+      grading: { ...task.grading!, maxPoints: 5 },
+    });
+    const grade = (await db.query("courseTaskGrades").first())!;
+    await db.patch(
+      "courseTaskGrades",
+      grade._id,
+      published
+        ? {
+            published: { ...grade.published!, institutionalScale: true },
+            draft: {
+              ...grade.published!,
+              source: undefined,
+              authorId: s.users.teacher,
+              points: 4,
+              institutionalScale: true,
+            },
+          }
+        : { draft: { ...grade.draft!, institutionalScale: true } },
+    );
+    if (published)
+      for (const row of await db.query("courseTaskGradeHistory").collect())
+        await db.patch("courseTaskGradeHistory", row._id, {
+          institutionalScale: true,
+        });
+    return {
+      gradeId: grade._id,
+      version: grade.version,
+      taskUpdatedAt: task.updatedAt,
+    };
+  });
+  const read = () =>
+    s.t.run(async ({ db }) => ({
+      grade: await db.get("courseTaskGrades", expected.gradeId),
+      history: await db.query("courseTaskGradeHistory").collect(),
+      notifications: await db.query("systemNotifications").collect(),
+    }));
+  return {
+    s,
+    expected,
+    read,
+    args: { classId: s.classId, schoolId: s.schoolId, approved: [expected] },
+  };
+}
+test.each([false, true])(
+  "reviewed scale repair preserves numbers, publication privacy and history (published=%s)",
+  async (published) => {
+    const f = await scaleRepairFixture(published);
+    const before = await f.read();
+    expect(
+      await f.s.t.mutation(internal.migration.repairAssignmentScales, f.args),
+    ).toEqual([f.expected.gradeId]);
+    const after = await f.read();
+    expect(after.grade!.version).toBe(before.grade!.version + 1);
+    expect(after.grade!.draft!.points).toBe(before.grade!.draft!.points);
+    expect(after.grade!.draft!.institutionalScale).toBeUndefined();
+    expect(after.notifications).toEqual(before.notifications);
+    if (published) {
+      expect(after.grade!.published!.points).toBe(5);
+      expect(after.grade!.published!.institutionalScale).toBeUndefined();
+      expect(after.history.slice(0, before.history.length)).toEqual(
+        before.history,
+      );
+      expect(after.history.at(-1)).toMatchObject({
+        points: 5,
+        version: after.grade!.version,
+      });
+    } else expect(after.grade!.published).toBeUndefined();
+    expect(
+      await f.s.t.mutation(internal.migration.repairAssignmentScales, f.args),
+    ).toEqual([]);
+    expect(await f.read()).toEqual(after);
+    const task = (await f.s.t.run(({ db }) =>
+      db.get("courseTasks", f.s.taskId),
+    ))!;
+    await expect(
+      f.s.teacher.mutation(api.courseTaskGrades.saveDraft, {
+        ...f.s.args,
+        expectedGrading: task.grading!,
+        expectedVersion: before.grade!.version,
+        points: 4,
+      }),
+    ).rejects.toThrow("GRADE_CHANGED");
+    await expect(
+      f.s.teacher.mutation(api.courseTaskGrades.saveDraft, {
+        ...f.s.args,
+        expectedGrading: task.grading!,
+        expectedVersion: after.grade!.version,
+        institutionalPoints: 5,
+      }),
+    ).rejects.toThrow("TASK_GRADING_CHANGED");
+  },
+);
+test.each([5.5, 6])(
+  "scale repair excludes out-of-range value %s without writes",
+  async (points) => {
+    const f = await scaleRepairFixture(false, points);
+    const before = await f.read();
+    await expect(
+      f.s.t.mutation(internal.migration.repairAssignmentScales, f.args),
+    ).rejects.toThrow("INVALID_TASK_GRADE");
+    expect(await f.read()).toEqual(before);
+  },
+);
+test("scale repair rolls back the whole course on a stale selection", async () => {
+  const a = await scaleRepairFixture();
+  const secondId = await a.s.t.run(async ({ db }) => {
+    const row = (await db.get("courseTaskGrades", a.expected.gradeId))!;
+    const { _id, _creationTime, ...fields } = row;
+    return db.insert("courseTaskGrades", fields);
+  });
+  const before = await a.read();
+  await expect(
+    a.s.t.mutation(internal.migration.repairAssignmentScales, {
+      ...a.args,
+      approved: [
+        a.expected,
+        { ...a.expected, gradeId: secondId, version: a.expected.version + 1 },
+      ],
+    }),
+  ).rejects.toThrow("GRADE_CHANGED");
+  expect(await a.read()).toEqual(before);
+  await a.s.t.run(({ db }) =>
+    db.patch("courseTaskGrades", a.expected.gradeId, {
+      version: a.expected.version + 1,
+    }),
+  );
+  await expect(
+    a.s.t.mutation(internal.migration.repairAssignmentScales, a.args),
+  ).rejects.toThrow("GRADE_CHANGED");
+});
+test("scale repair refuses changed configuration and closed courses", async () => {
+  const f = await scaleRepairFixture();
+  const before = await f.read();
+  await f.s.t.run(({ db }) =>
+    db.patch("courseTasks", f.s.taskId, {
+      updatedAt: f.expected.taskUpdatedAt + 1,
+    }),
+  );
+  await expect(
+    f.s.t.mutation(internal.migration.repairAssignmentScales, f.args),
+  ).rejects.toThrow("GRADE_CHANGED");
+  expect(await f.read()).toEqual(before);
+  await f.s.t.run(({ db }) =>
+    db.patch("classes", f.s.classId, { isActive: false }),
+  );
+  await expect(
+    f.s.t.mutation(internal.migration.repairAssignmentScales, f.args),
+  ).rejects.toThrow("COURSE_CLOSED");
 });

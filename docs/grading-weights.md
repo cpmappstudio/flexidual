@@ -340,3 +340,32 @@ sigue siendo una operación explícita.
 - No hay clasificación ni migración automática de actividades antiguas.
 - Configurar o consultar ponderaciones no recalcula publicaciones oficiales.
   La preparación explícita del corte sí guarda resultados mediante trabajos por lotes.
+
+## Corrección de las unidades de calificación
+
+Assignments y quizzes se introducen y muestran sobre `grading.maxPoints`.
+La escala institucional se usa para promedios y definitivas. El servidor rechaza
+nuevas escrituras con `institutionalPoints` para que los clientes anteriores
+no vuelvan a introducir notas con otra unidad. La lectura de resultados
+institucionales históricos sigue funcionando. Una edición que cambia solo
+el comentario conserva el valor institucional exacto, incluida su precisión.
+
+`migration.repairAssignmentScales` aplica únicamente registros aprobados,
+en una transacción por curso, comprobando versiones y configuración. Retira
+`institutionalScale` sin modificar puntos, comentarios ni autores. Incrementa
+la versión, conserva el historial anterior y añade una entrada para cada
+publicación corregida. No publica borradores ni envía notificaciones.
+Rechaza quizzes, cursos cerrados, revisiones activas, definitivas publicadas
+y valores que excedan el máximo. Repetir un lote ya corregido no escribe.
+
+El lote CPCA del 16 de diciembre de 2026 se guarda localmente en
+`scripts/data/assignment-scale-repair/before.json`, excluido de Git. Contiene
+el estado original y las versiones, que deben conservarse para revisar o
+revertir cada registro sin sobrescribir cambios posteriores.
+El operador `scripts/repair-assignment-scales.mjs` comprueba los 297 registros
+aprobados y las 10 excepciones. Sus modos son `plan`, `check`, `pilot`, `rest` y `verify`;
+el segundo argumento es el archivo de estado original. `pilot` corrige los
+43 borradores de Pre-Algebra. `rest` exige un piloto verificado y aplica los
+demás cursos. Los reportes locales verifican puntajes, comentarios, autores,
+versiones y conservación del historial. Si cambia la selección, se detiene
+para revisarla de nuevo. Las diez excepciones requieren revisión del docente.

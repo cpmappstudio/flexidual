@@ -250,7 +250,7 @@ export function CourseStudentGradebook({
       const cell = cells.get(activity.id);
       return cell?.points == null
         ? null
-        : `${format.number(cell.institutionalPoints ?? cell.points, { maximumFractionDigits: activity.grading.decimalPlaces })} / ${format.number(cell.institutionalPoints === undefined ? activity.grading.maxPoints : activity.grading.scaleMax)}`;
+        : `${format.number(cell.points, { maximumFractionDigits: activity.grading.decimalPlaces })} / ${format.number(activity.grading.maxPoints)}`;
     },
     [cells, format],
   );

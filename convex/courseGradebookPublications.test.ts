@@ -1094,7 +1094,7 @@ test("new assignment grading invalidates the review but feedback-only edits pres
   await f.teacher.mutation(api.courseTaskGrades.saveDraft, {
     taskId: task.taskId,
     studentId: f.studentIds[0],
-    institutionalPoints: 4,
+    points: 16,
     comment: "Changed",
     expectedVersion: 1,
     expectedSubmissionRevision: 1,
@@ -1875,7 +1875,7 @@ test("task and manual comments are drafts only until the next cut publication", 
     f.teacher.mutation(api.courseTaskGrades.saveDraft, {
       taskId,
       studentId,
-      institutionalPoints: 3.5,
+      points: 14,
       comment,
       expectedVersion,
       expectedSubmissionRevision: 1,
@@ -1927,7 +1927,7 @@ test("the same evaluation on a new submission stays in draft until publication",
   await f.teacher.mutation(api.courseTaskGrades.saveDraft, {
     taskId,
     studentId,
-    institutionalPoints: 3.5,
+    points: 14,
     comment: "Latest review",
     expectedVersion: 1,
     expectedSubmissionRevision: 2,
@@ -1959,7 +1959,7 @@ test("restoring individual feedback leaves nothing to publish in bulk", async ()
   await f.teacher.mutation(api.courseTaskGrades.saveDraft, {
     taskId,
     studentId,
-    institutionalPoints: 1,
+    points: 4,
     comment: "Earlier publication",
     expectedVersion: 1,
     expectedSubmissionRevision: 1,
@@ -2427,7 +2427,7 @@ test("individual and bulk publishing cannot bypass a confirmed cut", async () =>
   const version = await f.teacher.mutation(api.courseTaskGrades.saveDraft, {
     ...target,
     expectedVersion: 1,
-    institutionalPoints: 0,
+    points: 0,
     operationId: "save",
   });
   expect((await read()).published?.institutionalPoints).toBe(3.5);
@@ -2450,7 +2450,8 @@ test("individual and bulk publishing cannot bypass a confirmed cut", async () =>
     }),
   ).rejects.toThrow("GRADEBOOK_CUT_PUBLISHED");
   await publishCut(f, "first", "corrected");
-  expect((await read()).published?.institutionalPoints).toBe(0);
+  expect((await read()).published?.points).toBe(0);
+  expect((await read()).published?.institutionalPoints).toBeUndefined();
 });
 
 test("discarding a graded upload keeps the published period and active review intact", async () => {
