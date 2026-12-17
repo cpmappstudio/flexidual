@@ -304,7 +304,7 @@ test("switching grading tabs preserves zero and partial scores without saving or
   expect(score(2).value).toBe("0");
   fireEvent.change(score(3), { target: { value: "4" } });
   reviewTab("automaticTab");
-  expect(screen.getByText("6 / 10")).toBeTruthy();
+  expect(screen.getByText("60 / 100")).toBeTruthy();
   fireEvent.click(publishButton());
   await waitFor(() => expect(state.save).toHaveBeenCalledOnce());
   expect(state.save.mock.calls[0][0]).toMatchObject({
@@ -467,7 +467,7 @@ test("a saved partial review cannot publish", () => {
 test("publishes a complete saved review in one atomic review request", async () => {
   const { review, grade } = savedReview(1, true);
   render(editor(review, grade));
-  expect(screen.getByText("9 / 10")).toBeTruthy();
+  expect(screen.getByText("90 / 100")).toBeTruthy();
   expect(publishButton().disabled).toBe(false);
   fireEvent.click(publishButton());
   fireEvent.click(publishButton());
@@ -724,10 +724,10 @@ test("published totals stay visible while a new private review is edited", () =>
   grade.published = { ...grade.draft!, points: 9 };
   grade.draft = null;
   render(editor(review, grade));
-  expect(screen.getAllByText("9 / 10")).toHaveLength(1);
+  expect(screen.getAllByText("90 / 100")).toHaveLength(1);
   fireEvent.change(score(2), { target: { value: "2" } });
-  expect(screen.getByText("9 / 10")).toBeTruthy();
-  expect(screen.getByText("8 / 10")).toBeTruthy();
+  expect(screen.getByText("90 / 100")).toBeTruthy();
+  expect(screen.getByText("80 / 100")).toBeTruthy();
   expect(publishButton().disabled).toBe(false);
 });
 test("editing only the comment does not repeat the same published grade", async () => {
@@ -742,7 +742,7 @@ test("editing only the comment does not repeat the same published grade", async 
     screen.getByRole("textbox", { name: es.courseQuizzes.review.comment }),
     { target: { value: "Buen procedimiento" } },
   );
-  expect(screen.getAllByText("9 / 10")).toHaveLength(1);
+  expect(screen.getAllByText("90 / 100")).toHaveLength(1);
   expect(screen.queryByText(es.courseQuizzes.publishedGrade)).toBeNull();
   fireEvent.click(publishButton());
   await waitFor(() => expect(state.save).toHaveBeenCalledOnce());

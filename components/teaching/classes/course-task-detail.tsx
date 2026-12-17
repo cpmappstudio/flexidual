@@ -49,6 +49,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useRetainedQueryResult } from "@/hooks/use-retained-query-result";
 import { MAX_TASK_SUBMISSION_FILES } from "@/lib/course-task-files";
 import { isQuizGradeScheduled } from "@/lib/course-quizzes";
+import { gradeToScale } from "@/lib/grading";
 import { cn } from "@/lib/utils";
 import {
   TaskAttachmentList,
@@ -632,9 +633,13 @@ function TeacherTaskSubmissions({
                               : "gradePublished",
                           )}
                           {" · "}
-                          {format.number(previous.points, {
-                            maximumFractionDigits: grade.grading.decimalPlaces,
-                          })}
+                          {format.number(
+                            gradeToScale(previous.points, grade.grading),
+                            {
+                              maximumFractionDigits:
+                                grade.grading.decimalPlaces,
+                            },
+                          )}
                         </span>
                       )}
                     </div>

@@ -481,7 +481,7 @@
     "settingsError": "Could not save. Check the values and your permissions.",
     "gradable": "Grade this activity",
     "maxPoints": "Maximum points",
-    "configurationHint": "Scores are entered out of this maximum. Once a grade exists, the maximum cannot be changed.",
+    "configurationHint": "Uses the institutional scale at configuration time. Once an evaluation exists, its scale cannot be changed.",
     "configurationLocked": "This activity already has evaluations. Its grading scale cannot be changed.",
     "invalidPoints": "Enter positive maximum points with the allowed decimal precision.",
     "publishedAt": "Published · {date}",

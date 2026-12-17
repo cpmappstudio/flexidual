@@ -385,13 +385,13 @@ test("graded activities allow reviewing an assigned student before a file is sub
   const grade = within(student).getByRole("spinbutton", {
     name: "studentGrade",
   });
-  fireEvent.change(grade, { target: { value: "16.5" } });
+  fireEvent.change(grade, { target: { value: "82.5" } });
   fireEvent.blur(grade);
   await waitFor(() =>
     expect(gradeMutation).toHaveBeenCalledWith(
       expect.objectContaining({
         studentId: "student-0",
-        points: 16.5,
+        institutionalPoints: 82.5,
         expectedSubmissionRevision: 0,
       }),
     ),
@@ -1307,15 +1307,15 @@ test("quiz rows show the latest correction and distinguish scheduled from publis
   queryState.prepared = true;
   const view = render(detail());
   const row = () => within(screen.getByText("Student 1").closest("tr")!);
-  expect(row().getByText("10 / 20")).toBeTruthy();
+  expect(row().getByText("50 / 100")).toBeTruthy();
   expect(row().getByText("gradeScheduled")).toBeTruthy();
   queryState.prepared = false;
   queryState.cutPublished = true;
   queryState.hasCorrection = true;
   view.rerender(detail());
-  expect(row().getByText("12 / 20")).toBeTruthy();
+  expect(row().getByText("60 / 100")).toBeTruthy();
   expect(row().getByText("privateDraft")).toBeTruthy();
-  expect(row().getByText("gradePublished · 10")).toBeTruthy();
+  expect(row().getByText("gradePublished · 50")).toBeTruthy();
   expect(row().queryByText("gradeScheduled")).toBeNull();
 });
 

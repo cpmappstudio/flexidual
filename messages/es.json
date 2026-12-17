@@ -481,7 +481,7 @@
     "settingsError": "No se pudo guardar. Revisa los valores y tus permisos.",
     "gradable": "Calificar esta actividad",
     "maxPoints": "Puntos máximos",
-    "configurationHint": "El puntaje obtenido se registra sobre este máximo. Una vez que exista una evaluación, el máximo no se puede cambiar.",
+    "configurationHint": "Usa la escala institucional al configurarla. Una vez que exista una evaluación, su escala no se puede cambiar.",
     "configurationLocked": "Esta actividad ya tiene evaluaciones. No se puede cambiar su escala de calificación.",
     "invalidPoints": "Indica puntos máximos positivos con los decimales permitidos.",
     "publishedAt": "Publicada · {date}",

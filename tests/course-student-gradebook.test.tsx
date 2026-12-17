@@ -572,7 +572,7 @@ test("the activity limit is not presented as an empty cut", () => {
   expect(screen.queryByRole("status")).toBeNull();
 });
 
-test("historical institutional grades display their activity-point equivalent", () => {
+test("institutional grades retain their own scale and decimal precision", () => {
   const data = officialGrades();
   data.publication!.cells[0] = {
     ...data.publication!.cells[0],
@@ -581,8 +581,8 @@ test("historical institutional grades display their activity-point equivalent", 
   };
   mock.data = data;
   view();
-  expect(screen.getByText("1.48 / 20")).toBeTruthy();
-  expect(screen.queryByText("0.37 / 5")).toBeNull();
+  expect(screen.getByText("0.37 / 5")).toBeTruthy();
+  expect(screen.queryByText("1.48 / 20")).toBeNull();
 });
 
 test("the student table shows every activity without staff actions or pagination", () => {

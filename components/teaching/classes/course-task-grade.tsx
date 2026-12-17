@@ -27,6 +27,7 @@ import {
 } from "@/hooks/use-task-grade-draft";
 import {
   gradeOutcome,
+  gradeToScale,
   isValidPoints,
   sameGradingConfiguration,
   type GradingConfiguration,
@@ -57,7 +58,8 @@ export function GradeValue({
     <span className="inline-flex flex-wrap items-center gap-2">
       {showPoints && (
         <span className="font-semibold tabular-nums">
-          {number(points)} / {number(grading.maxPoints)}
+          {number(institutionalPoints ?? gradeToScale(points, grading))} /{" "}
+          {number(grading.scaleMax)}
         </span>
       )}
       {outcome && (
@@ -214,26 +216,39 @@ export function GradeEditor({
     undefined,
   );
   const saved = grade.draft ?? grade.published;
-  const savedPoints = saved ? String(saved.points) : "";
+  const savedPoints = saved
+    ? String(saved.institutionalPoints ?? saved.points)
+    : "";
+  const savedInstitutionalScale =
+    saved?.institutionalPoints === undefined ? undefined : true;
   const points = draft?.points ?? savedPoints;
+  const institutionalScale = draft
+    ? draft.institutionalScale
+    : savedInstitutionalScale;
   const comment = draft?.comment ?? saved?.comment ?? "";
   const grading = draft?.grading ?? grade.grading;
   const valid =
     !!grading &&
     points.trim() !== "" &&
-    ((saved?.institutionalPoints !== undefined &&
-      Number(points) === saved.points) ||
-      isValidPoints(Number(points), grading.maxPoints, grading.decimalPlaces));
+    isValidPoints(
+      Number(points),
+      institutionalScale ? grading.scaleMax : grading.maxPoints,
+      grading.decimalPlaces,
+    );
+  const displayedPoints =
+    valid && !institutionalScale && (!draft || draft.grading)
+      ? String(gradeToScale(Number(points), grading))
+      : points;
   const draftContextChanged =
     !!draft &&
-    (draft.institutionalScale === true ||
-      draft.submissionRevision !== submissionRevision ||
+    (draft.submissionRevision !== submissionRevision ||
       !sameGradingConfiguration(draft.grading, grade.grading));
   const hasChanges =
     (points !== savedPoints &&
       (points.trim() === "" ||
         savedPoints === "" ||
         Number(points) !== Number(savedPoints))) ||
+    institutionalScale !== savedInstitutionalScale ||
     comment.trim() !== (saved?.comment ?? "");
   const recoveredConfirmation =
     !!draft &&
@@ -286,7 +301,11 @@ export function GradeEditor({
     !hasChanges &&
     grade.draft?.submissionRevision === submissionRevision;
 
-  function edit(patch: Partial<Pick<TaskGradeDraft, "points" | "comment">>) {
+  function edit(
+    patch: Partial<
+      Pick<TaskGradeDraft, "points" | "institutionalScale" | "comment">
+    >,
+  ) {
     if (!grade.grading) return;
     setSaveFailed(false);
     if (patch.points === "" && !saved && !comment.trim()) {
@@ -295,6 +314,7 @@ export function GradeEditor({
     }
     setDraft({
       points,
+      institutionalScale,
       comment,
       version: grade.version,
       submissionRevision,
@@ -324,7 +344,9 @@ export function GradeEditor({
         version = await saveDraft({
           taskId,
           studentId,
-          points: Number(points),
+          ...(institutionalScale
+            ? { institutionalPoints: Number(points) }
+            : { points: Number(points) }),
           comment: comment.trim() || undefined,
           expectedVersion: draft?.version ?? grade.version,
           expectedSubmissionRevision:
@@ -411,9 +433,9 @@ export function GradeEditor({
             {studentName
               ? t("studentGrade", {
                   name: studentName,
-                  max: grading?.maxPoints ?? 0,
+                  max: grading?.scaleMax ?? 0,
                 })
-              : t("points", { max: grading?.maxPoints ?? 0 })}
+              : t("points", { max: grading?.scaleMax ?? 0 })}
           </span>
         </Label>
         <Input
@@ -427,10 +449,12 @@ export function GradeEditor({
           }
           type="number"
           min={0}
-          max={grading?.maxPoints}
+          max={grading?.scaleMax}
           step={10 ** -(grading?.decimalPlaces ?? 2)}
-          value={points}
-          onChange={(e) => edit({ points: e.target.value })}
+          value={displayedPoints}
+          onChange={(e) =>
+            edit({ points: e.target.value, institutionalScale: true })
+          }
           required
           aria-invalid={Boolean(draft && !valid && hasChanges)}
           readOnly={busy || waiting || stale}
