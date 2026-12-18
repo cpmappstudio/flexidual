@@ -12,7 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { COURSE_PROGRESS_PAGE_SIZE } from "@/lib/academic-settings";
-import { DashboardCard, ExpandToggle } from "./dashboard-card";
+import { DashboardCard, ExpandDialog } from "./dashboard-card";
 
 const progressQuery = api.adminSessionDashboard.getCourseProgress;
 // Few point-in-time reads in flight: each one reads a full course timetable.
@@ -83,7 +83,6 @@ function CourseProgressCard({
 }) {
   const t = useTranslations("adminDashboard");
   const [page, setPage] = useState(0);
-  const [expanded, setExpanded] = useState(false);
   const options = useMemo(
     () =>
       classId
@@ -101,11 +100,10 @@ function CourseProgressCard({
   return (
     <DashboardCard
       title={t("academicProgress")}
-      expanded={expanded}
       actions={
         pageCount > 0 && (
           <>
-            {!expanded && pageCount > 1 && (
+            {pageCount > 1 && (
               <>
                 <span
                   className="text-sm text-muted-foreground tabular-nums"
@@ -136,11 +134,17 @@ function CourseProgressCard({
                 </Button>
               </>
             )}
-            <ExpandToggle
+            <ExpandDialog
               label={t("progressTable")}
-              expanded={expanded}
-              onExpandedChange={setExpanded}
-            />
+              title={t("academicProgress")}
+              description={t("progressReference")}
+            >
+              <CourseProgressTable
+                scope={scope}
+                today={today}
+                courses={options}
+              />
+            </ExpandDialog>
           </>
         )
       }
@@ -154,19 +158,11 @@ function CourseProgressCard({
           <p className="text-sm text-muted-foreground">
             {t("progressReference")}
           </p>
-          {expanded ? (
-            <CourseProgressTable
-              scope={scope}
-              today={today}
-              courses={options}
-            />
-          ) : (
-            <CourseProgressPage
-              scope={scope}
-              today={today}
-              courses={visibleCourses}
-            />
-          )}
+          <CourseProgressPage
+            scope={scope}
+            today={today}
+            courses={visibleCourses}
+          />
         </>
       )}
     </DashboardCard>
@@ -225,7 +221,7 @@ function CourseProgressPage({
 }
 
 /**
- * Sorting needs every course, so the expanded table reads them once instead of
+ * Sorting needs every course, so the full table reads them once instead of
  * holding one live subscription per pair of courses; it refreshes when reopened.
  */
 function CourseProgressTable({

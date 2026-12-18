@@ -890,7 +890,7 @@ test("moves the weekly summary and review windows independently and only reads s
   );
 });
 
-test("pages academic progress from the card actions and expands it in place into a sortable table of every course", async () => {
+test("pages academic progress from the card actions and opens every course in a sortable dialog", async () => {
   state.canManageInstitution = true;
   state.useQuery.mockReturnValue({
     institutionTimeZone: "America/Tegucigalpa",
@@ -993,18 +993,18 @@ test("pages academic progress from the card actions and expands it in place into
       throw new ConvexError("DASHBOARD_READ_BUDGET_EXCEEDED");
     return args.classIds.map(progress);
   });
-  const toggle = actions.getByRole("button", { name: "Table of all courses" });
-  expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  expect(toggle.classList).toContain("cursor-pointer");
+  const open = actions.getByRole("button", { name: "View all courses" });
+  expect(open.classList).toContain("cursor-pointer");
   const reactiveCalls = state.useQueries.mock.calls.length;
-  fireEvent.click(toggle);
-  expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  expect(card.dataset.expanded).toBe("true");
-  expect(card.classList).toContain("col-span-full");
-  expect(actions.queryByText(/Page \d/)).toBeNull();
-  expect(within(card).getByRole("status").textContent).toBe(
-    "Loaded 0 of 3 courses",
+  fireEvent.click(open);
+  // Checked before the reads settle, so the loading status is still there.
+  const dialog = within(
+    screen.getByRole("dialog", { name: "Academic progress by course" }),
   );
+  // The card stays as it was, on the page the admin left it.
+  expect(within(card).getByText("Page 2 of 2")).toBeTruthy();
+  expect(card.parentElement?.contains(dialog.getByRole("table"))).toBe(false);
+  expect(dialog.getByRole("status").textContent).toBe("Loaded 0 of 3 courses");
   await act(async () => {});
   // Point-in-time reads in pairs: no subscription per pair of courses.
   expect(state.convexQuery.mock.calls.map(([, args]) => args)).toEqual([
@@ -1026,8 +1026,8 @@ test("pages academic progress from the card actions and expands it in place into
       .slice(reactiveCalls)
       .every(([q]) => !q.progress),
   ).toBe(true);
-  expect(within(card).queryByRole("status")).toBeNull();
-  const table = within(within(card).getByRole("table"));
+  expect(dialog.queryByRole("status")).toBeNull();
+  const table = within(dialog.getByRole("table"));
   const order = () =>
     table
       .getAllByRole("row")
@@ -1045,25 +1045,27 @@ test("pages academic progress from the card actions and expands it in place into
   fireEvent.click(table.getByRole("button", { name: "Course" }));
   expect(order()).toEqual(["History", "Math", "Science"]);
 
-  fireEvent.click(toggle);
-  expect(card.dataset.expanded).toBe("false");
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(actions.getByText("Page 2 of 2")).toBeTruthy();
   fail = true;
   state.convexQuery.mockClear();
-  fireEvent.click(toggle);
+  // Reopening reads again instead of keeping a stale table.
+  fireEvent.click(open);
   await act(async () => {});
   expect(state.convexQuery).toHaveBeenCalledTimes(2);
-  expect(within(card).getByRole("alert").textContent).toBe(
+  const reopened = within(screen.getByRole("dialog"));
+  expect(reopened.getByRole("alert").textContent).toBe(
     "Course progress could not be loaded.",
   );
   expect(
-    within(within(card).getByRole("table"))
+    within(reopened.getByRole("table"))
       .getAllByRole("row")
       .find((row) => row.textContent?.startsWith("Science"))?.textContent,
   ).toBe("Science——");
 });
 
-test("previews the newest recorded classes and expands into a cursor-paged library that plays a class", async () => {
+test("previews the newest recorded classes and opens a cursor-paged library dialog that plays a class", async () => {
   state.useQuery.mockReturnValue({
     institutionTimeZone: "America/Tegucigalpa",
     periods: [
@@ -1148,68 +1150,70 @@ test("previews the newest recorded classes and expands into a cursor-paged libra
   act(() => state.player.mock.lastCall?.[0].onOpenChange(false));
   expect(screen.queryByText("Playing Course 1")).toBeNull();
 
-  const toggle = within(card).getByRole("button", {
-    name: "Library of all recorded classes",
+  const open = within(card).getByRole("button", {
+    name: "View all recorded classes",
   });
-  fireEvent.click(toggle);
-  expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  expect(card.dataset.expanded).toBe("true");
-  expect(metrics.className).toContain("has-data-[expanded=true]:grid-cols-2");
+  expect(open.classList).toContain("cursor-pointer");
+  fireEvent.click(open);
+  const dialog = within(
+    screen.getByRole("dialog", { name: "Recorded classes" }),
+  );
+  // The card keeps its place and its preview while the library is open.
+  expect(card.parentElement).toBe(metrics);
+  expect(within(card).getAllByText(/^Course \d$/)).toHaveLength(3);
   expect(lastArgs()?.cursor).toBeNull();
   const rows = () =>
-    within(within(card).getByRole("table"))
+    within(dialog.getByRole("table"))
       .getAllByRole("row")
       .slice(1)
       .map((row) => row.firstElementChild?.textContent);
   expect(rows()).toEqual(["Course 0", "Course 1", "Course 2", "Course 3"]);
-  expect(within(card).getByText("Page 1")).toBeTruthy();
-  fireEvent.click(
-    within(card).getByRole("button", { name: "Go to next page" }),
-  );
+  expect(dialog.getByText("Page 1")).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Go to next page" }));
   expect(lastArgs()?.cursor).toBe("page-2");
   expect(rows()).toEqual(["Course 4"]);
-  fireEvent.click(within(card).getByRole("button", { name: at("Nov 7") }));
+  fireEvent.click(dialog.getByRole("button", { name: at("Nov 7") }));
   expect(await screen.findByText("Playing Course 4")).toBeTruthy();
   // Paging away must not close the class being watched.
-  fireEvent.click(
-    within(card).getByRole("button", { name: "Go to previous page" }),
-  );
+  fireEvent.click(dialog.getByRole("button", { name: "Go to previous page" }));
   expect(lastArgs()?.cursor).toBeNull();
   expect(screen.getByText("Playing Course 4")).toBeTruthy();
   act(() => state.player.mock.lastCall?.[0].onOpenChange(false));
-  fireEvent.click(
-    within(card).getByRole("button", { name: "Go to next page" }),
-  );
-  fireEvent.click(toggle);
-  expect(card.dataset.expanded).toBe("false");
+  fireEvent.click(dialog.getByRole("button", { name: "Go to next page" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  // Reopening starts again from the newest classes.
+  fireEvent.click(open);
   expect(lastArgs()?.cursor).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
+  const rerender = () =>
+    view.rerender(
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+        <AdminDashboard
+          schoolId={schoolId}
+          campusId={campusId}
+          today="2026-11-12"
+          timeZone="America/Tegucigalpa"
+        />
+      </NextIntlClientProvider>,
+    );
   pages = {
     first: { timeZone: "America/Tegucigalpa", rows: [], nextCursor: "older" },
   };
-  view.rerender(
-    <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
-      <AdminDashboard
-        schoolId={schoolId}
-        campusId={campusId}
-        today="2026-11-12"
-        timeZone="America/Tegucigalpa"
-      />
-    </NextIntlClientProvider>,
-  );
+  rerender();
   expect(within(card).getByRole("status").textContent).toBe(
-    "None of the most recent classes was recorded. Open the library to look further back.",
+    "None of the latest recordings belongs to these courses. Open “View all recorded classes” to look further back.",
   );
   pages = {
     first: { timeZone: "America/Tegucigalpa", rows: [], nextCursor: null },
   };
-  fireEvent.click(toggle);
-  fireEvent.click(toggle);
+  rerender();
   expect(within(card).getByRole("status").textContent).toBe(
     "No classes have been recorded in this period yet.",
   );
   pages = { first: new ConvexError("DASHBOARD_READ_BUDGET_EXCEEDED") };
-  fireEvent.click(toggle);
+  rerender();
   expect(within(card).getByRole("alert").textContent).toBe(
     "Recorded classes could not be loaded.",
   );

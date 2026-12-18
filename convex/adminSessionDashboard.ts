@@ -17,7 +17,7 @@ import schema, {
 import { getCurrentUserOrThrow } from "./users";
 import { isUserOnline } from "./presence";
 import { sessionRecordValidator } from "./sessionRecords";
-import { hasPlayableRecording } from "./model/sessionContent";
+import { firstPlayableRecording } from "./model/sessionContent";
 import { courseProgressFields } from "./model/courseProgress";
 import { readIndexedCourseProgress } from "./model/courseProgressSummary";
 import { dashboardSummariesReady } from "./model/dashboardAggregates";
@@ -641,21 +641,50 @@ export const readRecordedSessions = internalQuery({
     const timeZone = institutionTimeZone(
       await ctx.db.get("schools", scope.period.schoolId),
     );
-    const page = await pageScopedSessions(ctx, args, scope, {
-      statuses: ["completed"],
-      ...academicPeriodBounds(scope.period, timeZone),
-      skip: (row) => isExternalClassSession(row.sessionType),
-      toRow: async (row, className) =>
-        (await hasPlayableRecording(ctx, row._id))
-          ? {
-              scheduleId: row._id,
-              className,
-              start: row.scheduledStart,
-              end: row.scheduledEnd,
-            }
-          : null,
-    });
-    return { timeZone, ...page };
+    const { from, to } = academicPeriodBounds(scope.period, timeZone);
+    const courseName = scopedCourseNames(ctx, args, scope);
+    const firstParts = new Map<Id<"classSchedule">, Id<"recordings"> | null>();
+    // Few classes are recorded: walking sessions spent whole pages on unrecorded ones.
+    const recordings = stream(ctx.db, schema)
+      .query("recordings")
+      .withIndex("by_status_and_started_at", (q) =>
+        q.eq("status", "complete").gte("startedAt", from).lt("startedAt", to),
+      )
+      .order("desc")
+      .map(
+        async (
+          recording,
+        ): Promise<Infer<typeof recordedRowValidator> | null> => {
+          const { scheduleId } = recording;
+          if (!recording.url || !scheduleId) return null;
+          const session = await ctx.db.get("classSchedule", scheduleId);
+          if (
+            !session ||
+            session.status !== "completed" ||
+            isExternalClassSession(session.sessionType) ||
+            (scope.course && session.classId !== scope.course._id)
+          )
+            return null;
+          const className = await courseName(session.classId);
+          if (className === null) return null;
+          // A class recorded in several parts is listed once, at its first one.
+          let first = firstParts.get(scheduleId);
+          if (first === undefined) {
+            first =
+              (await firstPlayableRecording(ctx, scheduleId))?._id ?? null;
+            firstParts.set(scheduleId, first);
+          }
+          return first === recording._id
+            ? {
+                scheduleId,
+                className,
+                start: session.scheduledStart,
+                end: session.scheduledEnd,
+              }
+            : null;
+        },
+      );
+    return { timeZone, ...(await collectPage(ctx, recordings, args.cursor)) };
   },
 });
 
@@ -685,8 +714,6 @@ async function pageScopedSessions<T extends object>(
     ) => T | null | Promise<T | null>;
   },
 ): Promise<{ rows: T[]; nextCursor: string | null }> {
-  if (args.cursor !== null && args.cursor.length > 256)
-    throw new ConvexError("INVALID_DASHBOARD_CURSOR");
   if (to <= from) return { rows: [], nextCursor: null };
   const table = stream(ctx.db, schema).query("classSchedule");
   // Two ranges per status regardless of the number of courses, including legacy rows.
@@ -719,40 +746,67 @@ async function pageScopedSessions<T extends object>(
               .order("desc"),
           ),
   );
-  const campusMatches = new Map<Id<"campuses">, boolean>();
-  const courseNames = new Map<Id<"classes">, string | null>();
-  if (course) courseNames.set(course._id, course.name);
-  const readBudget = (await ctx.meta.getTransactionMetrics()).bytesRead;
-  const stopAt = readBudget.used + readBudget.remaining / 2;
+  const courseName = scopedCourseNames(ctx, args, { period, course });
   const sessionStream = mergedStream(streams, ["scheduledStart"]).map(
     async (row): Promise<T | null> => {
       if (skip(row)) return null;
-      let className = courseNames.get(row.classId);
-      if (className === undefined) {
-        // The denormalized schedule school is only a lookup hint.
-        const candidate = await ctx.db.get("classes", row.classId);
-        className =
-          candidate &&
-          (await matchesDashboardCourse(
-            ctx,
-            candidate,
-            args,
-            period.schoolId,
-            campusMatches,
-          ))
-            ? candidate.name
-            : null;
-        courseNames.set(row.classId, className);
-      }
+      const className = await courseName(row.classId);
       return className === null ? null : toRow(row, className);
     },
   );
+  return collectPage(ctx, sessionStream, args.cursor);
+}
+
+/** Resolves each course once per page, or null when it is outside the scope. */
+function scopedCourseNames(
+  ctx: QueryCtx,
+  args: CourseScope,
+  {
+    period,
+    course,
+  }: { period: Doc<"academicPeriods">; course: Doc<"classes"> | null },
+) {
+  const campusMatches = new Map<Id<"campuses">, boolean>();
+  const courseNames = new Map<Id<"classes">, string | null>();
+  if (course) courseNames.set(course._id, course.name);
+  return async (classId: Id<"classes">) => {
+    let className = courseNames.get(classId);
+    if (className === undefined) {
+      // The denormalized schedule school is only a lookup hint.
+      const candidate = await ctx.db.get("classes", classId);
+      className =
+        candidate &&
+        (await matchesDashboardCourse(
+          ctx,
+          candidate,
+          args,
+          period.schoolId,
+          campusMatches,
+        ))
+          ? candidate.name
+          : null;
+      courseNames.set(classId, className);
+    }
+    return className;
+  };
+}
+
+/** Fills one page from a newest-first stream within half the remaining reads. */
+async function collectPage<T extends object>(
+  ctx: QueryCtx,
+  rowStream: QueryStream<T>,
+  startCursor: string | null,
+): Promise<{ rows: T[]; nextCursor: string | null }> {
+  if (startCursor !== null && startCursor.length > 256)
+    throw new ConvexError("INVALID_DASHBOARD_CURSOR");
+  const readBudget = (await ctx.meta.getTransactionMetrics()).bytesRead;
+  const stopAt = readBudget.used + readBudget.remaining / 2;
   const rows: T[] = [];
-  let cursor = args.cursor;
+  let cursor = startCursor;
   do {
     const remaining = (await ctx.meta.getTransactionMetrics()).bytesRead
       .remaining;
-    const page = await sessionStream.paginate({
+    const page = await rowStream.paginate({
       cursor,
       numItems: SESSION_PAGE_SIZE - rows.length,
       // Filtered rows still require schedule/course reads, even on empty pages.
@@ -761,7 +815,7 @@ async function pageScopedSessions<T extends object>(
     });
     rows.push(...page.page);
     cursor = page.isDone ? null : page.continueCursor;
-    // Account for course authorization too, not only the stream's schedule bytes.
+    // Account for course authorization too, not only the stream's own bytes.
   } while (
     cursor !== null &&
     rows.length < SESSION_PAGE_SIZE &&

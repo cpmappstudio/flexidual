@@ -30,8 +30,8 @@ async function listPlayableRecordingDocuments(
     .sort((first, second) => first.startedAt - second.startedAt);
 }
 
-/** Stops at the first playable part: library pages probe many sessions. */
-export async function hasPlayableRecording(
+/** The class's first playable part, within the same bound as previews. */
+export async function firstPlayableRecording(
   ctx: QueryCtx,
   scheduleId: Id<"classSchedule">,
 ) {
@@ -41,10 +41,10 @@ export async function hasPlayableRecording(
     .withIndex("by_schedule", (q) =>
       q.eq("scheduleId", scheduleId).eq("status", "complete"),
     )) {
-    if (recording.url) return true;
-    if (++checked >= RECORDING_PART_LIMIT) return false;
+    if (recording.url) return recording;
+    if (++checked >= RECORDING_PART_LIMIT) return null;
   }
-  return false;
+  return null;
 }
 
 export const playbackPartValidator = v.object({

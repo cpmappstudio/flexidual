@@ -824,10 +824,11 @@ test("review fills a page across cheap excluded sessions while staying under its
   expect(metrics.documentsWritten.used).toBe(0);
 });
 
-test("lists only playable live recordings of the period in scope, newest first", async () => {
+test("lists each playable live class of the period in scope once, newest first", async () => {
   const f = await fixture();
   const recording = (
-    scheduleId: Id<"classSchedule">,
+    scheduleId: Id<"classSchedule"> | undefined,
+    startedAt: number,
     status: Doc<"recordings">["status"] = "complete",
     url: string | null = "https://media.test/part.mp4",
   ) =>
@@ -835,10 +836,10 @@ test("lists only playable live recordings of the period in scope, newest first",
       db.insert("recordings", {
         scheduleId,
         roomName: "test",
-        egressId: `egress-${scheduleId}-${status}-${url ?? "none"}`,
+        egressId: `egress-${scheduleId}-${startedAt}-${status}-${url ?? "none"}`,
         status,
         url: url ?? undefined,
-        startedAt: first,
+        startedAt,
       }),
     );
   const session = async (
@@ -853,13 +854,17 @@ test("lists only playable live recordings of the period in scope, newest first",
       scheduledEnd: scheduledStart + 3600_000,
       ...overrides,
     });
-    await recording(scheduleId);
+    await recording(scheduleId, scheduledStart);
     return scheduleId;
   };
   const older = await session(f.classId, 0);
   const otherCampus = await session(f.otherClassId, 1);
   const newer = await session(f.classId, 2, { schoolId: f.schoolId });
-  await recording(newer, "complete", null); // A part without a URL.
+  await recording(newer, first + 2.5 * 3600_000, "complete", null); // No URL.
+  // A reconnection split this class: it is listed once, at its first part.
+  const split = await session(f.classId, 8);
+  await recording(split, first + 8.5 * 3600_000);
+  await recording(undefined, first + 9 * 3600_000); // An event, not a class.
   await session(f.classId, 3, { status: "scheduled" });
   await session(f.classId, 4, { status: "cancelled" });
   await session(f.classId, 5, { sessionType: "abeka" });
@@ -875,6 +880,7 @@ test("lists only playable live recordings of the period in scope, newest first",
         status: "completed",
         scheduledStart: first + 7 * 3600_000,
       }),
+      first + 7 * 3600_000,
       status,
       url,
     );
@@ -891,19 +897,20 @@ test("lists only playable live recordings of the period in scope, newest first",
   const principal = f.as("principal");
   expect(await principal.query(recorded, campus)).toEqual({
     timeZone: "America/Tegucigalpa",
-    rows: [row(newer, 2), row(older, 0)],
+    rows: [row(split, 8), row(newer, 2), row(older, 0)],
     nextCursor: null,
   });
   const admin = f.as("admin");
   const institution = { academicPeriodId, cursor: null };
   expect((await admin.query(recorded, institution)).rows).toEqual([
+    row(split, 8),
     row(newer, 2),
     row(otherCampus, 1),
     row(older, 0),
   ]);
   expect(
     (await admin.query(recorded, { ...institution, classId: f.classId })).rows,
-  ).toEqual([row(newer, 2), row(older, 0)]);
+  ).toEqual([row(split, 8), row(newer, 2), row(older, 0)]);
 
   await expect(
     principal.query(recorded, { ...campus, classId: f.otherClassId }),
@@ -920,9 +927,38 @@ test("lists only playable live recordings of the period in scope, newest first",
     );
 });
 
-test("pages recorded classes across unrecorded sessions under the read budget", async () => {
+test("finds recorded classes behind many newer unrecorded classes and pages them under the read budget", async () => {
   const f = await fixture();
   const expected = await f.t.run(async ({ db }) => {
+    // Production shape: the latest classes, across many courses, were not recorded.
+    const courses = [];
+    for (let i = 0; i < 150; i++)
+      courses.push(
+        await db.insert("classes", {
+          name: `Course ${i}`,
+          description: "x".repeat(1000),
+          isActive: true,
+          schoolId: f.schoolId,
+          campusId: f.campusId,
+          academicPeriodId: f.academicPeriodId,
+          curriculumId: f.curriculumId,
+          createdAt: 0,
+          createdBy: f.admin,
+        }),
+      );
+    for (let i = 0; i < 400; i++) {
+      const scheduledStart = first + (200 + i) * 3600_000;
+      await db.insert("classSchedule", {
+        classId: courses[i % courses.length],
+        schoolId: f.schoolId,
+        scheduledStart,
+        scheduledEnd: scheduledStart + 3600_000,
+        roomName: `unrecorded-${i}`,
+        status: "completed",
+        createdAt: 0,
+        createdBy: f.admin,
+      });
+    }
     const ids = [];
     for (let i = 0; i < 150; i++) {
       const scheduledStart = first + i * 3600_000;
@@ -965,6 +1001,7 @@ test("pages recorded classes across unrecorded sessions under the read budget", 
       return { result, metrics: await ctx.meta.getTransactionMetrics() };
     });
     expect(result.rows.length).toBeLessThanOrEqual(20);
+    if (pageNumber === 0) expect(result.rows.length).toBeGreaterThan(0);
     expect(metrics.documentsWritten.used).toBe(0);
     maxRead = Math.max(maxRead, metrics.bytesRead.used);
     found.push(...result.rows.map(({ scheduleId }) => scheduleId));

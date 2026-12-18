@@ -658,7 +658,7 @@ function PeriodDashboard({
 
   return (
     <>
-      <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-3 @2xl:has-data-[expanded=true]:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-3">
         <PeopleMetric schoolId={schoolId} campusId={campusId} />
         <PeriodMetric
           period={period}
@@ -668,7 +668,7 @@ function PeriodDashboard({
         <AdminRecordedSessions scope={scope} />
       </div>
       <WeeklySessions scope={scope} period={period} today={today} />
-      <div className="grid grid-cols-1 gap-4 @5xl:grid-cols-2 @5xl:has-data-[expanded=true]:grid-cols-1 @5xl:has-[>:only-child]:grid-cols-1">
+      <div className="grid grid-cols-1 gap-4 @5xl:grid-cols-2 @5xl:has-[>:only-child]:grid-cols-1">
         {abeka}
         <AdminCourseProgress scope={scope} today={today} courses={options} />
       </div>

@@ -1,5 +1,6 @@
 import type { ReactNode, Ref } from "react";
-import { Maximize2, Minimize2 } from "lucide-react";
+import { Maximize2 } from "lucide-react";
+import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -7,29 +8,28 @@ import {
   CardContent,
   CardHeader,
 } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
-
-// An expanded card takes the whole row; its grid reacts through data-expanded.
-const expandedClass = (expanded?: boolean) => expanded && "col-span-full";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 
 export function MetricCard({
   title,
   icon,
   action,
-  expanded,
   children,
 }: {
   title: string;
   icon?: ReactNode;
   action?: ReactNode;
-  expanded?: boolean;
   children: ReactNode;
 }) {
   return (
-    <Card
-      data-expanded={expanded}
-      className={cn("min-w-0 gap-3 p-4", expandedClass(expanded))}
-    >
+    <Card className="min-w-0 gap-3 p-4">
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-sm font-medium">{title}</h2>
         {action ??
@@ -51,20 +51,15 @@ export function DashboardCard({
   title,
   headingRef,
   actions,
-  expanded,
   children,
 }: {
   title: string;
   headingRef?: Ref<HTMLHeadingElement>;
   actions?: ReactNode;
-  expanded?: boolean;
   children: ReactNode;
 }) {
   return (
-    <Card
-      data-expanded={expanded}
-      className={cn("min-w-0", expandedClass(expanded))}
-    >
+    <Card className="min-w-0">
       {/* Wraps instead of a fixed two-column grid so actions never squeeze the title. */}
       <CardHeader className="flex flex-wrap items-center justify-between gap-3 px-3 sm:px-6">
         <h2
@@ -85,29 +80,49 @@ export function DashboardCard({
   );
 }
 
-/** Disclosure for an in-place expanded view; the label names what it reveals. */
-export function ExpandToggle({
+/**
+ * Opens a card's complete view in a dialog, leaving the card as it is. The
+ * content mounts only while open, so its reads and paging start fresh each time.
+ */
+export function ExpandDialog({
   label,
-  expanded,
-  onExpandedChange,
+  title,
+  description,
+  children,
 }: {
   label: string;
-  expanded: boolean;
-  onExpandedChange: (expanded: boolean) => void;
+  title: string;
+  description?: string;
+  children: ReactNode;
 }) {
-  const Icon = expanded ? Minimize2 : Maximize2;
+  const t = useTranslations("common");
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      aria-label={label}
-      aria-expanded={expanded}
-      title={label}
-      className="cursor-pointer text-muted-foreground hover:bg-transparent hover:text-foreground dark:hover:bg-transparent"
-      onClick={() => onExpandedChange(!expanded)}
-    >
-      <Icon aria-hidden />
-    </Button>
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={label}
+          title={label}
+          className="cursor-pointer text-muted-foreground hover:bg-transparent hover:text-foreground dark:hover:bg-transparent"
+        >
+          <Maximize2 aria-hidden />
+        </Button>
+      </DialogTrigger>
+      <DialogContent
+        closeLabel={t("close")}
+        className="flex max-h-[90dvh] flex-col sm:max-w-4xl"
+        {...(description ? {} : { "aria-describedby": undefined })}
+      >
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          {description && <DialogDescription>{description}</DialogDescription>}
+        </DialogHeader>
+        <div className="-mx-1 min-h-0 overflow-y-auto overscroll-contain px-1">
+          {children}
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

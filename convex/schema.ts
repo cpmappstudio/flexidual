@@ -1589,7 +1589,9 @@ export default defineSchema({
     .index("by_schedule", ["scheduleId", "status"])
     .index("by_event_occurrence", ["eventOccurrenceId", "status"])
     .index("by_egress_id", ["egressId"])
-    .index("by_room", ["roomName"]),
+    .index("by_room", ["roomName"])
+    // The dashboard library walks recordings, not the far more numerous classes.
+    .index("by_status_and_started_at", ["status", "startedAt"]),
 
   /**
    * WHITEBOARD SESSIONS
