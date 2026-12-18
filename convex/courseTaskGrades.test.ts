@@ -1,6 +1,6 @@
 import { convexTest } from "convex-test";
 import { expect, test, vi } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { modules } from "./test.setup";
@@ -2085,3 +2085,130 @@ test("new graded file tasks default to assignment without reclassifying legacy o
     await s.teacher.query(api.courseTasks.get, { taskId: s.taskId }),
   ).not.toHaveProperty("gradingCategory");
 });
+
+test("confirming a reviewed older grade removes only its scale mark", async () => {
+  const { s, read, publish } = await olderInstitutionalDraft(4);
+  await publish();
+  const publications = () =>
+    s.t.run(({ db }) => db.query("courseTaskGradeHistory").collect());
+  const before = { grade: await read(), history: await publications() };
+  expect(before.grade.published?.institutionalScale).toBe(true);
+  expect(before.history).toMatchObject([{ institutionalScale: true }]);
+  const { points, updatedAt } = before.grade.published!;
+  const grades = [
+    {
+      gradeId: before.grade._id,
+      version: before.grade.version,
+      published: { points, updatedAt },
+      history: before.history.map((row) => row.version),
+    },
+  ];
+  const confirm = (dryRun: boolean) =>
+    s.t.mutation(internal.migration.confirmActivityPointGrades, {
+      dryRun,
+      grades,
+    });
+  const one = { grades: 1, results: 1, history: 1, alreadyConfirmed: 0 };
+
+  expect(await confirm(true)).toEqual(one);
+  expect(await read()).toEqual(before.grade);
+  expect(await publications()).toEqual(before.history);
+
+  expect(await confirm(false)).toEqual(one);
+  // The number, its author, its dates and the grade version stay untouched.
+  const after = await read();
+  expect(after.published).not.toHaveProperty("institutionalScale");
+  expect(after).toEqual({
+    ...before.grade,
+    published: { ...before.grade.published, institutionalScale: undefined },
+  });
+  expect(await publications()).toEqual(
+    before.history.map((row) => ({ ...row, institutionalScale: undefined })),
+  );
+  expect((await publications())[0]).not.toHaveProperty("institutionalScale");
+  const target = { taskId: s.taskId, studentId: s.users.student };
+  for (const viewer of [s.teacher, s.student]) {
+    const view = await viewer.query(api.courseTaskGrades.get, {
+      taskId: s.taskId,
+      ...(viewer === s.teacher ? { studentId: s.users.student } : {}),
+    });
+    expect(view.published).toMatchObject({ points: 4, updatedAt });
+    expect(view.published).not.toHaveProperty("institutionalPoints");
+  }
+  const history = await s.teacher.query(api.courseTaskGrades.history, {
+    ...target,
+    paginationOpts: { numItems: 10, cursor: null },
+  });
+  expect(history.page).toMatchObject([{ points: 4, updatedAt }]);
+  expect(history.page[0]).not.toHaveProperty("institutionalPoints");
+
+  expect(await confirm(false)).toEqual({
+    grades: 0,
+    results: 0,
+    history: 0,
+    alreadyConfirmed: 1,
+  });
+
+  // Undoing it leaves the grade and its history exactly as they were.
+  const undo = (dryRun: boolean) =>
+    s.t.mutation(internal.migration.undoConfirmActivityPointGrades, {
+      dryRun,
+      grades,
+    });
+  const undone = { grades: 1, results: 1, history: 1, alreadyUndone: 0 };
+  expect(await undo(true)).toEqual({ ...undone, editedSince: [] });
+  expect(await read()).toEqual(after);
+  expect(await undo(false)).toEqual({ ...undone, editedSince: [] });
+  expect(await read()).toEqual(before.grade);
+  expect(await publications()).toEqual(before.history);
+  expect(await undo(false)).toMatchObject({ grades: 0, alreadyUndone: 1 });
+
+  // A grade its teacher edited after the confirmation is left alone.
+  await confirm(false);
+  await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
+    ...s.args,
+    expectedVersion: before.grade.version,
+    operationId: "edited-since",
+    points: 3,
+  });
+  const edited = await read();
+  expect(await undo(false)).toEqual({
+    grades: 0,
+    results: 0,
+    history: 0,
+    alreadyUndone: 0,
+    editedSince: [before.grade._id],
+  });
+  expect(await read()).toEqual(edited);
+});
+
+test.each([
+  ["was edited after its review", 4, 1, "GRADE_CHANGED"],
+  ["is above the activity's maximum", 6, 0, "INVALID_TASK_GRADE"],
+])(
+  "an older grade that %s is not confirmed",
+  async (_, typed, versionsSince, error) => {
+    const { s, read } = await olderInstitutionalDraft(typed);
+    await s.t.run(({ db }) =>
+      db.patch("courseTasks", s.taskId, {
+        grading: { ...s.args.expectedGrading, maxPoints: 5 },
+      }),
+    );
+    const before = await read();
+    const { points, updatedAt } = before.draft!;
+    await expect(
+      s.t.mutation(internal.migration.confirmActivityPointGrades, {
+        dryRun: false,
+        grades: [
+          {
+            gradeId: before._id,
+            version: before.version - versionsSince,
+            draft: { points, updatedAt },
+            history: [],
+          },
+        ],
+      }),
+    ).rejects.toThrow(error);
+    expect(await read()).toEqual(before);
+  },
+);

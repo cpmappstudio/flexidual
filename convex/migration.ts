@@ -3,7 +3,7 @@ import { ConvexError, v, type Infer } from "convex/values";
 import { internalAction, type MutationCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { toCivilDate } from "../lib/time-zone";
 import { DEFAULT_INSTITUTION_GRADES } from "../lib/grades";
 import { deriveClassTypeFromSchedules } from "./model/classType";
@@ -18,6 +18,7 @@ import {
   setTaskCategory,
 } from "./model/gradingWeights";
 import { hasTaskGrades } from "./model/grading";
+import { isValidPoints } from "../lib/grading";
 
 const ACADEMIC_CLEANUP_CONFIRMATION =
   "DELETE_LEGACY_ACADEMIC_TEST_DATA" as const;
@@ -282,6 +283,192 @@ export const backfillGradebookCategories = internalMutation({
       });
     }
     return result;
+  },
+});
+
+const confirmedResult = v.object({ points: v.number(), updatedAt: v.number() });
+const confirmedGrades = v.array(
+  v.object({
+    gradeId: v.id("courseTaskGrades"),
+    version: v.number(),
+    draft: v.optional(confirmedResult),
+    published: v.optional(confirmedResult),
+    // Versions of its publications recorded with the mark.
+    history: v.array(v.number()),
+  }),
+);
+
+function isAsReviewed(
+  grade: Doc<"courseTaskGrades"> | null,
+  reviewed: Infer<typeof confirmedGrades>[number],
+): grade is Doc<"courseTaskGrades"> {
+  const unchanged = (kind: "draft" | "published") =>
+    grade?.[kind]?.points === reviewed[kind]?.points &&
+    grade?.[kind]?.updatedAt === reviewed[kind]?.updatedAt;
+  return (
+    grade?.version === reviewed.version &&
+    unchanged("draft") &&
+    unchanged("published")
+  );
+}
+
+function requireConfirmedGrades(grades: Infer<typeof confirmedGrades>) {
+  if (
+    grades.length > 100 ||
+    new Set(grades.map((grade) => grade.gradeId)).size !== grades.length
+  )
+    throw new ConvexError("INVALID_GRADE_REQUEST");
+}
+
+// Assignment grades saved before grades were entered in activity points carry
+// `institutionalScale`. For the grades listed, the institution confirmed that
+// the number already is activity points: only that mark is removed. The
+// number, its author and its dates stay as they are, and nothing is written
+// unless every listed grade is still exactly as it was reviewed.
+export const confirmActivityPointGrades = internalMutation({
+  args: {
+    dryRun: v.boolean(),
+    grades: confirmedGrades,
+  },
+  returns: v.object({
+    grades: v.number(),
+    results: v.number(),
+    history: v.number(),
+    alreadyConfirmed: v.number(),
+  }),
+  handler: async (ctx, { dryRun, grades }) => {
+    requireConfirmedGrades(grades);
+    const done = { grades: 0, results: 0, history: 0, alreadyConfirmed: 0 };
+    for (const reviewed of grades) {
+      const grade = await ctx.db.get("courseTaskGrades", reviewed.gradeId);
+      if (!isAsReviewed(grade, reviewed))
+        throw new ConvexError("GRADE_CHANGED");
+      const publications = await ctx.db
+        .query("courseTaskGradeHistory")
+        .withIndex("by_gradeId_and_version", (q) => q.eq("gradeId", grade._id))
+        .take(200);
+      const history = publications.filter((row) => row.institutionalScale);
+      const results = [grade.draft, grade.published].filter(
+        (result) => result?.institutionalScale,
+      );
+      if (!results.length && !history.length) {
+        done.alreadyConfirmed++;
+        continue;
+      }
+      if (
+        publications.length === 200 ||
+        history.map((row) => row.version).join() !==
+          [...reviewed.history].sort((a, b) => a - b).join()
+      )
+        throw new ConvexError("GRADE_CHANGED");
+      const task = await ctx.db.get("courseTasks", grade.taskId);
+      if (
+        !task?.grading ||
+        task.kind === "quiz" ||
+        // A number above the activity's maximum cannot be activity points.
+        [...results, ...history].some(
+          (result) =>
+            !isValidPoints(
+              result!.points,
+              task.grading!.maxPoints,
+              task.grading!.decimalPlaces,
+            ),
+        )
+      )
+        throw new ConvexError("INVALID_TASK_GRADE");
+      // A published cut keeps its own copy of these grades.
+      if (
+        await latestPublished(
+          ctx,
+          task.classId,
+          task.academicPeriodGroup?.groupId ?? null,
+        )
+      )
+        throw new ConvexError("GRADEBOOK_CUT_PUBLISHED");
+      if (await activePublication(ctx, task.classId))
+        throw new ConvexError("GRADEBOOK_PUBLICATION_IN_PROGRESS");
+      done.grades++;
+      done.results += results.length;
+      done.history += history.length;
+      if (dryRun) continue;
+      await ctx.db.patch("courseTaskGrades", grade._id, {
+        draft: grade.draft && { ...grade.draft, institutionalScale: undefined },
+        published: grade.published && {
+          ...grade.published,
+          institutionalScale: undefined,
+        },
+      });
+      for (const row of history)
+        await ctx.db.patch("courseTaskGradeHistory", row._id, {
+          institutionalScale: undefined,
+        });
+    }
+    return done;
+  },
+});
+
+// Undoes confirmActivityPointGrades for the same list: the mark goes back on
+// every grade that is still as it was confirmed. A grade its teacher edited
+// since then is left alone and reported.
+export const undoConfirmActivityPointGrades = internalMutation({
+  args: { dryRun: v.boolean(), grades: confirmedGrades },
+  returns: v.object({
+    grades: v.number(),
+    results: v.number(),
+    history: v.number(),
+    alreadyUndone: v.number(),
+    editedSince: v.array(v.id("courseTaskGrades")),
+  }),
+  handler: async (ctx, { dryRun, grades }) => {
+    requireConfirmedGrades(grades);
+    const done = {
+      grades: 0,
+      results: 0,
+      history: 0,
+      alreadyUndone: 0,
+      editedSince: [] as Id<"courseTaskGrades">[],
+    };
+    for (const reviewed of grades) {
+      const grade = await ctx.db.get("courseTaskGrades", reviewed.gradeId);
+      if (!isAsReviewed(grade, reviewed)) {
+        done.editedSince.push(reviewed.gradeId);
+        continue;
+      }
+      const history = (
+        await ctx.db
+          .query("courseTaskGradeHistory")
+          .withIndex("by_gradeId_and_version", (q) =>
+            q.eq("gradeId", grade._id),
+          )
+          .take(200)
+      ).filter(
+        (row) =>
+          !row.institutionalScale && reviewed.history.includes(row.version),
+      );
+      const results = [grade.draft, grade.published].filter(
+        (result) => result && !result.institutionalScale,
+      );
+      if (!results.length && !history.length) {
+        done.alreadyUndone++;
+        continue;
+      }
+      done.grades++;
+      done.results += results.length;
+      done.history += history.length;
+      if (dryRun) continue;
+      await ctx.db.patch("courseTaskGrades", grade._id, {
+        draft: grade.draft && { ...grade.draft, institutionalScale: true },
+        published: grade.published && {
+          ...grade.published,
+          institutionalScale: true,
+        },
+      });
+      for (const row of history)
+        await ctx.db.patch("courseTaskGradeHistory", row._id, {
+          institutionalScale: true,
+        });
+    }
+    return done;
   },
 });
 
