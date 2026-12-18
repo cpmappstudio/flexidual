@@ -639,6 +639,19 @@ test("history is fetched only when expanded and publishing requires a saved, cur
   expect(saveDraft).not.toHaveBeenCalled();
 });
 
+test("the mouse wheel and the arrow keys cannot change a grade", () => {
+  render(<CourseTaskGrade {...props} />);
+  const input = screen.getByLabelText("points");
+  input.focus();
+  // A number field only steps on the wheel while it has focus.
+  fireEvent.wheel(input, { deltaY: -100 });
+  expect(document.activeElement).not.toBe(input);
+  for (const key of ["ArrowUp", "ArrowDown"])
+    expect(fireEvent.keyDown(input, { key })).toBe(false);
+  expect(fireEvent.keyDown(input, { key: "5" })).toBe(true);
+  expect(saveDraft).not.toHaveBeenCalled();
+});
+
 test("out-of-range and excessive-precision grades cannot be saved", () => {
   render(<CourseTaskGrade {...props} />);
   for (const value of ["-1", "20.01", "1.234", ""]) {

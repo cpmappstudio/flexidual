@@ -443,6 +443,13 @@ export function GradeEditor({
           step={10 ** -(grading?.decimalPlaces ?? 2)}
           value={points}
           onChange={(e) => edit({ points: e.target.value })}
+          // The wheel and the arrow keys step the number, and autosave would
+          // then record a grade nobody typed.
+          onWheel={(e) => e.currentTarget.blur()}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowUp" || e.key === "ArrowDown")
+              e.preventDefault();
+          }}
           required
           aria-invalid={Boolean(draft && !valid && hasChanges)}
           readOnly={busy || waiting || stale}
