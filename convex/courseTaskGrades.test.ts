@@ -390,14 +390,14 @@ test("drafts remain private; publication and correction preserve previous publis
   await expect(
     s.student.mutation(api.courseTaskGrades.saveDraft, {
       ...s.args,
-      institutionalPoints: 85.17,
+      points: 17.03,
       expectedVersion: 2,
     }),
   ).rejects.toThrow("PERMISSION_DENIED");
   await expect(
     s.teacher.mutation(api.courseTaskGrades.saveDraft, {
       ...s.args,
-      institutionalPoints: 100.01,
+      points: 20.01,
       expectedVersion: 2,
     }),
   ).rejects.toThrow("INVALID_TASK_GRADE");
@@ -405,7 +405,7 @@ test("drafts remain private; publication and correction preserve previous publis
     ...s.args,
     expectedVersion: 2,
     operationId: "save-2",
-    institutionalPoints: 85.17,
+    points: 17.03,
   });
   expect(
     await s.student.query(api.courseTaskGrades.get, { taskId: s.taskId }),
@@ -421,23 +421,15 @@ test("drafts remain private; publication and correction preserve previous publis
     paginationOpts: { cursor: null, numItems: 1 },
   });
   expect(history.page).toHaveLength(1);
-  expect(history.page[0]).toMatchObject({
-    points: expect.closeTo(17.034, 10),
-    institutionalPoints: 85.17,
-    version: 4,
-  });
+  expect(history.page[0]).toMatchObject({ points: 17.03, version: 4 });
+  expect(history.page[0].institutionalPoints).toBeUndefined();
   const updated = await s.student.query(api.courseTaskGrades.get, {
     taskId: s.taskId,
   });
-  expect(updated).toMatchObject({
-    published: {
-      points: expect.closeTo(17.034, 10),
-      institutionalPoints: 85.17,
-    },
-    draft: null,
-  });
-  // An earlier tab ignores the new field and normalizes activity points itself.
-  expect(gradeToScale(updated.published!.points, updated.grading!)).toBe(85.17);
+  expect(updated).toMatchObject({ published: { points: 17.03 }, draft: null });
+  expect(updated.published!.institutionalPoints).toBeUndefined();
+  // Averages convert activity points to the institutional scale.
+  expect(gradeToScale(updated.published!.points, updated.grading!)).toBe(85.15);
   expect(history.isDone).toBe(false);
   const next = await s.teacher.query(api.courseTaskGrades.history, {
     taskId: s.taskId,
@@ -572,7 +564,7 @@ test("neither publication path can expose an invalid stored draft", async () => 
   const s = await setup();
   await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
     ...s.args,
-    institutionalPoints: 85,
+    points: 17,
   });
   await s.t.run(async (ctx) => {
     const grade = await ctx.db
@@ -611,12 +603,25 @@ test("neither publication path can expose an invalid stored draft", async () => 
   ).toHaveLength(0);
 });
 
-test("an older client can keep the exact institutional score in a private comment edit", async () => {
+async function olderInstitutionalDraft(points: number) {
   const s = await setup();
   await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
     ...s.args,
-    institutionalPoints: 85.17,
+    points: 17,
   });
+  const read = () =>
+    s.t.run(async ({ db }) => (await db.query("courseTaskGrades").first())!);
+  const grade = await read();
+  await s.t.run(({ db }) =>
+    db.patch("courseTaskGrades", grade._id, {
+      draft: { ...grade.draft!, points, institutionalScale: true },
+    }),
+  );
+  return { s, read };
+}
+
+test("a comment edit keeps an older institutional score exactly as stored", async () => {
+  const { s } = await olderInstitutionalDraft(85.17);
   await s.teacher.mutation(api.courseTaskGrades.publish, {
     ...s.args,
     expectedVersion: 1,
@@ -656,11 +661,72 @@ test("an older client can keep the exact institutional score in a private commen
   expect(student.published).toEqual(before.published);
 });
 
+test.each([5.5, 6])(
+  "an older score of %s above a maximum of 5 changes only when its teacher types a new number",
+  async (typed) => {
+    const { s, read } = await olderInstitutionalDraft(typed);
+    const grading = { ...s.args.expectedGrading, maxPoints: 5 };
+    await s.t.run(({ db }) =>
+      db.patch("courseTasks", s.taskId, { grading }),
+    );
+    const args = { ...s.args, expectedGrading: grading, expectedVersion: 1 };
+    const target = { taskId: s.taskId, studentId: s.users.student };
+    expect(
+      (await s.teacher.query(api.courseTaskGrades.get, target)).draft,
+    ).toMatchObject({ institutionalPoints: typed });
+
+    const before = await read();
+    // A page loaded before the change still sends institutional points.
+    await expect(
+      s.teacher.mutation(api.courseTaskGrades.saveDraft, {
+        ...args,
+        points: undefined,
+        institutionalPoints: 4,
+        operationId: "older-page",
+      }),
+    ).rejects.toThrow("INVALID_TASK_GRADE");
+    await expect(
+      s.teacher.mutation(api.courseTaskGrades.saveDraft, {
+        ...args,
+        points: typed + 1,
+        operationId: "above-maximum",
+      }),
+    ).rejects.toThrow("INVALID_TASK_GRADE");
+    expect(await read()).toEqual(before);
+
+    await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
+      ...args,
+      points: typed,
+      comment: "Comment only",
+      operationId: "comment",
+    });
+    expect((await read()).draft).toMatchObject({
+      points: typed,
+      institutionalScale: true,
+      comment: "Comment only",
+    });
+
+    await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
+      ...args,
+      expectedVersion: 2,
+      points: 4.5,
+      comment: "Comment only",
+      operationId: "new-number",
+    });
+    const corrected = (await read()).draft!;
+    expect(corrected.points).toBe(4.5);
+    expect(corrected.institutionalScale).toBeUndefined();
+    expect(
+      (await s.teacher.query(api.courseTaskGrades.get, target)).draft,
+    ).toMatchObject({ points: 4.5 });
+  },
+);
+
 test("only task managers receive inline draft grades on the current submissions page", async () => {
   const s = await setup();
   await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
     ...s.args,
-    institutionalPoints: 82.5,
+    points: 16.5,
   });
   const args = {
     taskId: s.taskId,
@@ -674,7 +740,7 @@ test("only task managers receive inline draft grades on the current submissions 
     page.page.find((row) => row.studentId === s.users.student)?.grade,
   ).toMatchObject({
     version: 1,
-    draft: { institutionalPoints: 82.5 },
+    draft: { points: 16.5 },
     published: null,
   });
   await expect(

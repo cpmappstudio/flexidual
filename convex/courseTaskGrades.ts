@@ -205,21 +205,20 @@ export const saveDraft = mutation({
     if (task.kind === "quiz") throw new ConvexError("QUIZ_REVIEW_REQUIRED");
     if (!sameGradingConfiguration(grading, args.expectedGrading))
       throw new ConvexError("TASK_GRADING_CHANGED");
-    if (
-      (args.points === undefined) ===
-      (args.institutionalPoints === undefined)
-    )
+    // Grades are entered in activity points. A page loaded before that change
+    // still sends institutional points and must be reloaded.
+    if (args.points === undefined || args.institutionalPoints !== undefined)
       throw new ConvexError("INVALID_TASK_GRADE");
 
     const previous = grade?.draft ?? grade?.published;
-    // A client can save only a comment with the exact points it received.
-    // Keep the institutional score instead of treating its projection as new.
+    // An unchanged number, as typed or as projected, keeps an older
+    // institutional score exactly as stored: only the comment is being edited.
     const institutionalPoints =
-      args.institutionalPoints ??
-      (previous?.institutionalScale &&
-      args.points === projectGrade(previous, grading).points
+      previous?.institutionalScale &&
+      (args.points === previous.points ||
+        args.points === projectGrade(previous, grading).points)
         ? previous.points
-        : undefined);
+        : undefined;
     const points = institutionalPoints ?? args.points;
     const institutionalScale: true | undefined =
       institutionalPoints === undefined ? undefined : true;

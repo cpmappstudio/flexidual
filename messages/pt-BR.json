@@ -481,7 +481,7 @@
     "settingsError": "Não foi possível salvar. Verifique os valores e suas permissões.",
     "gradable": "Avaliar esta atividade",
     "maxPoints": "Pontuação máxima",
-    "configurationHint": "Usa a escala institucional no momento da configuração. Após uma avaliação, a escala não pode ser alterada.",
+    "configurationHint": "A pontuação obtida é registrada sobre este máximo. Após uma avaliação, o máximo não pode ser alterado.",
     "configurationLocked": "Esta atividade já tem avaliações. Sua escala não pode ser alterada.",
     "invalidPoints": "Informe pontos máximos positivos com a precisão decimal permitida.",
     "publishedAt": "Publicada · {date}",
