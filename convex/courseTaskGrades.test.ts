@@ -510,8 +510,7 @@ test("bulk publishing covers all saved drafts in batches and preserves stale and
           recipientId,
           version: 1,
           draft: {
-            points: i,
-            institutionalScale: true,
+            points: i / 10,
             submissionRevision: 0,
             updatedAt: i + 1,
             authorId: s.users.teacher,
@@ -556,7 +555,7 @@ test("bulk publishing covers all saved drafts in batches and preserves stale and
     history: await ctx.db.query("courseTaskGradeHistory").collect(),
   }));
   expect(grades.later?.published).toBeUndefined();
-  expect(grades.later?.draft?.points).toBe(51);
+  expect(grades.later?.draft?.points).toBe(5.1);
   expect(grades.history).toHaveLength(52);
 });
 
@@ -617,16 +616,66 @@ async function olderInstitutionalDraft(points: number) {
       draft: { ...grade.draft!, points, institutionalScale: true },
     }),
   );
-  return { s, read };
+  // Older grades were published before publishing them required retyping.
+  const publish = async () => {
+    const { _id, version, draft } = await read();
+    await s.t.run(async ({ db }) => {
+      await db.patch("courseTaskGrades", _id, {
+        draft: undefined,
+        published: draft,
+        version: version + 1,
+        lastOperationId: "publish-1",
+        lastOperationKind: "publish",
+      });
+      await db.insert("courseTaskGradeHistory", {
+        ...draft!,
+        gradeId: _id,
+        version: version + 1,
+      });
+    });
+  };
+  return { s, read, publish };
 }
 
-test("a comment edit keeps an older institutional score exactly as stored", async () => {
-  const { s } = await olderInstitutionalDraft(85.17);
-  await s.teacher.mutation(api.courseTaskGrades.publish, {
+test("an older draft is not published until its teacher types the number again", async () => {
+  const { s, read } = await olderInstitutionalDraft(4);
+  const before = await read();
+  const task = { taskId: s.taskId };
+  const publish = () =>
+    s.teacher.mutation(api.courseTaskGrades.publish, {
+      ...s.args,
+      expectedVersion: before.version,
+      operationId: `publish-${Math.random()}`,
+    });
+  expect(
+    await s.teacher.query(api.courseTaskGrades.hasPublishableDrafts, task),
+  ).toBe(false);
+  await expect(publish()).rejects.toThrow("INVALID_TASK_GRADE");
+  expect(
+    await s.teacher.mutation(api.courseTaskGrades.publishAll, {
+      ...task,
+      operationId: "bulk",
+    }),
+  ).toEqual({ published: 0, skipped: 1, continuation: null });
+  expect(await read()).toEqual(before);
+
+  before.version = await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
     ...s.args,
-    expectedVersion: 1,
-    operationId: "publish-1",
+    expectedVersion: before.version,
+    operationId: "retyped",
+    points: 5,
   });
+  expect(
+    await s.teacher.query(api.courseTaskGrades.hasPublishableDrafts, task),
+  ).toBe(true);
+  await publish();
+  expect((await read()).published).toMatchObject({ points: 5 });
+  expect((await read()).published).not.toHaveProperty("institutionalScale");
+});
+
+test("a comment edit keeps an older institutional score exactly as stored", async () => {
+  const { s, publish } = await olderInstitutionalDraft(85.17);
+  await publish();
   const target = { taskId: s.taskId, studentId: s.users.student };
   const before = await s.teacher.query(api.courseTaskGrades.get, target);
   const edit = {
@@ -666,9 +715,7 @@ test.each([5.5, 6])(
   async (typed) => {
     const { s, read } = await olderInstitutionalDraft(typed);
     const grading = { ...s.args.expectedGrading, maxPoints: 5 };
-    await s.t.run(({ db }) =>
-      db.patch("courseTasks", s.taskId, { grading }),
-    );
+    await s.t.run(({ db }) => db.patch("courseTasks", s.taskId, { grading }));
     const args = { ...s.args, expectedGrading: grading, expectedVersion: 1 };
     const target = { taskId: s.taskId, studentId: s.users.student };
     expect(

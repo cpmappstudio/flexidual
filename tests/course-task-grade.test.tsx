@@ -725,8 +725,12 @@ test("an older institutional grade shows the number its teacher typed until that
   expect(input.max).toBe("100");
   expect(input.getAttribute("aria-invalid")).toBe("false");
   expect(screen.queryByDisplayValue("0.275")).toBeNull();
-  // The teacher is asked to review it for as long as it stays an older grade.
+  // The teacher is asked to review it for as long as it stays an older grade,
+  // and it cannot be published as it is.
   expect(screen.getByText("reviewOlderGrade")).toBeTruthy();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "publish" }).disabled,
+  ).toBe(true);
 
   fireEvent.change(screen.getByLabelText("comment"), {
     target: { value: "Comment only" },
@@ -759,5 +763,7 @@ test("an older institutional grade shows the number its teacher typed until that
     updatedAt: 2,
   };
   view.rerender(<CourseTaskGrade {...props} />);
-  await waitFor(() => expect(screen.queryByText("reviewOlderGrade")).toBeNull());
+  await waitFor(() =>
+    expect(screen.queryByText("reviewOlderGrade")).toBeNull(),
+  );
 });

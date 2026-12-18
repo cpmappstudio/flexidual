@@ -302,7 +302,8 @@ export const publish = mutation({
       draft.submissionRevision !== recipient.submissionRevision
     )
       throw new ConvexError("TASK_SUBMISSION_CHANGED");
-    if (!isValidTaskGrade(draft, grading))
+    // A number typed for the institutional scale must be entered again first.
+    if (draft.institutionalScale || !isValidTaskGrade(draft, grading))
       throw new ConvexError("INVALID_TASK_GRADE");
     if (
       task.kind === "quiz" &&
@@ -343,7 +344,12 @@ async function publishableDraft(
   questions: Doc<"courseQuizQuestions">[] | null,
 ) {
   const draft = individualDraft(grade);
-  if (!task.grading || !draft || !isValidTaskGrade(draft, task.grading))
+  if (
+    !task.grading ||
+    !draft ||
+    draft.institutionalScale ||
+    !isValidTaskGrade(draft, task.grading)
+  )
     return undefined;
   const recipient = await ctx.db.get("courseTaskRecipients", grade.recipientId);
   if (

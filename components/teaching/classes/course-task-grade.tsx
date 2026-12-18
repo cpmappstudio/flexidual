@@ -296,6 +296,7 @@ export function GradeEditor({
       ((!compact || Boolean(renderActions)) && needsCurrentRevision));
   const canPublish =
     !grade.cutPublished &&
+    !olderGrade &&
     !busy &&
     !waiting &&
     !stale &&
