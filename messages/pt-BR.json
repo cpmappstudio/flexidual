@@ -42,6 +42,7 @@
     "noComment": "Sem comentário publicado",
     "commentFor": "Comentário de {student} · {activity}",
     "reviewFor": "Revisar {activity} de {student}",
+    "reviewGrade": "Revisar nota",
     "categoryFor": "Alterar categoria de {name} ({category})",
     "dueDate": "Entrega {date}",
     "notAssigned": "Não atribuída a este estudante",

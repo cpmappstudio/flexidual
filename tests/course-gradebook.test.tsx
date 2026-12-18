@@ -485,6 +485,24 @@ test("a corrected quiz shows the draft next to its published score, including ze
   expect(within(quiz).getByText("Published · 0")).toBeTruthy();
 });
 
+test("a grade that needs review says so instead of looking ungraded", () => {
+  state.reports.first!.rows[0].scores[quizId] = {
+    assigned: true,
+    points: null,
+    hasDraft: true,
+    needsReview: false,
+    issue: "invalid",
+  };
+  render(gradebook());
+  const cell = screen.getByRole("button", {
+    name: "Review Decimals quiz for Ana",
+  });
+  expect(cell.textContent).toBe(messages.gradebook.reviewGrade);
+  expect(cell.getAttribute("aria-description")).toBe(
+    `${messages.gradebook.reviewGrade} · ${messages.gradebook.publication.issue.invalid}`,
+  );
+});
+
 test.each(["students", "report"])(
   "the table waits for %s instead of showing an empty result",
   (source) => {

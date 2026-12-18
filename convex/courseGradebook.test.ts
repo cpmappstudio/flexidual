@@ -351,27 +351,18 @@ test("course weights override institutional weights without applying the academi
   });
 });
 
-test("institutional-scale scores preserve their ratio when the current reporting scale changes", async () => {
+test("an older grade is not shown or counted until the teacher confirms its number", async () => {
   const f = await setup();
   await setGrade(f, f.assignmentId, {
     published: 2.5,
     institutionalScale: true,
   });
-  await f.t.run(({ db }) =>
-    db.patch("schools", f.schoolId, {
-      gradingPolicy: { ...policy, scaleMax: 7 },
-    }),
-  );
   const report = await f.teacher.query(api.courseGradebook.get, f.args);
-  expect(
-    report.activities.find(({ id }) => id === f.assignmentId)?.maxPoints,
-  ).toBe(20);
-  expect(report.rows[0].scores[f.assignmentId].points).toBe(10);
-  expect(report.rows[0].total).toEqual({
-    percentage: 50,
-    grade: 3.5,
-    provisional: true,
+  expect(report.rows[0].scores[f.assignmentId]).toMatchObject({
+    points: null,
+    issue: "invalid",
   });
+  expect(report.rows[0].total).toMatchObject({ grade: null });
 });
 
 test("missing category weights hide only the total, not the published activity grade", async () => {
