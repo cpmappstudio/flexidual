@@ -1,6 +1,6 @@
 import { convexTest } from "convex-test";
 import { expect, test, vi } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { modules } from "./test.setup";
@@ -390,14 +390,14 @@ test("drafts remain private; publication and correction preserve previous publis
   await expect(
     s.student.mutation(api.courseTaskGrades.saveDraft, {
       ...s.args,
-      institutionalPoints: 85.17,
+      points: 17.03,
       expectedVersion: 2,
     }),
   ).rejects.toThrow("PERMISSION_DENIED");
   await expect(
     s.teacher.mutation(api.courseTaskGrades.saveDraft, {
       ...s.args,
-      institutionalPoints: 100.01,
+      points: 20.01,
       expectedVersion: 2,
     }),
   ).rejects.toThrow("INVALID_TASK_GRADE");
@@ -405,7 +405,7 @@ test("drafts remain private; publication and correction preserve previous publis
     ...s.args,
     expectedVersion: 2,
     operationId: "save-2",
-    institutionalPoints: 85.17,
+    points: 17.03,
   });
   expect(
     await s.student.query(api.courseTaskGrades.get, { taskId: s.taskId }),
@@ -421,23 +421,15 @@ test("drafts remain private; publication and correction preserve previous publis
     paginationOpts: { cursor: null, numItems: 1 },
   });
   expect(history.page).toHaveLength(1);
-  expect(history.page[0]).toMatchObject({
-    points: expect.closeTo(17.034, 10),
-    institutionalPoints: 85.17,
-    version: 4,
-  });
+  expect(history.page[0]).toMatchObject({ points: 17.03, version: 4 });
+  expect(history.page[0].institutionalPoints).toBeUndefined();
   const updated = await s.student.query(api.courseTaskGrades.get, {
     taskId: s.taskId,
   });
-  expect(updated).toMatchObject({
-    published: {
-      points: expect.closeTo(17.034, 10),
-      institutionalPoints: 85.17,
-    },
-    draft: null,
-  });
-  // An earlier tab ignores the new field and normalizes activity points itself.
-  expect(gradeToScale(updated.published!.points, updated.grading!)).toBe(85.17);
+  expect(updated).toMatchObject({ published: { points: 17.03 }, draft: null });
+  expect(updated.published!.institutionalPoints).toBeUndefined();
+  // Averages convert activity points to the institutional scale.
+  expect(gradeToScale(updated.published!.points, updated.grading!)).toBe(85.15);
   expect(history.isDone).toBe(false);
   const next = await s.teacher.query(api.courseTaskGrades.history, {
     taskId: s.taskId,
@@ -518,8 +510,7 @@ test("bulk publishing covers all saved drafts in batches and preserves stale and
           recipientId,
           version: 1,
           draft: {
-            points: i,
-            institutionalScale: true,
+            points: i / 10,
             submissionRevision: 0,
             updatedAt: i + 1,
             authorId: s.users.teacher,
@@ -564,7 +555,7 @@ test("bulk publishing covers all saved drafts in batches and preserves stale and
     history: await ctx.db.query("courseTaskGradeHistory").collect(),
   }));
   expect(grades.later?.published).toBeUndefined();
-  expect(grades.later?.draft?.points).toBe(51);
+  expect(grades.later?.draft?.points).toBe(5.1);
   expect(grades.history).toHaveLength(52);
 });
 
@@ -572,7 +563,7 @@ test("neither publication path can expose an invalid stored draft", async () => 
   const s = await setup();
   await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
     ...s.args,
-    institutionalPoints: 85,
+    points: 17,
   });
   await s.t.run(async (ctx) => {
     const grade = await ctx.db
@@ -611,17 +602,80 @@ test("neither publication path can expose an invalid stored draft", async () => 
   ).toHaveLength(0);
 });
 
-test("an older client can keep the exact institutional score in a private comment edit", async () => {
+async function olderInstitutionalDraft(points: number) {
   const s = await setup();
   await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
     ...s.args,
-    institutionalPoints: 85.17,
+    points: 17,
   });
-  await s.teacher.mutation(api.courseTaskGrades.publish, {
+  const read = () =>
+    s.t.run(async ({ db }) => (await db.query("courseTaskGrades").first())!);
+  const grade = await read();
+  await s.t.run(({ db }) =>
+    db.patch("courseTaskGrades", grade._id, {
+      draft: { ...grade.draft!, points, institutionalScale: true },
+    }),
+  );
+  // Older grades were published before publishing them required retyping.
+  const publish = async () => {
+    const { _id, version, draft } = await read();
+    await s.t.run(async ({ db }) => {
+      await db.patch("courseTaskGrades", _id, {
+        draft: undefined,
+        published: draft,
+        version: version + 1,
+        lastOperationId: "publish-1",
+        lastOperationKind: "publish",
+      });
+      await db.insert("courseTaskGradeHistory", {
+        ...draft!,
+        gradeId: _id,
+        version: version + 1,
+      });
+    });
+  };
+  return { s, read, publish };
+}
+
+test("an older draft is not published until its teacher types the number again", async () => {
+  const { s, read } = await olderInstitutionalDraft(4);
+  const before = await read();
+  const task = { taskId: s.taskId };
+  const publish = () =>
+    s.teacher.mutation(api.courseTaskGrades.publish, {
+      ...s.args,
+      expectedVersion: before.version,
+      operationId: `publish-${Math.random()}`,
+    });
+  expect(
+    await s.teacher.query(api.courseTaskGrades.hasPublishableDrafts, task),
+  ).toBe(false);
+  await expect(publish()).rejects.toThrow("INVALID_TASK_GRADE");
+  expect(
+    await s.teacher.mutation(api.courseTaskGrades.publishAll, {
+      ...task,
+      operationId: "bulk",
+    }),
+  ).toEqual({ published: 0, skipped: 1, continuation: null });
+  expect(await read()).toEqual(before);
+
+  before.version = await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
     ...s.args,
-    expectedVersion: 1,
-    operationId: "publish-1",
+    expectedVersion: before.version,
+    operationId: "retyped",
+    points: 5,
   });
+  expect(
+    await s.teacher.query(api.courseTaskGrades.hasPublishableDrafts, task),
+  ).toBe(true);
+  await publish();
+  expect((await read()).published).toMatchObject({ points: 5 });
+  expect((await read()).published).not.toHaveProperty("institutionalScale");
+});
+
+test("a comment edit keeps an older institutional score exactly as stored", async () => {
+  const { s, publish } = await olderInstitutionalDraft(85.17);
+  await publish();
   const target = { taskId: s.taskId, studentId: s.users.student };
   const before = await s.teacher.query(api.courseTaskGrades.get, target);
   const edit = {
@@ -656,11 +710,70 @@ test("an older client can keep the exact institutional score in a private commen
   expect(student.published).toEqual(before.published);
 });
 
+test.each([5.5, 6])(
+  "an older score of %s above a maximum of 5 changes only when its teacher types a new number",
+  async (typed) => {
+    const { s, read } = await olderInstitutionalDraft(typed);
+    const grading = { ...s.args.expectedGrading, maxPoints: 5 };
+    await s.t.run(({ db }) => db.patch("courseTasks", s.taskId, { grading }));
+    const args = { ...s.args, expectedGrading: grading, expectedVersion: 1 };
+    const target = { taskId: s.taskId, studentId: s.users.student };
+    expect(
+      (await s.teacher.query(api.courseTaskGrades.get, target)).draft,
+    ).toMatchObject({ institutionalPoints: typed });
+
+    const before = await read();
+    // A page loaded before the change still sends institutional points.
+    await expect(
+      s.teacher.mutation(api.courseTaskGrades.saveDraft, {
+        ...args,
+        points: undefined,
+        institutionalPoints: 4,
+        operationId: "older-page",
+      }),
+    ).rejects.toThrow("INVALID_TASK_GRADE");
+    await expect(
+      s.teacher.mutation(api.courseTaskGrades.saveDraft, {
+        ...args,
+        points: typed + 1,
+        operationId: "above-maximum",
+      }),
+    ).rejects.toThrow("INVALID_TASK_GRADE");
+    expect(await read()).toEqual(before);
+
+    await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
+      ...args,
+      points: typed,
+      comment: "Comment only",
+      operationId: "comment",
+    });
+    expect((await read()).draft).toMatchObject({
+      points: typed,
+      institutionalScale: true,
+      comment: "Comment only",
+    });
+
+    await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
+      ...args,
+      expectedVersion: 2,
+      points: 4.5,
+      comment: "Comment only",
+      operationId: "new-number",
+    });
+    const corrected = (await read()).draft!;
+    expect(corrected.points).toBe(4.5);
+    expect(corrected.institutionalScale).toBeUndefined();
+    expect(
+      (await s.teacher.query(api.courseTaskGrades.get, target)).draft,
+    ).toMatchObject({ points: 4.5 });
+  },
+);
+
 test("only task managers receive inline draft grades on the current submissions page", async () => {
   const s = await setup();
   await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
     ...s.args,
-    institutionalPoints: 82.5,
+    points: 16.5,
   });
   const args = {
     taskId: s.taskId,
@@ -674,7 +787,7 @@ test("only task managers receive inline draft grades on the current submissions 
     page.page.find((row) => row.studentId === s.users.student)?.grade,
   ).toMatchObject({
     version: 1,
-    draft: { institutionalPoints: 82.5 },
+    draft: { points: 16.5 },
     published: null,
   });
   await expect(
@@ -1972,3 +2085,130 @@ test("new graded file tasks default to assignment without reclassifying legacy o
     await s.teacher.query(api.courseTasks.get, { taskId: s.taskId }),
   ).not.toHaveProperty("gradingCategory");
 });
+
+test("confirming a reviewed older grade removes only its scale mark", async () => {
+  const { s, read, publish } = await olderInstitutionalDraft(4);
+  await publish();
+  const publications = () =>
+    s.t.run(({ db }) => db.query("courseTaskGradeHistory").collect());
+  const before = { grade: await read(), history: await publications() };
+  expect(before.grade.published?.institutionalScale).toBe(true);
+  expect(before.history).toMatchObject([{ institutionalScale: true }]);
+  const { points, updatedAt } = before.grade.published!;
+  const grades = [
+    {
+      gradeId: before.grade._id,
+      version: before.grade.version,
+      published: { points, updatedAt },
+      history: before.history.map((row) => row.version),
+    },
+  ];
+  const confirm = (dryRun: boolean) =>
+    s.t.mutation(internal.migration.confirmActivityPointGrades, {
+      dryRun,
+      grades,
+    });
+  const one = { grades: 1, results: 1, history: 1, alreadyConfirmed: 0 };
+
+  expect(await confirm(true)).toEqual(one);
+  expect(await read()).toEqual(before.grade);
+  expect(await publications()).toEqual(before.history);
+
+  expect(await confirm(false)).toEqual(one);
+  // The number, its author, its dates and the grade version stay untouched.
+  const after = await read();
+  expect(after.published).not.toHaveProperty("institutionalScale");
+  expect(after).toEqual({
+    ...before.grade,
+    published: { ...before.grade.published, institutionalScale: undefined },
+  });
+  expect(await publications()).toEqual(
+    before.history.map((row) => ({ ...row, institutionalScale: undefined })),
+  );
+  expect((await publications())[0]).not.toHaveProperty("institutionalScale");
+  const target = { taskId: s.taskId, studentId: s.users.student };
+  for (const viewer of [s.teacher, s.student]) {
+    const view = await viewer.query(api.courseTaskGrades.get, {
+      taskId: s.taskId,
+      ...(viewer === s.teacher ? { studentId: s.users.student } : {}),
+    });
+    expect(view.published).toMatchObject({ points: 4, updatedAt });
+    expect(view.published).not.toHaveProperty("institutionalPoints");
+  }
+  const history = await s.teacher.query(api.courseTaskGrades.history, {
+    ...target,
+    paginationOpts: { numItems: 10, cursor: null },
+  });
+  expect(history.page).toMatchObject([{ points: 4, updatedAt }]);
+  expect(history.page[0]).not.toHaveProperty("institutionalPoints");
+
+  expect(await confirm(false)).toEqual({
+    grades: 0,
+    results: 0,
+    history: 0,
+    alreadyConfirmed: 1,
+  });
+
+  // Undoing it leaves the grade and its history exactly as they were.
+  const undo = (dryRun: boolean) =>
+    s.t.mutation(internal.migration.undoConfirmActivityPointGrades, {
+      dryRun,
+      grades,
+    });
+  const undone = { grades: 1, results: 1, history: 1, alreadyUndone: 0 };
+  expect(await undo(true)).toEqual({ ...undone, editedSince: [] });
+  expect(await read()).toEqual(after);
+  expect(await undo(false)).toEqual({ ...undone, editedSince: [] });
+  expect(await read()).toEqual(before.grade);
+  expect(await publications()).toEqual(before.history);
+  expect(await undo(false)).toMatchObject({ grades: 0, alreadyUndone: 1 });
+
+  // A grade its teacher edited after the confirmation is left alone.
+  await confirm(false);
+  await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
+    ...s.args,
+    expectedVersion: before.grade.version,
+    operationId: "edited-since",
+    points: 3,
+  });
+  const edited = await read();
+  expect(await undo(false)).toEqual({
+    grades: 0,
+    results: 0,
+    history: 0,
+    alreadyUndone: 0,
+    editedSince: [before.grade._id],
+  });
+  expect(await read()).toEqual(edited);
+});
+
+test.each([
+  ["was edited after its review", 4, 1, "GRADE_CHANGED"],
+  ["is above the activity's maximum", 6, 0, "INVALID_TASK_GRADE"],
+])(
+  "an older grade that %s is not confirmed",
+  async (_, typed, versionsSince, error) => {
+    const { s, read } = await olderInstitutionalDraft(typed);
+    await s.t.run(({ db }) =>
+      db.patch("courseTasks", s.taskId, {
+        grading: { ...s.args.expectedGrading, maxPoints: 5 },
+      }),
+    );
+    const before = await read();
+    const { points, updatedAt } = before.draft!;
+    await expect(
+      s.t.mutation(internal.migration.confirmActivityPointGrades, {
+        dryRun: false,
+        grades: [
+          {
+            gradeId: before._id,
+            version: before.version - versionsSince,
+            draft: { points, updatedAt },
+            history: [],
+          },
+        ],
+      }),
+    ).rejects.toThrow(error);
+    expect(await read()).toEqual(before);
+  },
+);

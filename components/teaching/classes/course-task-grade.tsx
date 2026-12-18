@@ -27,7 +27,6 @@ import {
 } from "@/hooks/use-task-grade-draft";
 import {
   gradeOutcome,
-  gradeToScale,
   isValidPoints,
   sameGradingConfiguration,
   type GradingConfiguration,
@@ -58,8 +57,13 @@ export function GradeValue({
     <span className="inline-flex flex-wrap items-center gap-2">
       {showPoints && (
         <span className="font-semibold tabular-nums">
-          {number(institutionalPoints ?? gradeToScale(points, grading))} /{" "}
-          {number(grading.scaleMax)}
+          {/* An older result keeps the number typed and the scale it was typed for. */}
+          {number(institutionalPoints ?? points)} /{" "}
+          {number(
+            institutionalPoints === undefined
+              ? grading.maxPoints
+              : grading.scaleMax,
+          )}
         </span>
       )}
       {outcome && (
@@ -219,36 +223,33 @@ export function GradeEditor({
   const savedPoints = saved
     ? String(saved.institutionalPoints ?? saved.points)
     : "";
-  const savedInstitutionalScale =
-    saved?.institutionalPoints === undefined ? undefined : true;
   const points = draft?.points ?? savedPoints;
-  const institutionalScale = draft
-    ? draft.institutionalScale
-    : savedInstitutionalScale;
   const comment = draft?.comment ?? saved?.comment ?? "";
   const grading = draft?.grading ?? grade.grading;
+  const olderGrade = saved?.institutionalPoints !== undefined;
+  // An older grade stays on the institutional scale until its number changes.
+  const max =
+    olderGrade &&
+    points.trim() !== "" &&
+    Number(points) === saved.institutionalPoints
+      ? grading?.scaleMax
+      : grading?.maxPoints;
   const valid =
     !!grading &&
+    max !== undefined &&
     points.trim() !== "" &&
-    isValidPoints(
-      Number(points),
-      institutionalScale ? grading.scaleMax : grading.maxPoints,
-      grading.decimalPlaces,
-    );
-  const displayedPoints =
-    valid && !institutionalScale && (!draft || draft.grading)
-      ? String(gradeToScale(Number(points), grading))
-      : points;
+    isValidPoints(Number(points), max, grading.decimalPlaces);
   const draftContextChanged =
     !!draft &&
-    (draft.submissionRevision !== submissionRevision ||
+    // A number typed for the institutional scale must be entered again.
+    (draft.institutionalScale === true ||
+      draft.submissionRevision !== submissionRevision ||
       !sameGradingConfiguration(draft.grading, grade.grading));
   const hasChanges =
     (points !== savedPoints &&
       (points.trim() === "" ||
         savedPoints === "" ||
         Number(points) !== Number(savedPoints))) ||
-    institutionalScale !== savedInstitutionalScale ||
     comment.trim() !== (saved?.comment ?? "");
   const recoveredConfirmation =
     !!draft &&
@@ -295,17 +296,14 @@ export function GradeEditor({
       ((!compact || Boolean(renderActions)) && needsCurrentRevision));
   const canPublish =
     !grade.cutPublished &&
+    !olderGrade &&
     !busy &&
     !waiting &&
     !stale &&
     !hasChanges &&
     grade.draft?.submissionRevision === submissionRevision;
 
-  function edit(
-    patch: Partial<
-      Pick<TaskGradeDraft, "points" | "institutionalScale" | "comment">
-    >,
-  ) {
+  function edit(patch: Partial<Pick<TaskGradeDraft, "points" | "comment">>) {
     if (!grade.grading) return;
     setSaveFailed(false);
     if (patch.points === "" && !saved && !comment.trim()) {
@@ -314,7 +312,6 @@ export function GradeEditor({
     }
     setDraft({
       points,
-      institutionalScale,
       comment,
       version: grade.version,
       submissionRevision,
@@ -344,9 +341,7 @@ export function GradeEditor({
         version = await saveDraft({
           taskId,
           studentId,
-          ...(institutionalScale
-            ? { institutionalPoints: Number(points) }
-            : { points: Number(points) }),
+          points: Number(points),
           comment: comment.trim() || undefined,
           expectedVersion: draft?.version ?? grade.version,
           expectedSubmissionRevision:
@@ -431,11 +426,8 @@ export function GradeEditor({
           )}
           <span className={renderActions ? "max-lg:sr-only" : undefined}>
             {studentName
-              ? t("studentGrade", {
-                  name: studentName,
-                  max: grading?.scaleMax ?? 0,
-                })
-              : t("points", { max: grading?.scaleMax ?? 0 })}
+              ? t("studentGrade", { name: studentName, max: max ?? 0 })
+              : t("points", { max: max ?? 0 })}
           </span>
         </Label>
         <Input
@@ -449,16 +441,30 @@ export function GradeEditor({
           }
           type="number"
           min={0}
-          max={grading?.scaleMax}
+          max={max}
           step={10 ** -(grading?.decimalPlaces ?? 2)}
-          value={displayedPoints}
-          onChange={(e) =>
-            edit({ points: e.target.value, institutionalScale: true })
-          }
+          value={points}
+          onChange={(e) => edit({ points: e.target.value })}
+          // The wheel and the arrow keys step the number, and autosave would
+          // then record a grade nobody typed.
+          onWheel={(e) => e.currentTarget.blur()}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowUp" || e.key === "ArrowDown")
+              e.preventDefault();
+          }}
           required
           aria-invalid={Boolean(draft && !valid && hasChanges)}
+          aria-describedby={olderGrade ? `${pointsId}-review` : undefined}
           readOnly={busy || waiting || stale}
         />
+        {olderGrade && grading && (
+          <p
+            id={`${pointsId}-review`}
+            className="text-xs text-warning-foreground"
+          >
+            {t("reviewOlderGrade", { max: grading.maxPoints })}
+          </p>
+        )}
       </div>
       {!compact && (
         <div className="grid gap-2">

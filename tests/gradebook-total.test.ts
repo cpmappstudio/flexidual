@@ -119,3 +119,30 @@ test("incomplete configuration and invalid published data never produce a plausi
       "invalid",
     );
 });
+
+test("each activity counts by its own maximum and the average uses the institutional scale", () => {
+  const cpca = [
+    { category: "assignment", weightBps: 6000 },
+    { category: "quiz", weightBps: 4000 },
+  ];
+  assert.deepEqual(
+    calculateGradebookTotal(
+      [score("assignment", 5, 5), score("quiz", 24, 30)],
+      cpca,
+      policy,
+    ),
+    { percentage: 92, grade: 92, provisional: false },
+  );
+  const quiz = score("quiz", 16, 30);
+  const assignments = (maxPoints: number) =>
+    [1, 2, 3].map(() => score("assignment", 5, maxPoints));
+  assert.equal(
+    calculateGradebookTotal([...assignments(5), quiz], cpca, policy).grade,
+    81.33,
+  );
+  // An older score typed for the institutional scale still counts as stored.
+  assert.equal(
+    calculateGradebookTotal([...assignments(100), quiz], cpca, policy).grade,
+    24.33,
+  );
+});
