@@ -711,6 +711,7 @@
     "download": "Baixar arquivo"
   },
   "courseTasks": {
+    "backToActivities": "Voltar às atividades",
     "tab": "Atividades",
     "pendingIndicator": "Você tem uma atividade para concluir neste curso",
     "dashboardTitle": "Atividades para concluir",
@@ -740,9 +741,6 @@
     "dashboardPrevious": "Atividade anterior",
     "dashboardNext": "Próxima atividade",
     "heading": "Atividades do curso",
-    "newerTasks": "Mais recentes",
-    "olderTasks": "Anteriores",
-    "availableOn": "Disponível a partir de {date}",
     "intro": "Veja atividades, materiais e entregas.",
     "newTask": "Nova tarefa",
     "editTask": "Editar tarefa",
@@ -755,7 +753,6 @@
     "deleteFailed": "Não foi possível excluir a tarefa. Tente novamente.",
     "editorDescription": "Preencha a tarefa e anexe materiais de apoio, se necessário.",
     "empty": "Ainda não há atividades neste curso.",
-    "selectTask": "Selecione uma atividade para ver os detalhes.",
     "notFound": "Esta atividade não foi encontrada.",
     "title": "Título",
     "description": "Descrição (opcional)",

@@ -1169,7 +1169,7 @@ export const listForClass = query({
         .withIndex("by_classId_and_isDraft_and_availabilitySortAt", (q) =>
           q.eq("classId", course._id).eq("isDraft", undefined),
         )
-        .order("desc")
+        .order("asc")
         .paginate(args.paginationOpts);
     }
 
@@ -1189,7 +1189,7 @@ export const listForClass = query({
             .eq("isDraft", undefined)
             .gte("releasedAt", 0),
         )
-        .order("desc")
+        .order("asc")
         .paginate(args.paginationOpts);
       const page = await Promise.all(
         result.page.map(async (task) => {
@@ -1210,7 +1210,7 @@ export const listForClass = query({
       .withIndex("by_studentId_and_classId_and_releasedAt", (q) =>
         q.eq("studentId", user._id).eq("classId", course._id),
       )
-      .order("desc")
+      .order("asc")
       .paginate(args.paginationOpts);
     const page = await Promise.all(
       result.page.map(async (recipient) => {

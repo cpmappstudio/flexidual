@@ -12,34 +12,43 @@ const removeTask = vi.hoisted(() => vi.fn().mockResolvedValue(null));
 const successToast = vi.hoisted(() => vi.fn());
 const errorToast = vi.hoisted(() => vi.fn());
 
-const tasks = vi.hoisted(() => [
-  {
-    _id: "scheduled",
-    title: "Scheduled assignment",
-    availableAt: 400,
-    isDraft: false,
-  },
-  {
-    _id: "latest",
-    title: "Newest published assignment",
-    releasedAt: 300,
-    isDraft: false,
-  },
-  {
-    _id: "earlier",
-    title: "Earlier published assignment",
-    releasedAt: 100,
-    dueAt: 500,
-    isDraft: false,
-  },
-]);
+// listForClass returns activities in ascending availability order.
+const tasks = vi.hoisted(
+  () =>
+    [
+      {
+        _id: "earlier",
+        title: "Earlier published assignment",
+        releasedAt: 100,
+        dueAt: 500,
+        isDraft: false,
+      },
+      {
+        _id: "latest",
+        title: "Newest published assignment",
+        releasedAt: 300,
+        isDraft: false,
+      },
+      {
+        _id: "scheduled",
+        title: "Scheduled assignment",
+        availableAt: 400,
+        isDraft: false,
+      },
+    ] as Array<Record<string, unknown>>,
+);
+const pagination = vi.hoisted(() => ({
+  results: undefined as Array<Record<string, unknown>> | undefined,
+  status: "Exhausted",
+  loadMore: vi.fn(),
+}));
 
 vi.mock("convex/react", () => ({
   useMutation: () => removeTask,
   usePaginatedQuery: () => ({
-    results: tasks,
-    status: "Exhausted",
-    loadMore: vi.fn(),
+    results: pagination.results ?? tasks,
+    status: pagination.status,
+    loadMore: pagination.loadMore,
   }),
 }));
 
@@ -49,8 +58,8 @@ vi.mock("sonner", () => ({
 
 vi.mock("next-intl", () => ({
   useFormatter: () => ({ dateTime: (value: number) => String(value) }),
-  useTranslations: () => (key: string, values?: { date: string }) =>
-    values ? `${key} ${values.date}` : key,
+  useTranslations: () => (key: string, values?: Record<string, unknown>) =>
+    values ? `${key} ${Object.values(values).join(" ")}` : key,
 }));
 
 vi.mock("@/components/teaching/classes/course-task-detail", () => ({
@@ -107,33 +116,25 @@ vi.mock("@/components/teaching/classes/course-quiz-editor", () => ({
 
 import { CourseTasksTab } from "@/components/teaching/classes/course-tasks-tab";
 
-test("routes file creation and quiz creation or editing to their corresponding editors", async () => {
-  render(
-    <CourseTasksTab
-      classId={"class-id" as Id<"classes">}
-      canManage
-      timeZone="UTC"
-    />,
-  );
-  fireEvent.keyDown(screen.getByRole("button", { name: "newActivity" }), {
-    key: "ArrowDown",
-  });
-  fireEvent.click(await screen.findByRole("menuitem", { name: "newTask" }));
-  expect(screen.queryByText("quizEditor")).toBeNull();
-  fireEvent.click(screen.getByText("filesEditor"));
-  fireEvent.keyDown(screen.getByRole("button", { name: "newActivity" }), {
-    key: "ArrowDown",
-  });
-  fireEvent.click(await screen.findByRole("menuitem", { name: "newQuiz" }));
-  expect(screen.queryByText("filesEditor")).toBeNull();
-  fireEvent.click(screen.getByText("quizEditor"));
-  fireEvent.click(screen.getByText("requestQuizEdit"));
-  expect(screen.getByText("quizEditor")).toBeTruthy();
-  expect(screen.queryByText("filesEditor")).toBeNull();
-});
+const props = {
+  classId: "class-id" as Id<"classes">,
+  canManage: true,
+  timeZone: "UTC",
+};
+
+function bodyRows() {
+  return screen.getAllByRole("row").slice(1);
+}
+
+function openActivity(title: string | RegExp) {
+  fireEvent.click(screen.getByRole("button", { name: title }));
+}
 
 beforeEach(() => {
   removeTask.mockClear();
+  pagination.results = undefined;
+  pagination.status = "Exhausted";
+  pagination.loadMore.mockClear();
   successToast.mockClear();
   errorToast.mockClear();
   window.history.replaceState(null, "", "/");
@@ -169,16 +170,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+test("routes file creation and quiz creation or editing to their corresponding editors", async () => {
+  render(<CourseTasksTab {...props} />);
+  fireEvent.keyDown(screen.getByRole("button", { name: "newActivity" }), {
+    key: "ArrowDown",
+  });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "newTask" }));
+  expect(screen.queryByText("quizEditor")).toBeNull();
+  fireEvent.click(screen.getByText("filesEditor"));
+  fireEvent.keyDown(screen.getByRole("button", { name: "newActivity" }), {
+    key: "ArrowDown",
+  });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "newQuiz" }));
+  expect(screen.queryByText("filesEditor")).toBeNull();
+  fireEvent.click(screen.getByText("quizEditor"));
+  openActivity(/Earlier published assignment/);
+  fireEvent.click(screen.getByText("requestQuizEdit"));
+  expect(screen.getByText("quizEditor")).toBeTruthy();
+  expect(screen.queryByText("filesEditor")).toBeNull();
+});
+
 test.each([true, false])(
   "places the course heading outside the card and preserves management visibility (canManage: %s)",
   (canManage) => {
-    render(
-      <CourseTasksTab
-        classId={"class-id" as Id<"classes">}
-        canManage={canManage}
-        timeZone="UTC"
-      />,
-    );
+    render(<CourseTasksTab {...props} canManage={canManage} />);
     const heading = screen.getByRole("heading", { level: 2, name: "heading" });
     expect(heading.closest('[data-slot="card"]')).toBeNull();
     expect(screen.getAllByText("heading")).toHaveLength(1);
@@ -192,49 +207,112 @@ test.each([true, false])(
     if (newTask) expect(heading.parentElement?.contains(newTask)).toBe(true);
     expect(screen.queryByRole("button", { name: "newQuiz" })).toBeNull();
     expect(screen.queryByRole("button", { name: "newTask" })).toBeNull();
-    expect(screen.getByRole("region", { name: "heading" })).toBeTruthy();
+    const card = screen.getByRole("region", { name: "heading" });
+    expect(card.getAttribute("data-slot")).toBe("card");
   },
 );
 
-test("shows earlier availability on the left and selects the latest on the right", () => {
-  render(
-    <CourseTasksTab
-      classId={"class-id" as Id<"classes">}
-      canManage
-      timeZone="UTC"
-    />,
+test("lists activities in a numbered table from earliest to latest availability", () => {
+  render(<CourseTasksTab {...props} />);
+  expect(
+    screen.getAllByRole("columnheader").map((header) => header.textContent),
+  ).toEqual(["#", "title", "availableFrom", "deadlineLabel"]);
+  // Muted text would vanish on the primary header background.
+  expect(screen.getAllByRole("columnheader")[0].className).not.toContain(
+    "text-muted-foreground",
   );
-
-  const cards = screen
-    .getAllByRole("button")
-    .filter((button) => button.hasAttribute("aria-pressed"));
-  expect(cards.map((card) => card.textContent)).toEqual([
-    "Earlier published assignmentavailableOn 100deadline 500",
-    "Newest published assignmentavailableOn 300noDeadline",
-    "Scheduled assignmentavailableOn 400noDeadline",
+  expect(
+    bodyRows().map((row) =>
+      Array.from(row.querySelectorAll("td"), (cell) => cell.textContent),
+    ),
+  ).toEqual([
+    ["1", "Earlier published assignmentdeadline 500", "100", "500"],
+    ["2", "Newest published assignmentnoDeadline", "300", "noDeadline"],
+    ["3", "Scheduled assignmentnoDeadline", "400", "noDeadline"],
   ]);
-  expect(cards[2].getAttribute("aria-pressed")).toBe("true");
-  expect(cards[0].classList.contains("border-border")).toBe(true);
-  expect(cards[0].classList.contains("hover:bg-muted")).toBe(true);
-  expect(cards[2].classList.contains("border-secondary/60")).toBe(true);
-  expect(cards[2].classList.contains("hover:bg-muted/40")).toBe(true);
-  expect(screen.getByText("selected:scheduled")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "olderTasks" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "newerTasks" })).toBeTruthy();
-  expect(screen.getByText("olderTasks")).toBeTruthy();
-  expect(screen.getByText("newerTasks")).toBeTruthy();
-
-  fireEvent.click(cards[1]);
-  expect(screen.getByText("selected:latest")).toBeTruthy();
-  expect(cards[1].getAttribute("aria-pressed")).toBe("true");
+  expect(screen.queryByText(/^selected:/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "olderTasks" })).toBeNull();
+  // The card is already the container; a bordered table would nest a second one.
+  expect(
+    screen
+      .getByRole("table")
+      .closest(".rounded-md")
+      ?.classList.contains("border"),
+  ).toBe(false);
 });
 
-test("resets a deep-linked selection when entering assignments manually", () => {
-  const props = {
-    classId: "class-id" as Id<"classes">,
-    canManage: true,
-    timeZone: "UTC",
-  };
+test("an activity without availability date says so", () => {
+  pagination.results = [{ _id: "undated", title: "Undated", isDraft: false }];
+  render(<CourseTasksTab {...props} />);
+  expect(bodyRows()[0].textContent).toBe(
+    "1UndatednoDeadlinenoStartDatenoDeadline",
+  );
+});
+
+test("quiz and assignment rows identify their activity type", () => {
+  pagination.results = [
+    tasks[0],
+    { ...tasks[1], _id: "quiz-row", title: "Quiz title", kind: "quiz" },
+  ];
+  render(<CourseTasksTab {...props} />);
+  const [assignment, quiz] = bodyRows();
+  expect(assignment.querySelector("img")?.getAttribute("alt")).toBe(
+    "assignmentType",
+  );
+  expect(quiz.querySelector("img")?.getAttribute("alt")).toBe("quizType");
+  expect(quiz.querySelector("img")?.getAttribute("src")).toContain(
+    "quizzes-icon.svg",
+  );
+});
+
+test("clicking a row shows that activity in the same card and back returns to the table", () => {
+  window.history.replaceState(null, "", "/?student=student-one");
+  render(<CourseTasksTab {...props} />);
+  const card = screen.getByRole("region", { name: "heading" });
+
+  fireEvent.click(bodyRows()[1].querySelectorAll("td")[3]);
+  expect(screen.getByText("selected:latest")).toBeTruthy();
+  expect(card.contains(screen.getByText("selected:latest"))).toBe(true);
+  expect(screen.queryByRole("table")).toBeNull();
+  const params = new URLSearchParams(window.location.search);
+  expect(params.get("task")).toBe("latest");
+  expect(params.has("student")).toBe(false);
+
+  const back = screen.getByRole("button", { name: "backToActivities" });
+  expect(document.activeElement).toBe(back);
+  expect(back.getAttribute("data-variant")).toBe("ghost");
+  expect(back.classList.contains("size-12")).toBe(true);
+  expect(back.hasAttribute("data-quiz-overview")).toBe(true);
+  expect(card.firstElementChild?.firstElementChild?.firstElementChild).toBe(
+    back,
+  );
+
+  fireEvent.click(back);
+  expect(screen.queryByText(/^selected:/)).toBeNull();
+  expect(window.location.search).toBe("");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: /Newest published assignment/ }),
+  );
+});
+
+test("small screens keep only the number and title columns, with the deadline under the title", () => {
+  render(<CourseTasksTab {...props} />);
+  const [, , availableFrom, deadline] = bodyRows()[0].querySelectorAll("td");
+  expect(availableFrom.className).toContain("hidden md:table-cell");
+  expect(deadline.className).toContain("hidden md:table-cell");
+  const foldedDeadline = screen.getByText("deadline 500");
+  expect(foldedDeadline.className).toContain("md:hidden");
+});
+
+test("activity titles open their detail from the keyboard", () => {
+  render(<CourseTasksTab {...props} />);
+  const title = screen.getByRole("button", { name: /Scheduled assignment/ });
+  expect(title.tagName).toBe("BUTTON");
+  fireEvent.click(title);
+  expect(screen.getByText("selected:scheduled")).toBeTruthy();
+});
+
+test("a deep link opens its activity and entering the tab manually shows the table", () => {
   const { rerender } = render(
     <CourseTasksTab
       {...props}
@@ -242,18 +320,20 @@ test("resets a deep-linked selection when entering assignments manually", () => 
     />,
   );
   expect(screen.getByText("selected:earlier")).toBeTruthy();
+  expect(document.activeElement?.getAttribute("aria-label")).not.toBe(
+    "backToActivities",
+  );
 
   rerender(<CourseTasksTab {...props} />);
-  expect(screen.getByText("selected:scheduled")).toBeTruthy();
+  expect(screen.queryByText(/^selected:/)).toBeNull();
+  expect(screen.getByRole("table")).toBeTruthy();
 });
 
-test("requires confirmation before deleting and selects another assignment afterward", async () => {
+test("requires confirmation before deleting and returns to the table afterward", async () => {
   window.history.replaceState(null, "", "/?task=scheduled&student=student-one");
   render(
     <CourseTasksTab
-      classId={"class-id" as Id<"classes">}
-      canManage
-      timeZone="UTC"
+      {...props}
       initialTaskId={"scheduled" as Id<"courseTasks">}
     />,
   );
@@ -276,19 +356,20 @@ test("requires confirmation before deleting and selects another assignment after
   await waitFor(() =>
     expect(removeTask).toHaveBeenCalledWith({ taskId: "scheduled" }),
   );
-  await waitFor(() => expect(screen.getByText("selected:latest")).toBeTruthy());
+  await waitFor(() => expect(screen.getByRole("table")).toBeTruthy());
+  expect(screen.queryByText(/^selected:/)).toBeNull();
   expect(window.location.search).toBe("");
   expect(successToast).toHaveBeenCalledWith("deleteSuccess");
   expect(screen.queryByText("Scheduled assignment")).toBeNull();
+  expect(bodyRows()).toHaveLength(2);
 });
 
 test("keeps the confirmation open when deletion fails", async () => {
   removeTask.mockRejectedValueOnce(new Error("network"));
   render(
     <CourseTasksTab
-      classId={"class-id" as Id<"classes">}
-      canManage
-      timeZone="UTC"
+      {...props}
+      initialTaskId={"scheduled" as Id<"courseTasks">}
     />,
   );
 
@@ -299,74 +380,22 @@ test("keeps the confirmation open when deletion fails", async () => {
   expect(screen.getByText("selected:scheduled")).toBeTruthy();
 });
 
-test("switching assignments clears the previously reviewed student", () => {
-  window.history.replaceState(null, "", "/?task=scheduled&student=student-one");
-  render(
-    <CourseTasksTab
-      classId={"class-id" as Id<"classes">}
-      canManage
-      timeZone="UTC"
-      initialTaskId={"scheduled" as Id<"courseTasks">}
-    />,
-  );
-  fireEvent.click(
-    screen.getByRole("button", { name: /Earlier published assignment/ }),
-  );
-  const params = new URLSearchParams(window.location.search);
-  expect(params.get("task")).toBe("earlier");
-  expect(params.has("student")).toBe(false);
-});
-
-test("quiz and assignment cards share height, colors, typography and metadata layout", () => {
-  const quiz = {
-    ...tasks[0],
-    _id: "quiz-card",
-    title: "Quiz title",
-    kind: "quiz",
-    quiz: { durationMinutes: 10 },
-  };
-  tasks.push(quiz);
-  try {
-    render(
-      <CourseTasksTab
-        classId={"class-id" as Id<"classes">}
-        canManage
-        timeZone="UTC"
-      />,
-    );
-    const quizCard = screen.getByRole("button", { name: /Quiz title/ });
-    const fileCard = screen.getByRole("button", {
-      name: /Earlier published assignment/,
-    });
-    expect(quizCard.className).toBe(fileCard.className);
-    expect(quizCard.classList.contains("h-32")).toBe(true);
-    expect(quizCard.querySelector("img")?.getAttribute("src")).toContain(
-      "quizzes-icon.svg",
-    );
-    expect(fileCard.querySelector("img")?.className).toBe(
-      quizCard.querySelector("img")?.className,
-    );
-    expect(quizCard.querySelector(".text-primary")).toBeNull();
-  } finally {
-    tasks.pop();
-  }
-});
-
 test("quiz deletion keeps its own label and cancellation never deletes the activity", () => {
-  const quiz = {
-    ...tasks[0],
-    _id: "quiz-delete",
-    title: "Quiz to delete",
-    kind: "quiz",
-    quiz: { durationMinutes: 10 },
-  };
-  tasks.push(quiz);
+  pagination.results = [
+    ...tasks,
+    {
+      ...tasks[0],
+      _id: "quiz-delete",
+      title: "Quiz to delete",
+      kind: "quiz",
+      quiz: { durationMinutes: 10 },
+    },
+  ];
+  tasks.push(pagination.results.at(-1)!);
   try {
     render(
       <CourseTasksTab
-        classId={"class-id" as Id<"classes">}
-        canManage
-        timeZone="UTC"
+        {...props}
         initialTaskId={"quiz-delete" as Id<"courseTasks">}
       />,
     );
@@ -378,4 +407,42 @@ test("quiz deletion keeps its own label and cancellation never deletes the activ
   } finally {
     tasks.pop();
   }
+});
+
+test("pages continue the numbering and fetch the next Convex page on demand", () => {
+  pagination.results = Array.from({ length: 25 }, (_, index) => ({
+    _id: `task-${index + 1}`,
+    title: `Task ${index + 1}`,
+    isDraft: false,
+  }));
+  pagination.status = "CanLoadMore";
+  const view = render(<CourseTasksTab {...props} />);
+  expect(bodyRows()).toHaveLength(25);
+  expect(bodyRows()[24].querySelector("td")?.textContent).toBe("25");
+
+  fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
+  expect(pagination.loadMore).toHaveBeenCalledWith(25);
+
+  pagination.results = [
+    ...pagination.results,
+    { _id: "task-26", title: "Task 26", isDraft: false },
+  ];
+  pagination.status = "Exhausted";
+  view.rerender(<CourseTasksTab {...props} />);
+  expect(bodyRows().map((row) => row.textContent)).toEqual([
+    "26Task 26noDeadlinenoStartDatenoDeadline",
+  ]);
+  expect(
+    (
+      screen.getByRole("button", {
+        name: "Go to next page",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+});
+
+test("a course without activities shows its empty message in the table", () => {
+  pagination.results = [];
+  render(<CourseTasksTab {...props} />);
+  expect(screen.getByRole("cell", { name: "empty" })).toBeTruthy();
 });

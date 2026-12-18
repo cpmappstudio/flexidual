@@ -1181,15 +1181,15 @@ test("lists assignments by availability, with scheduled tasks after visible task
     paginationOpts,
   });
   expect(teacherPage.page.map((task) => task._id)).toEqual([
-    scheduledId,
-    newerId,
     olderId,
+    newerId,
+    scheduledId,
   ]);
   const studentPage = await s.student.query(api.courseTasks.listForClass, {
     classId: s.classId,
     paginationOpts,
   });
-  expect(studentPage.page.map((task) => task._id)).toEqual([newerId, olderId]);
+  expect(studentPage.page.map((task) => task._id)).toEqual([olderId, newerId]);
 });
 
 test("students see an older assigned task even after twenty newer unassigned tasks", async () => {
@@ -1254,7 +1254,7 @@ test("student assignment pages keep release order without gaps", async () => {
     cursor = result.continueCursor;
     expect(result.isDone).toBe(index === 2);
   }
-  expect(visibleIds).toEqual(taskIds.reverse());
+  expect(visibleIds).toEqual(taskIds);
 });
 
 test("availability order remains correct across pages and after rescheduling", async () => {
@@ -1285,12 +1285,12 @@ test("availability order remains correct across pages and after rescheduling", a
     return [...first.page, ...second.page].map((task) => task._id);
   };
 
-  expect(await listIds()).toEqual([laterId, earlierId, visibleId]);
+  expect(await listIds()).toEqual([visibleId, earlierId, laterId]);
   await s.teacher.mutation(api.courseTasks.update, {
     taskId: earlierId,
     availableAt: NOW + 4 * HOUR,
   });
-  expect(await listIds()).toEqual([earlierId, laterId, visibleId]);
+  expect(await listIds()).toEqual([visibleId, laterId, earlierId]);
 });
 
 test("backfills availability order for existing tasks without changing upload attempts", async () => {

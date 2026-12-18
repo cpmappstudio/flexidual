@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useId, useState } from "react";
+import type { ColumnDef } from "@tanstack/react-table";
 import { useMutation, usePaginatedQuery } from "convex/react";
 import { useFormatter, useTranslations } from "next-intl";
 import Image from "next/image";
-import { ChevronDown, Plus, TriangleAlert } from "lucide-react";
+import { ArrowLeft, ChevronDown, Plus, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
@@ -24,14 +25,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import {
-  type CarouselApi,
-  CarouselContent,
-  CarouselItem,
-} from "@/components/ui/carousel";
-import { Separator } from "@/components/ui/separator";
+import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { carouselCardStyles } from "@/components/ui/carousel-card-styles";
+import { DataTable } from "@/components/table/data-table";
 import { cn } from "@/lib/utils";
 import { CourseTaskDetail } from "./course-task-detail";
 import { CourseTaskEditor } from "./course-task-editor";
@@ -40,9 +36,10 @@ import {
   COURSE_TAB_CONTENT_CLASS_NAME,
   CourseTabHeader,
 } from "./course-tab-header";
-import { DetailCarousel } from "@/components/detail-carousel";
 import type { TaskAttachment } from "./course-task-attachments";
 import { parseConvexError } from "@/lib/error-utils";
+
+const PAGE_SIZE = 25;
 
 export function CourseTasksTab({
   classId,
@@ -60,15 +57,21 @@ export function CourseTasksTab({
   const quizT = useTranslations("courseQuizzes");
   const format = useFormatter();
   const removeTask = useMutation(api.courseTasks.remove);
+  const headingId = useId();
   const { results, status, loadMore } = usePaginatedQuery(
     api.courseTasks.listForClass,
     { classId },
-    { initialNumItems: 20 },
+    { initialNumItems: PAGE_SIZE },
   );
   const [selectedId, setSelectedId] = useState<Id<"courseTasks"> | undefined>(
     initialTaskId,
   );
-  const [carouselApi, setCarouselApi] = useState<CarouselApi>();
+  // Move focus between a row and its detail only when the person navigated there.
+  const [focus, setFocus] = useState<{
+    target: "back" | "row";
+    taskId?: Id<"courseTasks">;
+  }>();
+  const [requestedPageIndex, setPageIndex] = useState(0);
   const [editor, setEditor] = useState<{
     kind: "files" | "quiz";
     task?: Doc<"courseTasks">;
@@ -85,29 +88,41 @@ export function CourseTasksTab({
   if (previousInitialTaskId !== initialTaskId) {
     setPreviousInitialTaskId(initialTaskId);
     setSelectedId(initialTaskId);
+    setFocus(undefined);
   }
 
+  // Convex returns the activities in ascending availability order.
   const visibleTasks = results.filter((task) => !deletedTaskIds.has(task._id));
-  const orderedTasks = [...visibleTasks].reverse();
-  const activeTaskId = selectedId ?? orderedTasks.at(-1)?._id;
-  const selectedIndex = orderedTasks.findIndex(
-    (task) => task._id === activeTaskId,
+  type CourseTask = (typeof visibleTasks)[number];
+  const loadedPageCount = Math.max(
+    1,
+    Math.ceil(visibleTasks.length / PAGE_SIZE),
   );
-
-  useEffect(() => {
-    if (!carouselApi || selectedIndex < 0) return;
-    const scrollToSelectedTask = () => carouselApi.scrollTo(selectedIndex);
-    scrollToSelectedTask();
-    carouselApi.on("reInit", scrollToSelectedTask);
-    return () => {
-      carouselApi.off("reInit", scrollToSelectedTask);
-    };
-  }, [carouselApi, selectedIndex]);
+  const pageIndex =
+    status === "LoadingMore"
+      ? requestedPageIndex
+      : Math.min(requestedPageIndex, loadedPageCount - 1);
+  const pageStart = pageIndex * PAGE_SIZE;
+  const pageEnd = pageStart + PAGE_SIZE;
 
   function select(id: Id<"courseTasks">) {
     setSelectedId(id);
     const url = new URL(window.location.href);
     url.searchParams.set("task", id);
+    url.searchParams.delete("student");
+    window.history.replaceState(null, "", url);
+  }
+
+  function openFromTable(id: Id<"courseTasks">) {
+    select(id);
+    setFocus({ target: "back" });
+  }
+
+  function showTable() {
+    setFocus({ target: "row", taskId: selectedId });
+    setSelectedId(undefined);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("task");
     url.searchParams.delete("student");
     window.history.replaceState(null, "", url);
   }
@@ -118,8 +133,9 @@ export function CourseTasksTab({
     try {
       await removeTask({ taskId: taskToDelete._id });
       setDeletedTaskIds((current) => new Set(current).add(taskToDelete._id));
-      if (activeTaskId === taskToDelete._id) {
+      if (selectedId === taskToDelete._id) {
         setSelectedId(undefined);
+        setFocus(undefined);
         const url = new URL(window.location.href);
         url.searchParams.delete("task");
         url.searchParams.delete("student");
@@ -146,6 +162,72 @@ export function CourseTasksTab({
     });
   }
 
+  const columns: ColumnDef<CourseTask, unknown>[] = [
+    {
+      id: "position",
+      header: "#",
+      cell: ({ row }) => (
+        <span className="tabular-nums text-muted-foreground">
+          {pageStart + row.index + 1}
+        </span>
+      ),
+      meta: { className: "w-12" },
+    },
+    {
+      id: "title",
+      header: t("title"),
+      cell: ({ row }) => {
+        const task = row.original;
+        const quiz = task.kind === "quiz";
+        return (
+          <button
+            type="button"
+            autoFocus={focus?.target === "row" && focus.taskId === task._id}
+            onClick={() => openFromTable(task._id)}
+            className="flex min-h-11 min-w-0 items-center gap-2 rounded-md text-left font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          >
+            <Image
+              src={quiz ? "/quizzes-icon.svg" : "/assigments-icon.svg"}
+              alt={t(quiz ? "quizType" : "assignmentType")}
+              width={20}
+              height={20}
+              className="size-5 shrink-0"
+            />
+            <span className="flex min-w-0 flex-col">
+              <span className="whitespace-normal break-words [overflow-wrap:anywhere]">
+                {task.title}
+              </span>
+              {/* Small screens fold the deadline column under the title. */}
+              <span className="text-xs font-normal text-muted-foreground md:hidden">
+                {task.dueAt === undefined
+                  ? t("noDeadline")
+                  : t("deadline", { date: formatTaskDate(task.dueAt) })}
+              </span>
+            </span>
+          </button>
+        );
+      },
+    },
+    {
+      id: "availableFrom",
+      header: t("availableFrom"),
+      cell: ({ row }) => {
+        const date = row.original.releasedAt ?? row.original.availableAt;
+        return date === undefined ? t("noStartDate") : formatTaskDate(date);
+      },
+      meta: { className: "hidden md:table-cell" },
+    },
+    {
+      id: "deadline",
+      header: t("deadlineLabel"),
+      cell: ({ row }) =>
+        row.original.dueAt === undefined
+          ? t("noDeadline")
+          : formatTaskDate(row.original.dueAt),
+      meta: { className: "hidden md:table-cell" },
+    },
+  ];
+
   return (
     <div
       className={cn(
@@ -153,7 +235,11 @@ export function CourseTasksTab({
         "has-[[data-quiz-active=true]]:[&_[data-quiz-overview]]:hidden",
       )}
     >
-      <CourseTabHeader data-quiz-overview title={t("heading")}>
+      <CourseTabHeader
+        data-quiz-overview
+        title={t("heading")}
+        headingId={headingId}
+      >
         {canManage && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -192,132 +278,80 @@ export function CourseTasksTab({
           </DropdownMenu>
         )}
       </CourseTabHeader>
-      <DetailCarousel
-        className="has-[[data-quiz-active=true]]:rounded-none has-[[data-quiz-active=true]]:bg-transparent has-[[data-quiz-active=true]]:py-0 has-[[data-quiz-active=true]]:shadow-none has-[[data-quiz-active=true]]:ring-0 has-[[data-quiz-active=true]]:[&_[data-slot=card-content]]:px-0 has-[[data-quiz-active=true]]:overflow-visible has-[[data-quiz-active=true]]:[&_[data-slot=card-header]]:hidden"
-        title={t("heading")}
-        showTitle={false}
-        olderLabel={t("olderTasks")}
-        newerLabel={t("newerTasks")}
-        showNavigation={visibleTasks.length > 1}
-        setApi={setCarouselApi}
+      <Card
+        role="region"
+        aria-labelledby={headingId}
+        className="min-w-0 gap-0 overflow-hidden rounded-[2rem] border-0 py-5 shadow-md ring-1 ring-border/80 has-[[data-quiz-active=true]]:overflow-visible has-[[data-quiz-active=true]]:rounded-none has-[[data-quiz-active=true]]:bg-transparent has-[[data-quiz-active=true]]:py-0 has-[[data-quiz-active=true]]:shadow-none has-[[data-quiz-active=true]]:ring-0 has-[[data-quiz-active=true]]:[&_[data-slot=card-content]]:px-0"
       >
-        {status === "LoadingFirstPage" ? (
-          <div className="space-y-5">
-            <Skeleton className="h-28 w-full rounded-2xl" />
+        <CardContent className="min-w-0 px-5 sm:px-6">
+          {selectedId ? (
+            <div className="min-w-0 space-y-2">
+              <Button
+                data-quiz-overview
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="-ml-3 size-12"
+                autoFocus={focus?.target === "back"}
+                onClick={showTable}
+                aria-label={t("backToActivities")}
+                title={t("backToActivities")}
+              >
+                <ArrowLeft className="size-5" aria-hidden="true" />
+              </Button>
+              <CourseTaskDetail
+                key={selectedId}
+                classId={classId}
+                taskId={selectedId}
+                timeZone={timeZone}
+                onEdit={(task, materials) =>
+                  setEditor({
+                    kind: task.kind === "quiz" ? "quiz" : "files",
+                    task,
+                    materials,
+                  })
+                }
+                onDelete={setTaskToDelete}
+              />
+            </div>
+          ) : status === "LoadingFirstPage" ? (
             <Skeleton className="h-72 w-full rounded-2xl" />
-          </div>
-        ) : visibleTasks.length === 0 ? (
-          <div className="rounded-2xl border border-dashed px-4 py-12 text-center text-sm text-muted-foreground">
-            {t("empty")}
-          </div>
-        ) : (
-          <div className="space-y-5">
-            <div data-quiz-overview className="space-y-5">
-              <CarouselContent className="-ml-3">
-                {orderedTasks.map((task, index) => {
-                  const isSelected = task._id === activeTaskId;
-                  const availabilityDate = task.releasedAt ?? task.availableAt;
-                  const cardMeta =
-                    availabilityDate === undefined
-                      ? t("noStartDate")
-                      : t("availableOn", {
-                          date: formatTaskDate(availabilityDate),
-                        });
-                  const deadline =
-                    task.dueAt === undefined
-                      ? t("noDeadline")
-                      : t("deadline", { date: formatTaskDate(task.dueAt) });
-                  return (
-                    <CarouselItem
-                      key={task._id}
-                      className="basis-[80%] pl-3 sm:basis-[48%] 2xl:basis-[34%]"
-                      aria-label={`${index + 1} / ${orderedTasks.length}`}
-                    >
-                      <button
-                        type="button"
-                        aria-pressed={isSelected}
-                        onClick={() => select(task._id)}
-                        className={cn(
-                          "flex h-32 w-full min-w-0 flex-col justify-center gap-1.5 px-4 py-3 text-left",
-                          carouselCardStyles(isSelected ? "accent" : "default"),
-                        )}
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <Image
-                            src={
-                              task.kind === "quiz"
-                                ? "/quizzes-icon.svg"
-                                : "/assigments-icon.svg"
-                            }
-                            alt={t(
-                              task.kind === "quiz"
-                                ? "quizType"
-                                : "assignmentType",
-                            )}
-                            width={20}
-                            height={20}
-                            className="size-5 shrink-0"
-                          />
-                          <span className="line-clamp-2 min-w-0 break-words text-sm font-bold [overflow-wrap:anywhere]">
-                            {task.title}
-                          </span>
-                        </span>
-                        <span className="block min-w-0 truncate text-xs text-muted-foreground">
-                          {cardMeta}
-                        </span>
-                        <span
-                          className={cn(
-                            "block min-w-0 truncate text-xs",
-                            task.dueAt === undefined
-                              ? "text-muted-foreground"
-                              : "font-medium text-foreground/80",
-                          )}
-                        >
-                          {deadline}
-                        </span>
-                      </button>
-                    </CarouselItem>
-                  );
-                })}
-              </CarouselContent>
-              {status === "CanLoadMore" && (
-                <div className="flex justify-center">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => loadMore(20)}
-                  >
-                    {t("loadMore")}
-                  </Button>
-                </div>
-              )}
-              <Separator />
-            </div>
-            <div className="min-w-0">
-              {activeTaskId ? (
-                <CourseTaskDetail
-                  key={activeTaskId}
-                  classId={classId}
-                  taskId={activeTaskId}
-                  timeZone={timeZone}
-                  onEdit={(task, materials) =>
-                    setEditor({
-                      kind: task.kind === "quiz" ? "quiz" : "files",
-                      task,
-                      materials,
-                    })
-                  }
-                  onDelete={setTaskToDelete}
-                />
-              ) : (
-                <p className="py-8 text-center text-sm text-muted-foreground">
-                  {t("selectTask")}
-                </p>
-              )}
-            </div>
-          </div>
-        )}
-      </DetailCarousel>
+          ) : (
+            <DataTable
+              data={visibleTasks.slice(pageStart, pageEnd)}
+              columns={columns}
+              emptyMessage={t("empty")}
+              bordered={false}
+              paginate={
+                pageIndex > 0 ||
+                status !== "Exhausted" ||
+                visibleTasks.length > pageEnd
+              }
+              onRowClick={(task) => openFromTable(task._id)}
+              server={{
+                sorting: [],
+                columnFilters: [],
+                onSortingChange: () => undefined,
+                onColumnFiltersChange: () => undefined,
+                pageIndex,
+                hasNext:
+                  visibleTasks.length > pageEnd || status !== "Exhausted",
+                isLoading:
+                  status === "LoadingMore" && visibleTasks.length <= pageStart,
+                onPrevious: () => setPageIndex(Math.max(0, pageIndex - 1)),
+                onNext: () => {
+                  if (
+                    visibleTasks.length <= pageEnd &&
+                    status === "CanLoadMore"
+                  )
+                    loadMore(PAGE_SIZE);
+                  setPageIndex(pageIndex + 1);
+                },
+              }}
+            />
+          )}
+        </CardContent>
+      </Card>
       {editor?.kind === "quiz" && (
         <CourseQuizEditor
           key={editor.task?._id ?? "new-quiz"}

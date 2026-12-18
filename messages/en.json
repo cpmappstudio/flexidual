@@ -711,6 +711,7 @@
     "download": "Download file"
   },
   "courseTasks": {
+    "backToActivities": "Back to activities",
     "tab": "Activities",
     "pendingIndicator": "You have an activity to complete in this course",
     "dashboardTitle": "Activities to complete",
@@ -740,9 +741,6 @@
     "dashboardPrevious": "Previous activity",
     "dashboardNext": "Next activity",
     "heading": "Course activities",
-    "newerTasks": "Newer",
-    "olderTasks": "Older",
-    "availableOn": "Available from {date}",
     "intro": "View activities, materials, and submissions.",
     "newTask": "New assignment",
     "editTask": "Edit assignment",
@@ -755,7 +753,6 @@
     "deleteFailed": "The assignment could not be deleted. Please try again.",
     "editorDescription": "Complete the assignment and attach supporting materials if needed.",
     "empty": "There are no activities in this course yet.",
-    "selectTask": "Select an activity to view its details.",
     "notFound": "This activity was not found.",
     "title": "Title",
     "description": "Description (optional)",
