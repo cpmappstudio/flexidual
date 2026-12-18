@@ -3,7 +3,6 @@
 import { ArrowRight, Check, ClockFading } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import type { ChartConfig } from "@/components/ui/chart";
 import { RadialChart } from "@/components/ui/radial-chart";
 import {
@@ -40,9 +39,14 @@ export function ClassOverviewSidebar({
       color: "var(--secondary)",
     },
   } satisfies ChartConfig;
-  const previewLessons = lessons.slice(0, DESKTOP_LESSON_PREVIEW_COUNT);
-  const hasMoreMobileLessons = lessons.length > MOBILE_LESSON_PREVIEW_COUNT;
-  const hasMoreDesktopLessons = lessons.length > DESKTOP_LESSON_PREVIEW_COUNT;
+  const pendingLessons = lessons.filter(
+    (lesson) => lesson.status === "pending",
+  );
+  const previewLessons = pendingLessons.slice(0, DESKTOP_LESSON_PREVIEW_COUNT);
+  const hasMoreMobileLessons =
+    pendingLessons.length > MOBILE_LESSON_PREVIEW_COUNT;
+  const hasMoreDesktopLessons =
+    pendingLessons.length > DESKTOP_LESSON_PREVIEW_COUNT;
 
   return (
     <aside className="hidden lg:block xl:sticky xl:top-[calc(var(--header-height)+1rem)] xl:h-[calc(100svh-var(--header-height)-2rem)] xl:self-start">
@@ -123,9 +127,13 @@ export function ClassOverviewSidebar({
             </CardAction>
           </CardHeader>
           <CardContent className="space-y-3 px-5 xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
-            {lessons.length === 0 ? (
+            {pendingLessons.length === 0 ? (
               <div className="rounded-2xl border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
-                {t("lesson.noLessonsForCurriculum")}
+                {t(
+                  lessons.length === 0
+                    ? "lesson.noLessonsForCurriculum"
+                    : "class.allLessonsTaught",
+                )}
               </div>
             ) : (
               previewLessons.map((lesson, index) => (
@@ -134,7 +142,7 @@ export function ClassOverviewSidebar({
                   className={`${index >= MOBILE_LESSON_PREVIEW_COUNT ? "hidden md:flex" : "flex"} min-h-[68px] items-center gap-3 rounded-2xl border bg-sidebar px-4 py-3`}
                 >
                   <span
-                    className={`grid size-8 shrink-0 place-items-center rounded-full text-sm font-bold ${LESSON_STATUS_STYLES[lesson.status].indicator}`}
+                    className={`grid size-8 shrink-0 place-items-center rounded-full text-sm font-bold ${LESSON_STATUS_STYLES.pending.indicator}`}
                   >
                     {lesson.order}
                   </span>
@@ -148,16 +156,6 @@ export function ClassOverviewSidebar({
                       </p>
                     )}
                   </div>
-                  <Badge
-                    variant="outline"
-                    className={LESSON_STATUS_STYLES[lesson.status].badge}
-                  >
-                    {t(
-                      lesson.status === "taught"
-                        ? "class.lessonTaught"
-                        : "class.lessonPending",
-                    )}
-                  </Badge>
                 </div>
               ))
             )}

@@ -215,7 +215,7 @@ vi.mock("@/components/teaching/classes/past-classes-panel", () => ({
   PastClassesPanel: () => null,
 }));
 vi.mock("@/components/teaching/classes/class-overview-sidebar", () => ({
-  ClassOverviewSidebar: () => null,
+  ClassOverviewSidebar: () => <aside aria-label="class.courseProgress" />,
 }));
 vi.mock("@/components/teaching/classes/student-manager", () => ({
   StudentManager: () => null,
@@ -491,6 +491,32 @@ test("leaving a linked gradebook clears its route so another publication link ca
     ctrlKey: false,
   });
   expect(window.location.search).toBe("");
+});
+
+test("course progress appears only beside the classes tab", () => {
+  const { container } = render(<ClassDetailPage />);
+  const layout = container.firstElementChild!;
+  expect(
+    screen.getByRole("complementary", { name: "class.courseProgress" }),
+  ).toBeTruthy();
+  expect(layout.className).toContain("xl:grid-cols-[minmax(0,1fr)_360px]");
+
+  fireEvent.mouseDown(screen.getByRole("tab", { name: /courseTasks.tab/ }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  expect(
+    screen.queryByRole("complementary", { name: "class.courseProgress" }),
+  ).toBeNull();
+  expect(layout.className).not.toContain("_360px]");
+
+  fireEvent.mouseDown(screen.getByRole("tab", { name: /schedule.sessions/ }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  expect(
+    screen.getByRole("complementary", { name: "class.courseProgress" }),
+  ).toBeTruthy();
 });
 
 async function startUpload() {

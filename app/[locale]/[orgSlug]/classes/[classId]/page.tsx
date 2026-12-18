@@ -278,6 +278,7 @@ export default function ClassDetailPage() {
       (roadmapPage - 1) * ITEMS_PER_PAGE,
       roadmapPage * ITEMS_PER_PAGE,
     ) || [];
+  const showCourseProgress = activeTab === "schedule";
   const handleViewAllLessons = () => {
     setActiveTab("curriculum");
     tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -300,7 +301,9 @@ export default function ClassDetailPage() {
   };
 
   return (
-    <div className="grid gap-5 xl:min-h-[calc(100svh-var(--header-height)-2rem)] xl:grid-cols-[minmax(0,1fr)_360px] has-[[data-quiz-active=true]]:xl:grid-cols-1 has-[[data-quiz-active=true]]:[&>aside]:hidden has-[[data-quiz-active=true]]:[&_[data-course-overview]]:hidden">
+    <div
+      className={`grid gap-5 xl:min-h-[calc(100svh-var(--header-height)-2rem)] ${showCourseProgress ? "xl:grid-cols-[minmax(0,1fr)_360px]" : ""} has-[[data-quiz-active=true]]:xl:grid-cols-1 has-[[data-quiz-active=true]]:[&>aside]:hidden has-[[data-quiz-active=true]]:[&_[data-course-overview]]:hidden`}
+    >
       <div className="min-w-0 space-y-6">
         {/* Header Area */}
         <header
@@ -657,18 +660,20 @@ export default function ClassDetailPage() {
         </div>
       </div>
 
-      <ClassOverviewSidebar
-        lessons={lessons}
-        progress={
-          curriculumProgress ?? {
-            totalLessons: 0,
-            taughtLessons: 0,
-            pendingLessons: 0,
-            percentage: 0,
+      {showCourseProgress && (
+        <ClassOverviewSidebar
+          lessons={lessons}
+          progress={
+            curriculumProgress ?? {
+              totalLessons: 0,
+              taughtLessons: 0,
+              pendingLessons: 0,
+              percentage: 0,
+            }
           }
-        }
-        onViewAllLessons={handleViewAllLessons}
-      />
+          onViewAllLessons={handleViewAllLessons}
+        />
+      )}
       {/* Keep uploads mounted when the clock moves a session between cards. */}
       {prerecordedSession && prerecordedSession.classId === classId && (
         <SessionPrerecordedDialog

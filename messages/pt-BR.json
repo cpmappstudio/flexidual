@@ -2161,6 +2161,7 @@
     "completed": "Concluído",
     "completedClasses": "Lições ministradas",
     "pendingClasses": "Lições pendentes",
+    "allLessonsTaught": "Todas as lições foram ministradas.",
     "viewAllLessons": "Ver todas as aulas",
     "viewCurriculum": "Ver currículo",
     "sessionCount": "{upcoming} próximas, {past} aulas passadas",

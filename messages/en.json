@@ -2163,6 +2163,7 @@
     "completed": "Completed",
     "completedClasses": "Lessons taught",
     "pendingClasses": "Lessons pending",
+    "allLessonsTaught": "All lessons have been taught.",
     "viewAllLessons": "View all lessons",
     "viewCurriculum": "View curriculum",
     "sessionCount": "{upcoming} upcoming, {past} past classes",
