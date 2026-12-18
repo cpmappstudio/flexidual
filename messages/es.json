@@ -487,6 +487,7 @@
     "publishedAt": "Publicada · {date}",
     "newSubmission": "La nota publicada corresponde a una entrega anterior. La nueva entrega necesita revisión.",
     "points": "Nota (sobre {max})",
+    "reviewOlderGrade": "Revisa esta nota: la tarea vale {max}.",
     "comment": "Comentario de evaluación",
     "publish": "Publicar calificación",
     "published": "Calificación publicada.",

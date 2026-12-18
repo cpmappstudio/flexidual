@@ -226,9 +226,10 @@ export function GradeEditor({
   const points = draft?.points ?? savedPoints;
   const comment = draft?.comment ?? saved?.comment ?? "";
   const grading = draft?.grading ?? grade.grading;
+  const olderGrade = saved?.institutionalPoints !== undefined;
   // An older grade stays on the institutional scale until its number changes.
   const max =
-    saved?.institutionalPoints !== undefined &&
+    olderGrade &&
     points.trim() !== "" &&
     Number(points) === saved.institutionalPoints
       ? grading?.scaleMax
@@ -452,8 +453,17 @@ export function GradeEditor({
           }}
           required
           aria-invalid={Boolean(draft && !valid && hasChanges)}
+          aria-describedby={olderGrade ? `${pointsId}-review` : undefined}
           readOnly={busy || waiting || stale}
         />
+        {olderGrade && grading && (
+          <p
+            id={`${pointsId}-review`}
+            className="text-xs text-warning-foreground"
+          >
+            {t("reviewOlderGrade", { max: grading.maxPoints })}
+          </p>
+        )}
       </div>
       {!compact && (
         <div className="grid gap-2">

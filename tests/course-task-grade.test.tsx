@@ -694,6 +694,7 @@ test.each([
     render(<CourseTaskGrade {...props} />);
     const input = screen.getByLabelText<HTMLInputElement>("points");
     expect(input.max).toBe(String(maxPoints));
+    expect(screen.queryByText("reviewOlderGrade")).toBeNull();
     fireEvent.change(input, { target: { value: over } });
     fireEvent.blur(input);
     expect(input.getAttribute("aria-invalid")).toBe("true");
@@ -724,6 +725,8 @@ test("an older institutional grade shows the number its teacher typed until that
   expect(input.max).toBe("100");
   expect(input.getAttribute("aria-invalid")).toBe("false");
   expect(screen.queryByDisplayValue("0.275")).toBeNull();
+  // The teacher is asked to review it for as long as it stays an older grade.
+  expect(screen.getByText("reviewOlderGrade")).toBeTruthy();
 
   fireEvent.change(screen.getByLabelText("comment"), {
     target: { value: "Comment only" },
@@ -747,4 +750,14 @@ test("an older institutional grade shows the number its teacher typed until that
   await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(2));
   expect(saveDraft.mock.calls[1][0]).toMatchObject({ points: 4.5 });
   expect(saveDraft.mock.calls[1][0]).not.toHaveProperty("institutionalPoints");
+
+  state.grade.version = 3;
+  state.grade.draft = {
+    points: 4.5,
+    submissionRevision: 0,
+    authorId: "teacher-1",
+    updatedAt: 2,
+  };
+  view.rerender(<CourseTaskGrade {...props} />);
+  await waitFor(() => expect(screen.queryByText("reviewOlderGrade")).toBeNull());
 });

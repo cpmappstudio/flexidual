@@ -487,6 +487,7 @@
     "publishedAt": "Published · {date}",
     "newSubmission": "The published grade belongs to an earlier submission. The new submission needs review.",
     "points": "Grade (out of {max})",
+    "reviewOlderGrade": "Check this grade: the activity is worth {max}.",
     "comment": "Evaluation comment",
     "publish": "Publish grade",
     "published": "Grade published.",
