@@ -113,10 +113,7 @@ export default function ClassDetailPage() {
     : currentUser && classData?.students?.includes(currentUser._id)
       ? "student"
       : null;
-  const showGradebook =
-    gradebookView !== null &&
-    (process.env.NEXT_PUBLIC_VERCEL_ENV ?? process.env.NODE_ENV) !==
-      "production";
+  const showGradebook = gradebookView !== null;
   const pendingTaskResult = useQuery(api.courseTasks.listMyPending, {
     classIds: [classId],
     now: queryNow,

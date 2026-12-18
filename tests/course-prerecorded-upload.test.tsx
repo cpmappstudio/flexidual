@@ -448,7 +448,7 @@ test("removing enrollment hides an open student's gradebook", () => {
 });
 
 test.each(["teacher", "admin", "student"])(
-  "production hides the gradebook and ignores direct links for %s",
+  "production shows the gradebook and opens direct links for %s",
   (role) => {
     vi.stubEnv("NEXT_PUBLIC_VERCEL_ENV", "production");
     try {
@@ -457,12 +457,14 @@ test.each(["teacher", "admin", "student"])(
       state.students = ["student"];
       state.search = "tab=gradebook&group=first";
       render(<ClassDetailPage />);
-      expect(screen.queryByRole("tab", { name: "gradebook.tab" })).toBeNull();
       expect(screen.getByRole("tab", { selected: true }).textContent).toContain(
-        "schedule.sessions",
+        "gradebook.tab",
       );
-      expect(screen.getByRole("tab", { name: "courseTasks.tab" })).toBeTruthy();
-      expect(state.gradebookQueries).not.toHaveBeenCalled();
+      expect(
+        screen.getByRole("heading", {
+          name: `gradebook.${role === "student" ? "student" : "teacher"}.title`,
+        }),
+      ).toBeTruthy();
     } finally {
       vi.unstubAllEnvs();
     }
