@@ -285,9 +285,9 @@ async function addTask(
       const draft = {
         ...base,
         authorId: f.teacherId,
-        points: quiz ? (questions - (incomplete ? 1 : 0)) * 8 : 3.5,
+        points: quiz ? (questions - (incomplete ? 1 : 0)) * 8 : 14,
         comment: "Latest review",
-        ...(quiz ? { quizScores } : { institutionalScale: true as const }),
+        ...(quiz ? { quizScores } : {}),
       };
       gradeIds.push(
         await db.insert("courseTaskGrades", {
@@ -312,8 +312,7 @@ async function addTask(
               : {
                   ...base,
                   authorId: f.teacherId,
-                  points: 1,
-                  institutionalScale: true,
+                  points: 4,
                   comment: "Earlier publication",
                 },
           lastOperationId: "review",
@@ -821,7 +820,7 @@ test("empty courses and invalid cut selections do not create publishable reviews
   });
 });
 
-test("the latest complete assignment draft is consolidated using its original institutional scale", async () => {
+test("the latest complete assignment draft is consolidated in activity points", async () => {
   const f = await setup({ students: 1, columns: 0 });
   const task = await addTask(f);
   const preview = await f.teacher.query(api.courseGradebook.get, {
@@ -843,7 +842,6 @@ test("the latest complete assignment draft is consolidated using its original in
   expect(row.cells[0]).toMatchObject({
     activityId: task.taskId,
     points: 14,
-    institutionalPoints: 3.5,
     comment: "Latest review",
     version: 1,
   });
@@ -854,8 +852,24 @@ test("the latest complete assignment draft is consolidated using its original in
   const original = await f.t.run(({ db }) =>
     db.get("courseTaskGrades", task.gradeIds[0]),
   );
-  expect(original!.published!.points).toBe(1);
-  expect(original!.draft!.points).toBe(3.5);
+  expect(original!.published!.points).toBe(4);
+  expect(original!.draft!.points).toBe(14);
+});
+
+test("an older grade blocks the cut until the teacher confirms its number", async () => {
+  const f = await setup({ students: 1, columns: 0 });
+  const task = await addTask(f);
+  await f.t.run(async ({ db }) => {
+    const grade = (await db.get("courseTaskGrades", task.gradeIds[0]))!;
+    await db.patch("courseTaskGrades", grade._id, {
+      draft: { ...grade.draft!, points: 3.5, institutionalScale: true },
+    });
+  });
+  const row = (await rows(f, await prepare(f))).page[0];
+  expect(row.canPublish).toBe(false);
+  expect(row.total.grade).toBeNull();
+  expect(row.cells[0]).toMatchObject({ points: null, issue: "invalid" });
+  expect(row.cells[0]).not.toHaveProperty("institutionalPoints");
 });
 
 test.each([
@@ -2418,7 +2432,7 @@ test("the submissions list pages through every official grade without repeating 
     expect(row.grade).toMatchObject({
       cutPublished: true,
       draft: null,
-      published: { institutionalPoints: 3.5 },
+      published: { points: 14 },
     });
 });
 
@@ -2427,7 +2441,7 @@ test("individual and bulk publishing cannot bypass a confirmed cut", async () =>
   const { taskId } = await addTask(f);
   const student = f.t.withIdentity({ subject: "student-0" });
   const read = () => student.query(api.courseTaskGrades.get, { taskId });
-  expect((await read()).published?.institutionalPoints).toBe(1);
+  expect((await read()).published?.points).toBe(4);
   await publishCut(f, "first", "official");
   const target = {
     taskId,
@@ -2441,7 +2455,7 @@ test("individual and bulk publishing cannot bypass a confirmed cut", async () =>
     points: 0,
     operationId: "save",
   });
-  expect((await read()).published?.institutionalPoints).toBe(3.5);
+  expect((await read()).published?.points).toBe(14);
   expect(
     await f.teacher.query(api.courseTaskGrades.hasPublishableDrafts, {
       taskId,

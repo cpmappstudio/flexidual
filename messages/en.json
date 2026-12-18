@@ -42,6 +42,7 @@
     "noComment": "No published comment",
     "commentFor": "Comment for {student} · {activity}",
     "reviewFor": "Review {activity} for {student}",
+    "reviewGrade": "Review grade",
     "categoryFor": "Change category for {name} ({category})",
     "dueDate": "Due {date}",
     "notAssigned": "Not assigned to this student",

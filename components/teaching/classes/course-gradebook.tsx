@@ -158,7 +158,13 @@ function ScoreCell({ row, column }: CellContext<Row, unknown>) {
     .filter(Boolean)
     .join(" · ");
   const value =
-    score.points === null ? t("courseTasks.pending") : number(score.points);
+    score.points === null
+      ? t(
+          score.issue === "invalid"
+            ? "gradebook.reviewGrade"
+            : "courseTasks.pending",
+        )
+      : number(score.points);
   return (
     <div
       title={label || undefined}

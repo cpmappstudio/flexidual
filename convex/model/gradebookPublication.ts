@@ -185,7 +185,8 @@ export async function projectTaskGradebookCell(
     result.submissionRevision !== recipient.submissionRevision
   )
     return { ...cell, issue: "submission_changed" };
-  if (!isValidTaskGrade(result, activity.grading))
+  // An older grade is not counted until the teacher confirms its number.
+  if (!isValidTaskGrade(result, activity.grading) || result.institutionalScale)
     return { ...cell, issue: "invalid" };
   let quizPoints: number[] | undefined;
   if (activity.quiz) {
