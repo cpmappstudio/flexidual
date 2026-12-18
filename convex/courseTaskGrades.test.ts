@@ -2212,3 +2212,56 @@ test.each([
     expect(await read()).toEqual(before);
   },
 );
+
+test("an accidental draft is deleted only while it is as reviewed and unpublished", async () => {
+  const { s, read } = await olderInstitutionalDraft(0.06);
+  const before = await read();
+  const { points, updatedAt } = before.draft!;
+  const remove = (dryRun: boolean, version = before.version) =>
+    s.t.mutation(internal.migration.deleteAccidentalGradeDrafts, {
+      dryRun,
+      grades: [{ gradeId: before._id, version, draft: { points, updatedAt } }],
+    });
+  const target = { taskId: s.taskId, studentId: s.users.student };
+
+  await expect(remove(false, before.version + 1)).rejects.toThrow(
+    "GRADE_CHANGED",
+  );
+  expect(await remove(true)).toEqual({ deleted: 1, alreadyDeleted: 0 });
+  expect(await read()).toEqual(before);
+
+  expect(await remove(false)).toEqual({ deleted: 1, alreadyDeleted: 0 });
+  expect(await read()).toBeNull();
+  expect(await remove(false)).toEqual({ deleted: 0, alreadyDeleted: 1 });
+  // The student is simply ungraded again, and can be graded as usual.
+  expect(await s.teacher.query(api.courseTaskGrades.get, target)).toMatchObject(
+    { version: 0, draft: null, published: null },
+  );
+  expect(
+    await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
+      ...s.args,
+      points: 4,
+    }),
+  ).toBe(1);
+
+  // A grade that reached the student is never deleted.
+  const other = await olderInstitutionalDraft(0.06);
+  await other.publish();
+  const published = await other.read();
+  await expect(
+    other.s.t.mutation(internal.migration.deleteAccidentalGradeDrafts, {
+      dryRun: false,
+      grades: [
+        {
+          gradeId: published._id,
+          version: published.version,
+          draft: {
+            points: published.published!.points,
+            updatedAt: published.published!.updatedAt,
+          },
+        },
+      ],
+    }),
+  ).rejects.toThrow("GRADE_CHANGED");
+  expect(await other.read()).toEqual(published);
+});

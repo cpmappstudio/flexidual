@@ -312,7 +312,7 @@ function isAsReviewed(
   );
 }
 
-function requireConfirmedGrades(grades: Infer<typeof confirmedGrades>) {
+function requireConfirmedGrades(grades: { gradeId: Id<"courseTaskGrades"> }[]) {
   if (
     grades.length > 100 ||
     new Set(grades.map((grade) => grade.gradeId)).size !== grades.length
@@ -467,6 +467,57 @@ export const undoConfirmActivityPointGrades = internalMutation({
         await ctx.db.patch("courseTaskGradeHistory", row._id, {
           institutionalScale: true,
         });
+    }
+    return done;
+  },
+});
+
+// Removes grade drafts saved by accident (a number nobody typed) that were
+// never published. Nothing is removed unless every listed draft is still
+// exactly as it was reviewed.
+export const deleteAccidentalGradeDrafts = internalMutation({
+  args: {
+    dryRun: v.boolean(),
+    grades: v.array(
+      v.object({
+        gradeId: v.id("courseTaskGrades"),
+        version: v.number(),
+        draft: confirmedResult,
+      }),
+    ),
+  },
+  returns: v.object({ deleted: v.number(), alreadyDeleted: v.number() }),
+  handler: async (ctx, { dryRun, grades }) => {
+    requireConfirmedGrades(grades);
+    const done = { deleted: 0, alreadyDeleted: 0 };
+    for (const reviewed of grades) {
+      const grade = await ctx.db.get("courseTaskGrades", reviewed.gradeId);
+      if (!grade) {
+        done.alreadyDeleted++;
+        continue;
+      }
+      const publication = await ctx.db
+        .query("courseTaskGradeHistory")
+        .withIndex("by_gradeId_and_version", (q) => q.eq("gradeId", grade._id))
+        .first();
+      // The list names no published result, so a published grade has changed.
+      if (publication || !isAsReviewed(grade, { ...reviewed, history: [] }))
+        throw new ConvexError("GRADE_CHANGED");
+      const task = await ctx.db.get("courseTasks", grade.taskId);
+      // A published cut keeps its own copy of these grades.
+      if (
+        task &&
+        (await latestPublished(
+          ctx,
+          task.classId,
+          task.academicPeriodGroup?.groupId ?? null,
+        ))
+      )
+        throw new ConvexError("GRADEBOOK_CUT_PUBLISHED");
+      if (await activePublication(ctx, grade.classId))
+        throw new ConvexError("GRADEBOOK_PUBLICATION_IN_PROGRESS");
+      done.deleted++;
+      if (!dryRun) await ctx.db.delete("courseTaskGrades", grade._id);
     }
     return done;
   },
