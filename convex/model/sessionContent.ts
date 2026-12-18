@@ -30,6 +30,23 @@ async function listPlayableRecordingDocuments(
     .sort((first, second) => first.startedAt - second.startedAt);
 }
 
+/** Stops at the first playable part: library pages probe many sessions. */
+export async function hasPlayableRecording(
+  ctx: QueryCtx,
+  scheduleId: Id<"classSchedule">,
+) {
+  let checked = 0;
+  for await (const recording of ctx.db
+    .query("recordings")
+    .withIndex("by_schedule", (q) =>
+      q.eq("scheduleId", scheduleId).eq("status", "complete"),
+    )) {
+    if (recording.url) return true;
+    if (++checked >= RECORDING_PART_LIMIT) return false;
+  }
+  return false;
+}
+
 export const playbackPartValidator = v.object({
   _id: v.union(v.id("recordings"), v.id("classSessionVideos")),
   url: v.union(v.string(), v.null()),

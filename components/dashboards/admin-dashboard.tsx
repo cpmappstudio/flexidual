@@ -2,16 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { useQueries, useQuery } from "convex/react";
+import { useQueries, useQuery, type RequestForQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
-import {
-  BookOpen,
-  CalendarDays,
-  ChevronLeft,
-  ChevronRight,
-  Users,
-} from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Users } from "lucide-react";
 import { useFormatter, useTranslations } from "next-intl";
 import {
   Area,
@@ -53,8 +47,11 @@ import {
   mondayOfCivilWeek,
   todayInTimeZone,
 } from "@/lib/time-zone";
+import { cn } from "@/lib/utils";
 import { AdminCourseProgress } from "./admin-course-progress";
+import { AdminRecordedSessions } from "./admin-recorded-sessions";
 import { AdminSessionReview } from "./admin-session-review";
+import { DashboardCard, MetricCard } from "./dashboard-card";
 
 const indicators = ["scheduled", "completed", "cancelled", "noStart"] as const;
 const sessionColors = {
@@ -74,40 +71,21 @@ const fields = [...indicators, "other"] as const;
 const periodQuery = api.academicSettings.get;
 const summaryQuery = api.adminSessionDashboard.getWeeklySessions;
 const peopleQuery = api.adminSessionDashboard.getPeopleSnapshot;
+const coursesQuery = api.adminSessionDashboard.listCourses;
 
 type Scope = {
   schoolId: Id<"schools">;
+  campusId?: Id<"campuses">;
+};
+type CourseScope = {
+  academicPeriodId: Id<"academicPeriods">;
   campusId?: Id<"campuses">;
 };
 type Period = NonNullable<
   FunctionReturnType<typeof periodQuery>
 >["periods"][number];
 type Week = FunctionReturnType<typeof summaryQuery>["weeks"][number];
-
-function MetricCard({
-  title,
-  icon,
-  children,
-}: {
-  title: string;
-  icon: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <Card className="min-w-0 gap-3 p-4">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-sm font-medium">{title}</h2>
-        <span
-          aria-hidden="true"
-          className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"
-        >
-          {icon}
-        </span>
-      </div>
-      {children}
-    </Card>
-  );
-}
+type Courses = FunctionReturnType<typeof coursesQuery>;
 
 function AbekaWeeklyMetric({
   schoolId,
@@ -241,50 +219,121 @@ function PeopleMetric({ schoolId, campusId }: Scope) {
     people?: FunctionReturnType<typeof peopleQuery> | Error;
   };
   const counts = people instanceof Error ? undefined : people;
+  const total = counts && { online: counts.online, total: counts.total };
   return (
     <MetricCard title={t("peopleOnline")} icon={<Users className="size-4" />}>
-      <div
-        aria-live="polite"
-        aria-busy={people === undefined}
-        className="space-y-3"
-      >
-        {counts ? (
-          <>
-            <p className="text-2xl font-semibold tabular-nums">
-              {t("onlineOutOfTotal", counts)}
-            </p>
-            {counts.total > 0 && (
-              <Progress
-                value={(counts.online / counts.total) * 100}
-                aria-label={t("peopleOnline")}
-                aria-valuetext={t("onlineOutOfTotal", counts)}
-                className="bg-muted-foreground/20"
-                indicatorClassName="bg-success"
-              />
-            )}
-            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
-              <span className="inline-flex items-center gap-1.5">
-                <span
-                  aria-hidden="true"
-                  className="size-2 rounded-full bg-success"
-                />
-                {t("onlineUsers", { count: counts.online })}
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span
-                  aria-hidden="true"
-                  className="size-2 rounded-full bg-muted-foreground/50"
-                />
-                {t("offlineUsers", { count: counts.total - counts.online })}
-              </span>
-            </div>
-          </>
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            {t(people === undefined ? "peopleLoading" : "peopleUnavailable")}
-          </p>
+      <div aria-busy={people === undefined} className="space-y-3">
+        {/* Only the total is announced: presence changes too often to read every role. */}
+        <p
+          aria-live="polite"
+          className={
+            counts
+              ? "text-2xl font-semibold tabular-nums"
+              : "text-sm text-muted-foreground"
+          }
+        >
+          {total
+            ? t("onlineOutOfTotal", total)
+            : t(people === undefined ? "peopleLoading" : "peopleUnavailable")}
+        </p>
+        {total && total.total > 0 && (
+          <Progress
+            value={(total.online / total.total) * 100}
+            aria-label={t("peopleOnline")}
+            aria-valuetext={t("onlineOutOfTotal", total)}
+            className="bg-muted-foreground/20"
+            indicatorClassName="bg-success"
+          />
+        )}
+        {counts && counts.roles.length > 0 && (
+          <dl aria-label={t("peopleByRole")} className="space-y-1 text-sm">
+            {counts.roles.map(({ role, online, total }) => (
+              <div
+                key={role}
+                className="flex items-center justify-between gap-3"
+              >
+                <dt className="flex min-w-0 items-center gap-2 text-muted-foreground">
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "size-2 shrink-0 rounded-full",
+                      online ? "bg-success" : "bg-muted-foreground/40",
+                    )}
+                  />
+                  {t(`roles.${role}`)}
+                </dt>
+                <dd className="font-medium tabular-nums">
+                  {t("onlineOutOfTotal", { online, total })}
+                </dd>
+              </div>
+            ))}
+          </dl>
         )}
       </div>
+    </MetricCard>
+  );
+}
+
+function PeriodMetric({
+  period,
+  today,
+  activeCourses,
+}: {
+  period: Period;
+  today: string;
+  activeCourses?: number;
+}) {
+  const t = useTranslations("adminDashboard");
+  const format = useFormatter();
+  // Civil days in the institution zone: the count changes at its midnight.
+  const endDay = civilDayNumber(period.endDate);
+  const daysRemaining = Math.max(0, endDay - civilDayNumber(today));
+  const periodDays = endDay - civilDayNumber(period.startDate);
+  const periodElapsed =
+    daysRemaining === 0
+      ? 100
+      : Math.floor(
+          (100 * Math.max(0, periodDays - daysRemaining)) / periodDays,
+        );
+  return (
+    <MetricCard
+      title={t("currentPeriod")}
+      icon={<CalendarDays className="size-4" />}
+    >
+      <dl className="space-y-1">
+        <div className="flex items-baseline justify-between gap-3">
+          <dt className="text-sm text-muted-foreground">
+            {t("activeCourses")}
+          </dt>
+          <dd className="text-lg font-semibold tabular-nums">
+            {activeCourses === undefined ? "—" : format.number(activeCourses)}
+          </dd>
+        </div>
+        <div className="flex items-baseline justify-between gap-3">
+          <dt className="text-sm text-muted-foreground">
+            {t("periodRemaining")}
+          </dt>
+          <dd className="text-lg font-semibold tabular-nums">
+            {t("daysRemaining", { count: daysRemaining })}
+          </dd>
+        </div>
+      </dl>
+      <Progress
+        value={periodElapsed}
+        aria-label={t("periodCalendarProgress")}
+        indicatorClassName="bg-chart-2"
+        className="bg-chart-2/20"
+      />
+      <p className="text-xs text-muted-foreground">
+        {period.name}
+        {" · "}
+        {t("periodEnds", {
+          date: format.dateTime(new Date(period.endDate), {
+            dateStyle: "medium",
+            timeZone: "UTC",
+          }),
+        })}
+      </p>
     </MetricCard>
   );
 }
@@ -357,7 +406,8 @@ function WeeklyChart({
   );
 }
 
-function WeeklyAttendance({
+/** Hidden for now; the weekly summary still returns attendance to restore it. */
+export function WeeklyAttendance({
   weeks,
   formatWeek,
 }: {
@@ -426,6 +476,74 @@ function WeeklyAttendance({
   );
 }
 
+/**
+ * Hidden while the dashboard follows the current period for every course.
+ * Kept so an administrator can again look back at a past period or one course.
+ */
+export function DashboardFilters({
+  period,
+  periods,
+  onPeriodChange,
+  classId,
+  onClassChange,
+  courses,
+}: {
+  period: Period;
+  periods: Period[];
+  onPeriodChange: (periodId: string) => void;
+  classId?: Id<"classes">;
+  onClassChange: (classId?: Id<"classes">) => void;
+  courses: Courses | Error | undefined;
+}) {
+  const t = useTranslations("adminDashboard");
+  const courseOptions = Array.isArray(courses) ? courses : [];
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <Select value={period._id} onValueChange={onPeriodChange}>
+        <SelectTrigger aria-label={t("period")} className="w-full sm:w-64">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {periods.map((item) => (
+            <SelectItem key={item._id} value={item._id}>
+              {item.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Select
+        value={classId ?? "all"}
+        disabled={!courseOptions.length && !classId}
+        onValueChange={(value) =>
+          onClassChange(
+            courseOptions.find(({ classId }) => classId === value)?.classId,
+          )
+        }
+      >
+        <SelectTrigger
+          aria-label={t("course")}
+          className="w-full min-w-0 sm:w-64"
+        >
+          <SelectValue placeholder={t("course")} />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">{t("allCourses")}</SelectItem>
+          {courseOptions.map(({ classId, name }) => (
+            <SelectItem key={classId} value={classId}>
+              {name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {courses instanceof Error && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {t("courseLoadError")}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export default function AdminDashboard({
   schoolId,
   campusId,
@@ -467,18 +585,19 @@ export default function AdminDashboard({
       window.removeEventListener("focus", update);
     };
   }, [canViewPeople, clock.timeZone, timeZone]);
-  const [periodId, setPeriodId] = useState<string>();
   const periods = settings?.periods.filter(
     (period) => today && period.startDate <= today,
   );
+  // The current period, or the latest one that started once all have ended.
   const period =
-    periods?.find((item) => item._id === periodId) ??
-    periods?.find((item) => today && item.endDate >= today) ??
-    periods?.[0];
+    periods?.find((item) => today && item.endDate >= today) ?? periods?.[0];
 
   if (isLoading) return <Skeleton className="h-64 w-full" />;
   if (!access?.canViewPeople) return <p role="status">{t("noAccess")}</p>;
 
+  const abeka = access.canManageInstitution && today && timeZone && (
+    <AbekaWeeklyMetric schoolId={schoolId} timeZone={timeZone} />
+  );
   return (
     <section className="@container grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
       <h1 className="sr-only">{t("title")}</h1>
@@ -489,53 +608,79 @@ export default function AdminDashboard({
       ) : !today ? (
         <Skeleton className="h-64 w-full" />
       ) : !period ? (
-        <p role="status">{t("noPeriods")}</p>
+        <>
+          <p role="status">{t("noPeriods")}</p>
+          {abeka}
+        </>
       ) : (
-        <WeeklySessions
+        <PeriodDashboard
           key={`${period._id}:${campusId ?? "all"}:${timeZone}`}
           period={period}
-          periods={periods ?? []}
-          onPeriodChange={setPeriodId}
           today={today}
           campusId={campusId}
           schoolId={schoolId}
+          abeka={abeka}
         />
-      )}
-      {access.canManageInstitution && today && timeZone && (
-        <AbekaWeeklyMetric schoolId={schoolId} timeZone={timeZone} />
       )}
     </section>
   );
 }
 
-function WeeklySessions({
+function PeriodDashboard({
   schoolId,
   campusId,
   period,
-  periods,
-  onPeriodChange,
   today,
-}: Scope & {
-  period: Period;
-  periods: Period[];
-  onPeriodChange: (value: string) => void;
-  today: string;
-}) {
-  const t = useTranslations("adminDashboard");
-  const format = useFormatter();
-  const [offsetDays, setOffsetDays] = useState(0);
-  const [singleWeek, setSingleWeek] = useState(false);
-  const [classId, setClassId] = useState<Id<"classes">>();
-  const summaryHeading = useRef<HTMLHeadingElement>(null);
-  const reviewHeading = useRef<HTMLHeadingElement>(null);
+  abeka,
+}: Scope & { period: Period; today: string; abeka: ReactNode }) {
   const scope = useMemo(
     () => ({ academicPeriodId: period._id, ...(campusId ? { campusId } : {}) }),
     [period._id, campusId],
   );
-  const selection = useMemo(
-    () => ({ ...scope, ...(classId ? { classId } : {}) }),
-    [scope, classId],
+  // One reactive course list feeds the active count and academic progress.
+  const coursesRequest = useMemo(
+    () => ({ courses: { query: coursesQuery, args: scope } }),
+    [scope],
   );
+  const { courses } = useQueries(coursesRequest) as {
+    courses?: Courses | Error;
+  };
+  const options = useMemo(
+    () =>
+      Array.isArray(courses)
+        ? [...courses].sort((a, b) => a.name.localeCompare(b.name))
+        : courses,
+    [courses],
+  );
+  const activeCourses = Array.isArray(courses)
+    ? courses.filter((course) => course.isActive).length
+    : undefined;
+
+  return (
+    <>
+      <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-3 @2xl:has-data-[expanded=true]:grid-cols-2">
+        <PeopleMetric schoolId={schoolId} campusId={campusId} />
+        <PeriodMetric
+          period={period}
+          today={today}
+          activeCourses={activeCourses}
+        />
+        <AdminRecordedSessions scope={scope} />
+      </div>
+      <WeeklySessions scope={scope} period={period} today={today} />
+      <div className="grid grid-cols-1 gap-4 @5xl:grid-cols-2 @5xl:has-data-[expanded=true]:grid-cols-1 @5xl:has-[>:only-child]:grid-cols-1">
+        {abeka}
+        <AdminCourseProgress scope={scope} today={today} courses={options} />
+      </div>
+      <ReviewSessions scope={scope} period={period} today={today} />
+    </>
+  );
+}
+
+/** A window of closed institutional weeks; each card that uses it moves alone. */
+function useWeekWindow(period: Period, today: string) {
+  const [offsetDays, setOffsetDays] = useState(0);
+  const [singleWeek, setSingleWeek] = useState(false);
   const currentWeek = mondayOfCivilWeek(today);
   const afterPeriod = addCivilDays(mondayOfCivilWeek(period.endDate), 7);
   const end = currentWeek < afterPeriod ? currentWeek : afterPeriod;
@@ -544,62 +689,101 @@ function WeeklySessions({
   const windowEnd = addCivilDays(end, offsetDays);
   const windowStart = addCivilDays(windowEnd, -windowDays);
   const weekStart = windowStart > first ? windowStart : first;
+  return {
+    period,
+    singleWeek,
+    weekStart,
+    windowEnd,
+    hasClosedWeeks: first < end,
+    canViewOneWeek: weekStart < addCivilDays(windowEnd, -7),
+    viewOneWeek: () => setSingleWeek(true),
+    older:
+      weekStart > first
+        ? () => setOffsetDays((value) => value - windowDays)
+        : undefined,
+    newer:
+      offsetDays !== 0
+        ? () => setOffsetDays((value) => value + windowDays)
+        : undefined,
+  };
+}
+type WeekWindow = ReturnType<typeof useWeekWindow>;
+
+function WeekWindowNav({
+  label,
+  window: { period, singleWeek, weekStart, windowEnd, older, newer },
+}: {
+  label: string;
+  window: WeekWindow;
+}) {
+  const t = useTranslations("adminDashboard");
+  const format = useFormatter();
   const lastDay = addCivilDays(windowEnd, -1);
-  const hasClosedWeeks = first < end;
+  return (
+    <div role="group" aria-label={label} className="flex items-center gap-3">
+      <p className="text-sm font-medium" aria-live="polite">
+        {format.dateTimeRange(
+          new Date(weekStart > period.startDate ? weekStart : period.startDate),
+          new Date(lastDay < period.endDate ? lastDay : period.endDate),
+          { timeZone: "UTC", dateStyle: "medium" },
+        )}
+      </p>
+      <div className="flex shrink-0 gap-2">
+        <Button
+          variant="outline"
+          size="icon"
+          aria-label={t(singleWeek ? "olderWeek" : "older")}
+          disabled={!older}
+          onClick={older}
+        >
+          <ChevronLeft aria-hidden />
+        </Button>
+        <Button
+          variant="outline"
+          size="icon"
+          aria-label={t(singleWeek ? "newerWeek" : "newer")}
+          disabled={!newer}
+          onClick={newer}
+        >
+          <ChevronRight aria-hidden />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function WeeklySessions({
+  scope,
+  period,
+  today,
+}: {
+  scope: CourseScope;
+  period: Period;
+  today: string;
+}) {
+  const t = useTranslations("adminDashboard");
+  const format = useFormatter();
+  const weekWindow = useWeekWindow(period, today);
+  const { weekStart, windowEnd, hasClosedWeeks } = weekWindow;
+  const heading = useRef<HTMLHeadingElement>(null);
   const requests = useMemo(
-    () => ({
-      courses: { query: api.adminSessionDashboard.listCourses, args: scope },
-      ...(hasClosedWeeks
+    (): RequestForQueries =>
+      hasClosedWeeks
         ? {
             summary: {
               query: summaryQuery,
-              args: { ...selection, weekStart, weekEnd: windowEnd },
+              args: { ...scope, weekStart, weekEnd: windowEnd },
             },
           }
-        : {}),
-    }),
-    [scope, selection, hasClosedWeeks, weekStart, windowEnd],
+        : {},
+    [scope, hasClosedWeeks, weekStart, windowEnd],
   );
-  const reviewScope = useMemo(
-    () => ({ ...selection, weekStart, weekEnd: windowEnd }),
-    [selection, weekStart, windowEnd],
-  );
-  const { courses, summary } = useQueries(requests) as {
-    courses?:
-      | FunctionReturnType<typeof api.adminSessionDashboard.listCourses>
-      | Error;
+  const { summary } = useQueries(requests) as {
     summary?: FunctionReturnType<typeof summaryQuery> | Error;
   };
   const overBudget =
     summary instanceof ConvexError &&
     summary.data === "DASHBOARD_READ_BUDGET_EXCEEDED";
-  if (
-    classId &&
-    Array.isArray(courses) &&
-    !courses.some((course) => course.classId === classId)
-  ) {
-    setClassId(undefined);
-  }
-  const options = useMemo(
-    () =>
-      Array.isArray(courses)
-        ? [...courses].sort((a, b) => a.name.localeCompare(b.name))
-        : courses,
-    [courses],
-  );
-  const courseOptions = Array.isArray(options) ? options : [];
-  const activeCourseCount = Array.isArray(courses)
-    ? courses.filter((course) => course.isActive).length
-    : undefined;
-  const endDay = civilDayNumber(period.endDate);
-  const daysRemaining = Math.max(0, endDay - civilDayNumber(today));
-  const periodDays = endDay - civilDayNumber(period.startDate);
-  const periodElapsed =
-    daysRemaining === 0
-      ? 100
-      : Math.floor(
-          (100 * Math.max(0, periodDays - daysRemaining)) / periodDays,
-        );
   const civil = (value: string) =>
     format.dateTime(new Date(value), {
       month: "short",
@@ -651,242 +835,124 @@ function WeeklySessions({
   ];
 
   return (
-    <>
-      <div className="flex flex-wrap items-center gap-3">
-        <Select value={period._id} onValueChange={onPeriodChange}>
-          <SelectTrigger aria-label={t("period")} className="w-full sm:w-64">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {periods.map((item) => (
-              <SelectItem key={item._id} value={item._id}>
-                {item.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select
-          value={classId ?? "all"}
-          disabled={!courseOptions.length && !classId}
-          onValueChange={(value) =>
-            setClassId(
-              courseOptions.find(({ classId }) => classId === value)?.classId,
-            )
-          }
-        >
-          <SelectTrigger
-            aria-label={t("course")}
-            className="w-full min-w-0 sm:w-64"
-          >
-            <SelectValue placeholder={t("course")} />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t("allCourses")}</SelectItem>
-            {courseOptions.map(({ classId, name }) => (
-              <SelectItem key={classId} value={classId}>
-                {name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {hasClosedWeeks && (
-          <div className="flex w-full flex-wrap items-center justify-between gap-3 lg:ml-auto lg:w-auto">
-            <p className="text-sm font-medium" aria-live="polite">
-              {format.dateTimeRange(
-                new Date(
-                  weekStart > period.startDate ? weekStart : period.startDate,
-                ),
-                new Date(lastDay < period.endDate ? lastDay : period.endDate),
-                { timeZone: "UTC", dateStyle: "medium" },
+    <DashboardCard
+      title={t("weeklySessions")}
+      headingRef={heading}
+      actions={
+        hasClosedWeeks && (
+          <WeekWindowNav label={t("weeklySessions")} window={weekWindow} />
+        )
+      }
+    >
+      {!hasClosedWeeks ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          {t("noClosedWeeks")}
+        </p>
+      ) : (
+        <>
+          {summary instanceof Error ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <p role="alert" className="text-sm text-muted-foreground">
+                {t(overBudget ? "overBudget" : "loadError")}
+              </p>
+              {overBudget && weekWindow.canViewOneWeek && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    weekWindow.viewOneWeek();
+                    heading.current?.focus();
+                  }}
+                >
+                  {t("viewOneWeek")}
+                </Button>
               )}
-            </p>
-            <div className="flex shrink-0 gap-2">
-              <Button
-                variant="outline"
-                size="icon"
-                aria-label={t(singleWeek ? "olderWeek" : "older")}
-                disabled={weekStart <= first}
-                onClick={() => setOffsetDays((value) => value - windowDays)}
-              >
-                <ChevronLeft aria-hidden />
-              </Button>
-              <Button
-                variant="outline"
-                size="icon"
-                aria-label={t(singleWeek ? "newerWeek" : "newer")}
-                disabled={offsetDays === 0}
-                onClick={() => setOffsetDays((value) => value + windowDays)}
-              >
-                <ChevronRight aria-hidden />
-              </Button>
             </div>
-          </div>
-        )}
-        {courses instanceof Error && (
-          <p role="status" className="text-sm text-muted-foreground">
-            {t("courseLoadError")}
-          </p>
-        )}
-      </div>
-      <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-3">
-        <PeopleMetric schoolId={schoolId} campusId={campusId} />
-        <MetricCard
-          title={t("activeCourses")}
-          icon={<BookOpen className="size-4" />}
-        >
-          <p className="text-2xl font-semibold tabular-nums">
-            {activeCourseCount === undefined
-              ? "—"
-              : format.number(activeCourseCount)}
-          </p>
-        </MetricCard>
-        <MetricCard
-          title={t("periodRemaining")}
-          icon={<CalendarDays className="size-4" />}
-        >
-          <p className="text-2xl font-semibold tabular-nums">
-            {t("daysRemaining", { count: daysRemaining })}
-          </p>
-          <Progress
-            value={periodElapsed}
-            aria-label={t("periodCalendarProgress")}
-            indicatorClassName="bg-chart-2"
-            className="bg-chart-2/20"
-          />
-          <p className="text-xs text-muted-foreground">
-            {t("periodEnds", {
-              date: format.dateTime(new Date(period.endDate), {
-                dateStyle: "medium",
-                timeZone: "UTC",
-              }),
-            })}
-          </p>
-        </MetricCard>
-      </div>
-      <Card>
-        <CardHeader className="px-3 sm:px-6">
-          <h2
-            ref={summaryHeading}
-            tabIndex={-1}
-            className="text-lg font-semibold"
-          >
-            {t("weeklySessions")}
-          </h2>
-        </CardHeader>
-        <CardContent className="space-y-5 px-3 sm:px-6">
-          {!hasClosedWeeks ? (
-            <p role="status" className="text-sm text-muted-foreground">
-              {t("noClosedWeeks")}
-            </p>
-          ) : (
+          ) : !weeks ? (
+            <Skeleton className="h-64 w-full" />
+          ) : hasData ? (
             <>
-              {summary instanceof Error ? (
-                <div className="flex flex-wrap items-center gap-3">
-                  <p role="alert" className="text-sm text-muted-foreground">
-                    {t(overBudget ? "overBudget" : "loadError")}
-                  </p>
-                  {overBudget && weekStart < addCivilDays(windowEnd, -7) && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setSingleWeek(true);
-                        summaryHeading.current?.focus();
-                      }}
-                    >
-                      {t("viewOneWeek")}
-                    </Button>
-                  )}
-                </div>
-              ) : !weeks ? (
-                <Skeleton className="h-64 w-full" />
-              ) : hasData ? (
-                <>
-                  <dl
-                    aria-label={t("periodTotals")}
-                    className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3"
-                  >
-                    {indicators.map((key, index) => (
-                      <div
-                        key={key}
-                        className="min-w-0 rounded-lg bg-muted/50 p-3"
-                      >
-                        <dt className="text-sm text-muted-foreground">
-                          {t(key)}
-                        </dt>
-                        <dd className="mt-1 text-xl font-semibold tabular-nums">
-                          {totals ? format.number(totals[index]) : "—"}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                  {hasMissingWeeks && (
-                    <p role="status" className="text-sm text-muted-foreground">
-                      {t("incompleteTotals")}
-                    </p>
-                  )}
-                  <WeeklyChart
-                    kind="areas"
-                    config={chartConfig}
-                    data={weeks.map(({ weekStart, counts }) => ({
-                      weekStart,
-                      scheduled: counts?.scheduled ?? null,
-                      completed: counts?.completed ?? null,
-                    }))}
-                    formatWeek={civil}
-                  />
-                </>
-              ) : (
+              <dl
+                aria-label={t("periodTotals")}
+                className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3"
+              >
+                {indicators.map((key, index) => (
+                  <div key={key} className="min-w-0 rounded-lg bg-muted/50 p-3">
+                    <dt className="text-sm text-muted-foreground">{t(key)}</dt>
+                    <dd className="mt-1 text-xl font-semibold tabular-nums">
+                      {totals ? format.number(totals[index]) : "—"}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              {hasMissingWeeks && (
                 <p role="status" className="text-sm text-muted-foreground">
-                  {t("noSummaries")}
+                  {t("incompleteTotals")}
                 </p>
               )}
-              {weeks && (
-                <DataTable
-                  data={weeks}
-                  columns={columns}
-                  paginate={false}
-                  bordered={false}
-                  scrollLabel={t("weeklySessions")}
-                />
-              )}
+              <WeeklyChart
+                kind="areas"
+                config={chartConfig}
+                data={weeks.map(({ weekStart, counts }) => ({
+                  weekStart,
+                  scheduled: counts?.scheduled ?? null,
+                  completed: counts?.completed ?? null,
+                }))}
+                formatWeek={civil}
+              />
             </>
+          ) : (
+            <p role="status" className="text-sm text-muted-foreground">
+              {t("noSummaries")}
+            </p>
           )}
-        </CardContent>
-      </Card>
-      <div
-        className={
-          weeks ? "grid grid-cols-1 gap-4 @5xl:grid-cols-2" : undefined
-        }
-      >
-        {weeks && <WeeklyAttendance weeks={weeks} formatWeek={civil} />}
-        <AdminCourseProgress
-          scope={scope}
-          today={today}
-          courses={options}
-          classId={classId}
-        />
-      </div>
-      {hasClosedWeeks && (
-        <Card>
-          <CardHeader className="px-3 sm:px-6">
-            <h2
-              ref={reviewHeading}
-              tabIndex={-1}
-              className="text-lg font-semibold"
-            >
-              {t("reviewSessions")}
-            </h2>
-          </CardHeader>
-          <CardContent className="px-3 sm:px-6">
-            <AdminSessionReview
-              key={`${classId ?? "all"}:${weekStart}:${windowEnd}`}
-              scope={reviewScope}
-              focusFallback={reviewHeading}
+          {weeks && (
+            <DataTable
+              data={weeks}
+              columns={columns}
+              paginate={false}
+              bordered={false}
+              scrollLabel={t("weeklySessions")}
             />
-          </CardContent>
-        </Card>
+          )}
+        </>
       )}
-    </>
+    </DashboardCard>
+  );
+}
+
+function ReviewSessions({
+  scope,
+  period,
+  today,
+}: {
+  scope: CourseScope;
+  period: Period;
+  today: string;
+}) {
+  const t = useTranslations("adminDashboard");
+  // Independent of the weekly summary: reviewing older classes keeps that chart in place.
+  const weekWindow = useWeekWindow(period, today);
+  const { weekStart, windowEnd, hasClosedWeeks } = weekWindow;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const reviewScope = useMemo(
+    () => ({ ...scope, weekStart, weekEnd: windowEnd }),
+    [scope, weekStart, windowEnd],
+  );
+  if (!hasClosedWeeks) return null;
+  return (
+    <DashboardCard
+      title={t("reviewSessions")}
+      headingRef={heading}
+      actions={
+        <WeekWindowNav label={t("reviewSessions")} window={weekWindow} />
+      }
+    >
+      <AdminSessionReview
+        key={`${weekStart}:${windowEnd}`}
+        scope={reviewScope}
+        focusFallback={heading}
+      />
+    </DashboardCard>
   );
 }

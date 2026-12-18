@@ -12,7 +12,9 @@ import { NextIntlClientProvider } from "next-intl";
 import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import DashboardPage from "@/app/[locale]/[orgSlug]/dashboard/page";
-import AdminDashboard from "@/components/dashboards/admin-dashboard";
+import AdminDashboard, {
+  WeeklyAttendance,
+} from "@/components/dashboards/admin-dashboard";
 import { AdminSessionReview } from "@/components/dashboards/admin-session-review";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -23,6 +25,8 @@ const state = vi.hoisted(() => ({
   fetchQuery: vi.fn(),
   useQuery: vi.fn(),
   useQueries: vi.fn(),
+  convexQuery: vi.fn(),
+  player: vi.fn(),
   chart: vi.fn(),
   area: vi.fn(),
   bar: vi.fn(),
@@ -31,9 +35,14 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("@clerk/nextjs/server", () => ({ auth: state.auth }));
 vi.mock("convex/nextjs", () => ({ fetchQuery: state.fetchQuery }));
+// One stable client, like ConvexProvider's, so effects keyed on it run once.
+const convexClient = vi.hoisted(() => ({
+  query: (...args: unknown[]) => state.convexQuery(...args),
+}));
 vi.mock("convex/react", () => ({
   useQuery: state.useQuery,
   useQueries: state.useQueries,
+  useConvex: () => convexClient,
 }));
 vi.mock("next/navigation", () => ({
   redirect: (path: string) => {
@@ -86,7 +95,10 @@ vi.mock("@/components/classroom/session-record", () => ({
   getSessionRecordings: () => [],
 }));
 vi.mock("@/components/recording-player-modal", () => ({
-  RecordingPlayerModal: () => null,
+  RecordingPlayerModal: (props: { title: string }) => {
+    state.player(props);
+    return <p>Playing {props.title}</p>;
+  },
 }));
 vi.mock("@/components/classroom/session-closeout-dialog", () => ({
   SessionCloseoutDialog: () => null,
@@ -360,7 +372,21 @@ test("loads one four-week summary for the campus, preserves zero versus missing 
   state.useQueries.mockReturnValue({
     summary: new ConvexError("DASHBOARD_READ_BUDGET_EXCEEDED"),
   });
-  fireEvent.click(screen.getByRole("button", { name: "Previous four weeks" }));
+  // The window moves from the card's own actions, not from a page-level bar.
+  const weeklyNav = within(
+    screen.getByRole("group", { name: "Weekly live class sessions" }),
+  );
+  expect(
+    within(
+      screen
+        .getByRole("heading", { name: "Weekly live class sessions" })
+        .closest<HTMLElement>('[data-slot="card"]')!,
+    ).getByRole("group", { name: "Weekly live class sessions" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("combobox")).toBeNull();
+  fireEvent.click(
+    weeklyNav.getByRole("button", { name: "Previous four weeks" }),
+  );
   expectSummaryRequest("2026-09-14", "2026-10-12");
   expect(screen.getByRole("alert").textContent).toContain("No partial counts");
   expect(screen.queryByRole("table")).toBeNull();
@@ -377,9 +403,9 @@ test("loads one four-week summary for the campus, preserves zero versus missing 
   state.useQueries.mockReturnValue({
     summary: { ...summary, weeks: [summary.weeks[1]] },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Next week" }));
+  fireEvent.click(weeklyNav.getByRole("button", { name: "Next week" }));
   expectSummaryRequest("2026-10-12", "2026-10-19");
-  fireEvent.click(screen.getByRole("button", { name: "Next week" }));
+  fireEvent.click(weeklyNav.getByRole("button", { name: "Next week" }));
   expectSummaryRequest("2026-10-19", "2026-10-26");
   expect(screen.getByRole("table")).toBeTruthy();
 
@@ -391,7 +417,7 @@ test("loads one four-week summary for the campus, preserves zero versus missing 
   expect(screen.queryByRole("table")).toBeNull();
 });
 
-test("attendance reuses the summary and distinguishes an unprepared week from zero confirmed records", () => {
+test("hides confirmed attendance from the dashboard and keeps its component distinguishing unprepared weeks from zero records", () => {
   state.useQuery.mockReturnValue({
     institutionTimeZone: "America/Tegucigalpa",
     periods: [
@@ -405,36 +431,50 @@ test("attendance reuses the summary and distinguishes an unprepared week from ze
   });
   const zero = { present: 0, partial: 0, absent: 0, excused: 0 };
   const confirmed = { present: 10, partial: 2, absent: 1, excused: 3 };
-  const snapshot = (attendance: typeof zero) => ({
-    summary: {
-      timeZone: "America/Bogota",
-      weeks: [
-        { weekStart: "2026-10-12", counts: null, attendance, refreshedAt: 1 },
-        {
-          weekStart: "2026-10-19",
-          counts: null,
-          attendance: null,
-          refreshedAt: null,
-        },
-      ],
+  const weeks = (attendance: typeof zero) => [
+    { weekStart: "2026-10-12", counts: null, attendance, refreshedAt: 1 },
+    {
+      weekStart: "2026-10-19",
+      counts: null,
+      attendance: null,
+      refreshedAt: null,
     },
+  ];
+  state.useQueries.mockReturnValue({
+    summary: { timeZone: "America/Bogota", weeks: weeks(confirmed) },
   });
-  state.useQueries.mockReturnValue(snapshot(zero));
-  const dashboard = () => (
+  const intl = (children: ReactNode) => (
     <NextIntlClientProvider
       locale="en"
       timeZone="America/Tegucigalpa"
       messages={messages}
     >
+      {children}
+    </NextIntlClientProvider>
+  );
+  render(
+    intl(
       <AdminDashboard
         schoolId={schoolId}
         campusId={campusId}
         today="2026-11-12"
         timeZone="America/Tegucigalpa"
-      />
-    </NextIntlClientProvider>
+      />,
+    ),
   );
-  const view = render(dashboard());
+  expect(
+    screen.queryByRole("heading", { name: "Confirmed attendance by week" }),
+  ).toBeNull();
+  expect(state.bar).not.toHaveBeenCalled();
+  expect(
+    new Set(state.useQueries.mock.calls.flatMap(([q]) => Object.keys(q))),
+  ).toEqual(new Set(["courses", "summary", "review", "people", "recorded"]));
+  cleanup();
+
+  const formatWeek = (date: string) => date;
+  const view = render(
+    intl(<WeeklyAttendance weeks={weeks(zero)} formatWeek={formatWeek} />),
+  );
   const card = screen
     .getByRole("heading", { name: "Confirmed attendance by week" })
     .closest<HTMLElement>('[data-slot="card"]')!;
@@ -448,8 +488,9 @@ test("attendance reuses the summary and distinguishes an unprepared week from ze
   ).toBeTruthy();
   expect(state.chart).not.toHaveBeenCalled();
 
-  state.useQueries.mockReturnValue(snapshot(confirmed));
-  view.rerender(dashboard());
+  view.rerender(
+    intl(<WeeklyAttendance weeks={weeks(confirmed)} formatWeek={formatWeek} />),
+  );
   expect(
     within(card).getByText(
       "Weeks marked with * do not have an attendance summary yet.",
@@ -462,9 +503,6 @@ test("attendance reuses the summary and distinguishes an unprepared week from ze
   expect(state.bar.mock.calls.map(([bar]) => bar.dataKey)).toEqual(
     Object.keys(confirmed),
   );
-  expect(
-    new Set(state.useQueries.mock.calls.flatMap(([q]) => Object.keys(q))),
-  ).toEqual(new Set(["courses", "summary", "review", "people"]));
 });
 
 test("queries no data during the first week and trims a short range to the academic period", () => {
@@ -518,14 +556,19 @@ test("queries no data during the first week and trims a short range to the acade
   });
   expect(screen.getAllByRole("row")).toHaveLength(2);
   expect(screen.queryByRole("row", { name: /Nov 9/ })).toBeNull();
-  expect(
-    screen.getByRole<HTMLButtonElement>("button", {
-      name: "Previous four weeks",
-    }).disabled,
-  ).toBe(true);
+  for (const group of [
+    "Weekly live class sessions",
+    "Classes requiring review",
+  ])
+    expect(
+      within(
+        screen.getByRole("group", { name: group }),
+      ).getByRole<HTMLButtonElement>("button", { name: "Previous four weeks" })
+        .disabled,
+    ).toBe(true);
 });
 
-test("reactively shows scoped online accounts, active courses and calendar progress", () => {
+test("reactively shows scoped online accounts by role, and active courses with calendar progress in one period card", () => {
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   vi.setSystemTime(new Date("2026-11-12T12:00:00Z"));
   state.useQuery.mockReturnValue({
@@ -539,7 +582,11 @@ test("reactively shows scoped online accounts, active courses and calendar progr
       },
     ],
   });
-  let people: { online: number; total: number } | Error | undefined;
+  type Role = { role: string; online: number; total: number };
+  let people:
+    | { online: number; total: number; roles: Role[] }
+    | Error
+    | undefined;
   state.useQueries.mockImplementation((requests) =>
     requests.courses
       ? {
@@ -563,12 +610,18 @@ test("reactively shows scoped online accounts, active courses and calendar progr
     </NextIntlClientProvider>
   );
   const view = render(dashboard("2026-11-12"));
-  const card = screen
-    .getByRole("heading", { name: "Active courses in this period" })
-    .closest('[data-slot="card"]')!;
-  expect(within(card as HTMLElement).getByText("1")).toBeTruthy();
-  expect(screen.getByText("1 day")).toBeTruthy();
-  const period = screen.getByRole("progressbar", {
+  const periodCard = within(
+    screen
+      .getByRole("heading", { name: "Current period" })
+      .closest<HTMLElement>('[data-slot="card"]')!,
+  );
+  const term = (label: string) =>
+    periodCard.getByText(label, { selector: "dt" }).nextElementSibling
+      ?.textContent;
+  expect(term("Active courses")).toBe("1");
+  expect(term("Time left")).toBe("1 day");
+  expect(periodCard.getByText("Term · End date: Nov 13, 2026")).toBeTruthy();
+  const period = periodCard.getByRole("progressbar", {
     name: "Calendar progress for the period",
   });
   expect(period.getAttribute("aria-valuenow")).toBe("91");
@@ -579,34 +632,59 @@ test("reactively shows scoped online accounts, active courses and calendar progr
   );
   expect(request.args).toEqual({ schoolId, campusId });
   expect(screen.getByText("Loading…")).toBeTruthy();
-  people = { online: 2, total: 10 };
+  people = {
+    online: 2,
+    total: 10,
+    roles: [
+      { role: "principal", online: 0, total: 1 },
+      { role: "teacher", online: 1, total: 3 },
+      { role: "student", online: 1, total: 6 },
+    ],
+  };
   view.rerender(dashboard("2026-11-12"));
-  expect(screen.getByText("2 of 10")).toBeTruthy();
-  expect(screen.getByText("2 online")).toBeTruthy();
-  expect(screen.getByText("8 offline")).toBeTruthy();
+  expect(screen.getByText("2 of 10").getAttribute("aria-live")).toBe("polite");
+  const byRole = () =>
+    Array.from(
+      screen.getByLabelText("Online users by role").querySelectorAll("div"),
+      (row) => row.textContent,
+    );
+  expect(byRole()).toEqual([
+    "Principals0 of 1",
+    "Teachers1 of 3",
+    "Students1 of 6",
+  ]);
   expect(screen.queryByText(/Checked at/)).toBeNull();
   expect(
     screen.queryByRole("button", { name: "Refresh online users" }),
   ).toBeNull();
-  people = { online: 3, total: 10 };
+  people = {
+    online: 3,
+    total: 10,
+    roles: [
+      { role: "principal", online: 1, total: 1 },
+      { role: "teacher", online: 1, total: 3 },
+      { role: "student", online: 1, total: 6 },
+    ],
+  };
   vi.setSystemTime(new Date("2026-11-15T12:00:00Z"));
   fireEvent(window, new Event("focus"));
   view.rerender(dashboard("2026-11-15"));
   expect(screen.getByText("3 of 10")).toBeTruthy();
-  expect(screen.getByText("7 offline")).toBeTruthy();
+  expect(byRole()[0]).toBe("Principals1 of 1");
   expect(
     screen
       .getByRole("progressbar", { name: "Users online" })
       .getAttribute("aria-valuenow"),
   ).toBe("30");
-  expect(screen.getByText("0 days")).toBeTruthy();
+  expect(term("Time left")).toBe("0 days");
   expect(period.getAttribute("aria-valuenow")).toBe("100");
-  people = { online: 0, total: 0 };
+  people = { online: 0, total: 0, roles: [] };
   view.rerender(dashboard("2026-11-15"));
   expect(screen.getByText("0 of 0")).toBeTruthy();
   expect(
     screen.queryByRole("progressbar", { name: "Users online" }),
   ).toBeNull();
+  expect(screen.queryByLabelText("Online users by role")).toBeNull();
   people = new ConvexError("DASHBOARD_READ_BUDGET_EXCEEDED");
   view.rerender(dashboard("2026-11-15"));
   expect(screen.getByText("Count unavailable")).toBeTruthy();
@@ -660,7 +738,7 @@ test("review pagination can advance past an empty filtered page and return to it
   ).toBeTruthy();
 });
 
-test("filters the weekly summary and review, and only reads session detail when opened", () => {
+test("moves the weekly summary and review windows independently and only reads session detail when opened", () => {
   state.useQuery.mockReturnValue({
     institutionTimeZone: "America/Tegucigalpa",
     periods: [
@@ -672,13 +750,11 @@ test("filters the weekly summary and review, and only reads session detail when 
       },
     ],
   });
-  let courses: { classId: string; name: string }[] | Error = [
-    { classId: "science", name: "Science" },
-    { classId: "math", name: "Math" },
-  ];
   let overBudget = false;
   state.useQueries.mockImplementation((requests) => ({
-    ...(requests.courses ? { courses } : {}),
+    ...(requests.courses
+      ? { courses: [{ classId: "science", name: "Science", isActive: true }] }
+      : {}),
     ...(requests.summary
       ? {
           summary: overBudget
@@ -690,12 +766,6 @@ test("filters the weekly summary and review, and only reads session detail when 
                     weekStart: requests.summary.args.weekStart,
                     refreshedAt: 1,
                     counts: null,
-                    attendance: {
-                      present: requests.summary.args.classId ? 6 : 15,
-                      partial: 2,
-                      absent: 1,
-                      excused: 0,
-                    },
                   },
                 ],
               },
@@ -733,43 +803,36 @@ test("filters the weekly summary and review, and only reads session detail when 
   const view = render(dashboard());
   const lastRequest = (name: string) =>
     state.useQueries.mock.calls.findLast(([query]) => query[name])?.[0];
-  expect(lastRequest("review")?.review.args.classId).toBeUndefined();
-  expect(
-    screen.getByText("Class report pending", { exact: false }),
-  ).toBeTruthy();
-  expect(lastRequest("record")).toBeUndefined();
-  expect(state.chart.mock.lastCall?.[0][0].present).toBe(15);
-  fireEvent.keyDown(screen.getByRole("combobox", { name: "Course" }), {
-    key: "ArrowDown",
-  });
-  fireEvent.click(screen.getByRole("option", { name: "Science" }));
-  expect(lastRequest("summary")?.summary.args).toMatchObject({
-    campusId,
-    classId: "science",
-  });
-  expect(
-    screen.getByRole("heading", {
-      name: "Classes requiring review",
-    }),
-  ).toBeTruthy();
-  expect(state.chart.mock.lastCall?.[0][0].present).toBe(6);
-  expect(
-    state.useQueries.mock.calls.findLast(([q]) => q.review)?.[0].review.args,
-  ).toEqual({
+  const window = (weekStart: string, weekEnd: string) => ({
     academicPeriodId: "period",
     campusId,
-    classId: "science",
-    weekStart: "2026-10-12",
-    weekEnd: "2026-11-09",
+    weekStart,
+    weekEnd,
+  });
+  const reviewCard = within(
+    screen
+      .getByRole("heading", { name: "Classes requiring review" })
+      .closest<HTMLElement>('[data-slot="card"]')!,
+  );
+  const weeklyNav = within(
+    screen.getByRole("group", { name: "Weekly live class sessions" }),
+  );
+  const reviewNav = within(
+    screen.getByRole("group", { name: "Classes requiring review" }),
+  );
+  expect(lastRequest("review")?.review.args).toEqual({
+    ...window("2026-10-12", "2026-11-09"),
     cursor: null,
   });
+  expect(
+    reviewCard.getByText("Class report pending", { exact: false }),
+  ).toBeTruthy();
   expect(state.useQueries.mock.calls.every(([q]) => !q.record)).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Review" }));
+  fireEvent.click(reviewCard.getByRole("button", { name: "Review" }));
   expect(screen.getByRole("dialog", { name: "Science" })).toBeTruthy();
-  expect(state.useQueries.mock.lastCall?.[0].record.args).toEqual({
+  expect(lastRequest("record")?.record.args).toEqual({
     academicPeriodId: "period",
     campusId,
-    classId: "science",
     scheduleId: "class-session",
   });
   const stableRequests = ["summary", "review", "record"].map(lastRequest);
@@ -781,69 +844,54 @@ test("filters the weekly summary and review, and only reads session detail when 
     within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }),
   );
   expect(screen.queryByRole("dialog")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Next" }));
-  expect(state.useQueries.mock.lastCall?.[0].review.args.cursor).toBe(
-    "second-page",
+  fireEvent.click(reviewCard.getByRole("button", { name: "Next" }));
+  expect(lastRequest("review")?.review.args.cursor).toBe("second-page");
+
+  // Reviewing older classes leaves the weekly chart where it was, and back.
+  fireEvent.click(
+    reviewNav.getByRole("button", { name: "Previous four weeks" }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Previous four weeks" }));
-  expect(
-    state.useQueries.mock.calls.findLast(([q]) => q.review)?.[0].review.args,
-  ).toMatchObject({
-    weekStart: "2026-09-14",
-    weekEnd: "2026-10-12",
+  expect(lastRequest("review")?.review.args).toEqual({
+    ...window("2026-09-14", "2026-10-12"),
     cursor: null,
   });
-  fireEvent.click(screen.getByRole("button", { name: "Next" }));
-  courses = new Error("Could not load courses");
-  view.rerender(dashboard());
-  expect(
-    state.useQueries.mock.calls.findLast(([q]) => q.review)?.[0].review.args,
-  ).toMatchObject({ classId: "science", cursor: "second-page" });
-
-  courses = [{ classId: "math", name: "Math" }];
-  state.useQueries.mockClear();
-  view.rerender(dashboard());
-  expect(screen.getByRole("combobox", { name: "Course" }).textContent).toBe(
-    "All courses",
+  expect(lastRequest("summary")?.summary.args).toEqual(
+    window("2026-10-12", "2026-11-09"),
   );
-  const requests = state.useQueries.mock.calls.map(([query]) => query);
-  expect(
-    requests.findLast((query) => query.summary)?.summary.args,
-  ).not.toHaveProperty("classId");
-  const review = requests.findLast((query) => query.review)?.review.args;
-  expect(review).toMatchObject({ weekStart: "2026-09-14", cursor: null });
-  expect(review).not.toHaveProperty("classId");
-  expect(
-    screen.getByRole("heading", { name: "Classes requiring review" }),
-  ).toBeTruthy();
-  courses = [
-    { classId: "science", name: "Science" },
-    { classId: "math", name: "Math" },
-  ];
-  view.rerender(dashboard());
-  fireEvent.keyDown(screen.getByRole("combobox", { name: "Course" }), {
-    key: "ArrowDown",
+  expect(reviewNav.getByText("Sep 14 – Oct 11, 2026")).toBeTruthy();
+  expect(weeklyNav.getByText("Oct 12 – Nov 8, 2026")).toBeTruthy();
+  fireEvent.click(
+    weeklyNav.getByRole("button", { name: "Previous four weeks" }),
+  );
+  fireEvent.click(
+    weeklyNav.getByRole("button", { name: "Previous four weeks" }),
+  );
+  expect(lastRequest("summary")?.summary.args).toEqual(
+    window("2026-08-17", "2026-09-14"),
+  );
+  expect(lastRequest("review")?.review.args).toEqual({
+    ...window("2026-09-14", "2026-10-12"),
+    cursor: null,
   });
-  fireEvent.click(screen.getByRole("option", { name: "Science" }));
+
   overBudget = true;
   view.rerender(dashboard());
   overBudget = false;
   fireEvent.click(screen.getByRole("button", { name: "View one week" }));
-  const narrowedScope = {
-    academicPeriodId: "period",
-    campusId,
-    classId: "science",
-    weekStart: "2026-10-05",
-    weekEnd: "2026-10-12",
-  };
-  expect(lastRequest("summary")?.summary.args).toEqual(narrowedScope);
-  expect(lastRequest("review")?.review.args).toEqual({
-    ...narrowedScope,
-    cursor: null,
-  });
+  expect(lastRequest("summary")?.summary.args).toEqual(
+    window("2026-09-07", "2026-09-14"),
+  );
+  expect(weeklyNav.getByRole("button", { name: "Next week" })).toBeTruthy();
+  expect(
+    reviewNav.getByRole("button", { name: "Next four weeks" }),
+  ).toBeTruthy();
+  expect(lastRequest("review")?.review.args).toMatchObject(
+    window("2026-09-14", "2026-10-12"),
+  );
 });
 
-test("shows academic progress immediately, two courses at a time, and honors the course filter", () => {
+test("pages academic progress from the card actions and expands it in place into a sortable table of every course", async () => {
+  state.canManageInstitution = true;
   state.useQuery.mockReturnValue({
     institutionTimeZone: "America/Tegucigalpa",
     periods: [
@@ -860,20 +908,33 @@ test("shows academic progress immediately, two courses at a time, and honors the
     { classId: "math", name: "Math" },
     { classId: "history", name: "History" },
   ];
-  state.useQueries.mockImplementation(({ courses: picker, progress }) =>
-    picker
-      ? { courses }
-      : {
-          progress: progress?.args.classIds.map((classId: string) => ({
-            classId,
-            lessons:
-              classId === "math" ? null : { taughtLessons: 2, totalLessons: 5 },
-            timetable:
-              classId === "history"
-                ? null
-                : { elapsedMs: 18_000_000, totalMs: 36_000_000 },
-          })),
-        },
+  const progress = (classId: string) => ({
+    classId,
+    lessons:
+      classId === "math"
+        ? null
+        : { taughtLessons: classId === "science" ? 4 : 2, totalLessons: 5 },
+    timetable:
+      classId === "history"
+        ? null
+        : {
+            elapsedMs: classId === "science" ? 9_000_000 : 18_000_000,
+            totalMs: 36_000_000,
+          },
+  });
+  state.useQueries.mockImplementation(
+    ({ courses: picker, progress: page, activity }) =>
+      picker
+        ? { courses }
+        : activity
+          ? {
+              activity: {
+                snapshot: null,
+                lastSyncedAt: null,
+                nextSyncAt: null,
+              },
+            }
+          : { progress: page?.args.classIds.map(progress) },
   );
   const dashboard = () => (
     <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
@@ -888,11 +949,19 @@ test("shows academic progress immediately, two courses at a time, and honors the
   const view = render(dashboard());
   const request = () =>
     state.useQueries.mock.calls.findLast(([q]) => q.progress)?.[0];
-  expect(
-    screen.getByRole("heading", {
-      name: "Academic progress by course",
-    }),
-  ).toBeTruthy();
+  const card = screen
+    .getByRole("heading", { name: "Academic progress by course" })
+    .closest<HTMLElement>('[data-slot="card"]')!;
+  const actions = within(
+    card.querySelector<HTMLElement>('[data-slot="card-action"]')!,
+  );
+  // Abeka takes the place confirmed attendance had, beside academic progress.
+  const abeka = screen
+    .getByRole("heading", { name: "Abeka activity · last 7 days" })
+    .closest('[data-slot="card"]')!;
+  expect(abeka.parentElement).toBe(card.parentElement);
+  expect(abeka.nextElementSibling).toBe(card);
+
   expect(request()?.progress.args).toEqual({
     academicPeriodId: "period",
     campusId,
@@ -903,26 +972,247 @@ test("shows academic progress immediately, two courses at a time, and honors the
   view.rerender(dashboard());
   expect(request()).toBe(initial);
   expect(
-    screen
+    within(card)
       .getByRole("progressbar", { name: "Confirmed lessons" })
       .getAttribute("aria-valuetext"),
   ).toBe("2 of 5 · 40%");
   expect(
-    screen
+    within(card)
       .getByRole("progressbar", { name: "Scheduled time elapsed" })
       .getAttribute("aria-valuetext"),
   ).toBe("5 of 10 h · 50%");
-  expect(screen.getAllByText("Summary not available")).toHaveLength(2);
-  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(within(card).getAllByText("Summary not available")).toHaveLength(2);
+  expect(actions.getByText("Page 1 of 2")).toBeTruthy();
+  fireEvent.click(actions.getByRole("button", { name: "Next" }));
   expect(request()?.progress.args.classIds).toEqual(["science"]);
-  fireEvent.keyDown(screen.getByRole("combobox", { name: "Course" }), {
-    key: "ArrowDown",
+  expect(actions.getByText("Page 2 of 2")).toBeTruthy();
+
+  let fail = false;
+  state.convexQuery.mockImplementation(async (_query, args) => {
+    if (fail && args.classIds.includes("science"))
+      throw new ConvexError("DASHBOARD_READ_BUDGET_EXCEEDED");
+    return args.classIds.map(progress);
   });
-  fireEvent.click(screen.getByRole("option", { name: "Math" }));
-  expect(request()?.progress.args.classIds).toEqual(["math"]);
+  const toggle = actions.getByRole("button", { name: "Table of all courses" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(toggle.classList).toContain("cursor-pointer");
+  const reactiveCalls = state.useQueries.mock.calls.length;
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(card.dataset.expanded).toBe("true");
+  expect(card.classList).toContain("col-span-full");
+  expect(actions.queryByText(/Page \d/)).toBeNull();
+  expect(within(card).getByRole("status").textContent).toBe(
+    "Loaded 0 of 3 courses",
+  );
+  await act(async () => {});
+  // Point-in-time reads in pairs: no subscription per pair of courses.
+  expect(state.convexQuery.mock.calls.map(([, args]) => args)).toEqual([
+    {
+      academicPeriodId: "period",
+      campusId,
+      today: "2026-11-12",
+      classIds: ["history", "math"],
+    },
+    {
+      academicPeriodId: "period",
+      campusId,
+      today: "2026-11-12",
+      classIds: ["science"],
+    },
+  ]);
   expect(
-    screen.queryByRole("progressbar", { name: "Confirmed lessons" }),
-  ).toBeNull();
+    state.useQueries.mock.calls
+      .slice(reactiveCalls)
+      .every(([q]) => !q.progress),
+  ).toBe(true);
+  expect(within(card).queryByRole("status")).toBeNull();
+  const table = within(within(card).getByRole("table"));
+  const order = () =>
+    table
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => row.firstElementChild?.textContent);
+  expect(order()).toEqual(["History", "Math", "Science"]);
+  fireEvent.click(table.getByRole("button", { name: "Confirmed lessons" }));
+  expect(order()).toEqual(["History", "Science", "Math"]);
+  fireEvent.click(table.getByRole("button", { name: "Confirmed lessons" }));
+  expect(order()).toEqual(["Science", "History", "Math"]);
+  fireEvent.click(
+    table.getByRole("button", { name: "Scheduled time elapsed" }),
+  );
+  expect(order()).toEqual(["Science", "Math", "History"]);
+  fireEvent.click(table.getByRole("button", { name: "Course" }));
+  expect(order()).toEqual(["History", "Math", "Science"]);
+
+  fireEvent.click(toggle);
+  expect(card.dataset.expanded).toBe("false");
+  expect(actions.getByText("Page 2 of 2")).toBeTruthy();
+  fail = true;
+  state.convexQuery.mockClear();
+  fireEvent.click(toggle);
+  await act(async () => {});
+  expect(state.convexQuery).toHaveBeenCalledTimes(2);
+  expect(within(card).getByRole("alert").textContent).toBe(
+    "Course progress could not be loaded.",
+  );
+  expect(
+    within(within(card).getByRole("table"))
+      .getAllByRole("row")
+      .find((row) => row.textContent?.startsWith("Science"))?.textContent,
+  ).toBe("Science——");
+});
+
+test("previews the newest recorded classes and expands into a cursor-paged library that plays a class", async () => {
+  state.useQuery.mockReturnValue({
+    institutionTimeZone: "America/Tegucigalpa",
+    periods: [
+      {
+        _id: "period",
+        name: "Term",
+        startDate: "2026-08-01",
+        endDate: "2027-05-31",
+      },
+    ],
+  });
+  const recording = (index: number) => ({
+    scheduleId: `recorded-${index}`,
+    className: `Course ${index}`,
+    start: Date.parse("2026-11-11T14:00:00Z") - index * 86_400_000,
+    end: Date.parse("2026-11-11T15:00:00Z") - index * 86_400_000,
+  });
+  let pages: Record<string, unknown> = {
+    first: {
+      timeZone: "America/Tegucigalpa",
+      rows: [0, 1, 2, 3].map(recording),
+      nextCursor: "page-2",
+    },
+    "page-2": {
+      timeZone: "America/Tegucigalpa",
+      rows: [recording(4)],
+      nextCursor: null,
+    },
+  };
+  state.useQueries.mockImplementation(({ recorded }) =>
+    recorded ? { recorded: pages[recorded.args.cursor ?? "first"] } : {},
+  );
+  const view = render(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+      <AdminDashboard
+        schoolId={schoolId}
+        campusId={campusId}
+        today="2026-11-12"
+        timeZone="America/Tegucigalpa"
+      />
+    </NextIntlClientProvider>,
+  );
+  const lastArgs = () =>
+    state.useQueries.mock.calls.findLast(([q]) => q.recorded)?.[0].recorded
+      .args;
+  expect(
+    getFunctionName(
+      state.useQueries.mock.calls.findLast(([q]) => q.recorded)?.[0].recorded
+        .query,
+    ),
+  ).toBe("adminSessionDashboard:listRecordedSessions");
+  expect(lastArgs()).toEqual({
+    academicPeriodId: "period",
+    campusId,
+    cursor: null,
+  });
+  const card = screen
+    .getByRole("heading", { name: "Recorded classes" })
+    .closest<HTMLElement>('[data-slot="card"]')!;
+  const metrics = card.parentElement!;
+  const preview = within(card).getAllByRole("button", { name: /^Watch / });
+  // Institution time; ICU picks the (thin, no-break) spaces around the range.
+  const at = (day: string) =>
+    new RegExp(`^Watch Course \\d, ${day}, 2026, 8:00\\s–\\s9:00\\sAM$`);
+  expect(preview.map((button) => button.getAttribute("aria-label"))).toEqual([
+    expect.stringMatching(at("Nov 11")),
+    expect.stringMatching(at("Nov 10")),
+    expect.stringMatching(at("Nov 9")),
+  ]);
+  expect(preview[0].getAttribute("aria-label")).toContain("Course 0");
+  fireEvent.click(preview[1]);
+  expect(await screen.findByText("Playing Course 1")).toBeTruthy();
+  expect(state.player.mock.lastCall?.[0]).toMatchObject({
+    scheduleId: "recorded-1",
+    title: "Course 1",
+    scheduledStart: recording(1).start,
+    scheduledEnd: recording(1).end,
+    timeZone: "America/Tegucigalpa",
+    open: true,
+  });
+  expect(state.player.mock.lastCall?.[0].recordings).toBeUndefined();
+  act(() => state.player.mock.lastCall?.[0].onOpenChange(false));
+  expect(screen.queryByText("Playing Course 1")).toBeNull();
+
+  const toggle = within(card).getByRole("button", {
+    name: "Library of all recorded classes",
+  });
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(card.dataset.expanded).toBe("true");
+  expect(metrics.className).toContain("has-data-[expanded=true]:grid-cols-2");
+  expect(lastArgs()?.cursor).toBeNull();
+  const rows = () =>
+    within(within(card).getByRole("table"))
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => row.firstElementChild?.textContent);
+  expect(rows()).toEqual(["Course 0", "Course 1", "Course 2", "Course 3"]);
+  expect(within(card).getByText("Page 1")).toBeTruthy();
+  fireEvent.click(
+    within(card).getByRole("button", { name: "Go to next page" }),
+  );
+  expect(lastArgs()?.cursor).toBe("page-2");
+  expect(rows()).toEqual(["Course 4"]);
+  fireEvent.click(within(card).getByRole("button", { name: at("Nov 7") }));
+  expect(await screen.findByText("Playing Course 4")).toBeTruthy();
+  // Paging away must not close the class being watched.
+  fireEvent.click(
+    within(card).getByRole("button", { name: "Go to previous page" }),
+  );
+  expect(lastArgs()?.cursor).toBeNull();
+  expect(screen.getByText("Playing Course 4")).toBeTruthy();
+  act(() => state.player.mock.lastCall?.[0].onOpenChange(false));
+  fireEvent.click(
+    within(card).getByRole("button", { name: "Go to next page" }),
+  );
+  fireEvent.click(toggle);
+  expect(card.dataset.expanded).toBe("false");
+  expect(lastArgs()?.cursor).toBeNull();
+
+  pages = {
+    first: { timeZone: "America/Tegucigalpa", rows: [], nextCursor: "older" },
+  };
+  view.rerender(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+      <AdminDashboard
+        schoolId={schoolId}
+        campusId={campusId}
+        today="2026-11-12"
+        timeZone="America/Tegucigalpa"
+      />
+    </NextIntlClientProvider>,
+  );
+  expect(within(card).getByRole("status").textContent).toBe(
+    "None of the most recent classes was recorded. Open the library to look further back.",
+  );
+  pages = {
+    first: { timeZone: "America/Tegucigalpa", rows: [], nextCursor: null },
+  };
+  fireEvent.click(toggle);
+  fireEvent.click(toggle);
+  expect(within(card).getByRole("status").textContent).toBe(
+    "No classes have been recorded in this period yet.",
+  );
+  pages = { first: new ConvexError("DASHBOARD_READ_BUDGET_EXCEEDED") };
+  fireEvent.click(toggle);
+  expect(within(card).getByRole("alert").textContent).toBe(
+    "Recorded classes could not be loaded.",
+  );
 });
 
 test("refreshes progress at institutional midnight without changing query args during the same day", () => {

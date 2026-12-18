@@ -26,6 +26,7 @@ const courses = api.adminSessionDashboard.listCourses;
 const progress = api.adminSessionDashboard.getCourseProgress;
 const review = api.adminSessionDashboard.listReviewSessions;
 const detail = api.adminSessionDashboard.getReviewRecord;
+const recorded = api.adminSessionDashboard.listRecordedSessions;
 const refresh = internal.adminSessionDashboard.refreshWeek;
 const refreshPending = internal.adminSessionDashboard.refreshNextPendingWeek;
 const initializeHistory =
@@ -195,13 +196,25 @@ test("counts unique active accounts and existing online presence only within the
   const school = { schoolId: f.schoolId };
   const campus = { ...school, campusId: f.campusId };
   const principal = f.as("principal");
+  // The student account is also a tutor here: it counts once, as a tutor.
   expect(await principal.query(snapshot, campus)).toEqual({
     total: 4,
     online: 1,
+    roles: [
+      { role: "principal", total: 1, online: 0 },
+      { role: "teacher", total: 1, online: 0 },
+      { role: "tutor", total: 2, online: 1 },
+    ],
   });
   expect(await f.as("admin").query(snapshot, school)).toEqual({
     total: 5,
     online: 1,
+    roles: [
+      { role: "admin", total: 1, online: 0 },
+      { role: "principal", total: 1, online: 0 },
+      { role: "teacher", total: 1, online: 0 },
+      { role: "tutor", total: 2, online: 1 },
+    ],
   });
   await expect(principal.query(snapshot, school)).rejects.toThrow(
     "PERMISSION_DENIED",
@@ -222,7 +235,7 @@ test("counts unique active accounts and existing online presence only within the
   await f.t.mutation(api.presence.disconnect, {
     sessionToken: secondTab.sessionToken,
   });
-  expect(await principal.query(snapshot, campus)).toEqual({
+  expect(await principal.query(snapshot, campus)).toMatchObject({
     total: 4,
     online: 0,
   });
@@ -270,7 +283,7 @@ test("measures scoped presence during a sign-in burst and rejects an oversized d
       };
     });
   const { result, bytes } = await measure();
-  expect(result).toEqual({ total: 304, online: 0 });
+  expect(result).toMatchObject({ total: 304, online: 0 });
   expect(bytes).toBeLessThan(DASHBOARD_READ_BUDGET);
   process.stdout.write(
     `Dashboard people snapshot bytesRead (304 accounts): ${bytes}\n`,
@@ -286,7 +299,7 @@ test("measures scoped presence during a sign-in burst and rejects an oversized d
       interval: 30_000,
     });
     const after = await measure();
-    expect(after.result).toEqual({ total: 304, online: i + 1 });
+    expect(after.result).toMatchObject({ total: 304, online: i + 1 });
     expect(after.bytes).toBeLessThan(DASHBOARD_READ_BUDGET);
     burstBytes += after.bytes;
     peakBytes = Math.max(peakBytes, after.bytes);
@@ -809,6 +822,161 @@ test("review fills a page across cheap excluded sessions while staying under its
   );
   expect(metrics.bytesRead.used).toBeLessThan(DASHBOARD_READ_BUDGET);
   expect(metrics.documentsWritten.used).toBe(0);
+});
+
+test("lists only playable live recordings of the period in scope, newest first", async () => {
+  const f = await fixture();
+  const recording = (
+    scheduleId: Id<"classSchedule">,
+    status: Doc<"recordings">["status"] = "complete",
+    url: string | null = "https://media.test/part.mp4",
+  ) =>
+    f.t.run(({ db }) =>
+      db.insert("recordings", {
+        scheduleId,
+        roomName: "test",
+        egressId: `egress-${scheduleId}-${status}-${url ?? "none"}`,
+        status,
+        url: url ?? undefined,
+        startedAt: first,
+      }),
+    );
+  const session = async (
+    classId: Id<"classes">,
+    hour: number,
+    overrides: Partial<Doc<"classSchedule">> = {},
+  ) => {
+    const scheduledStart = first + hour * 3600_000;
+    const scheduleId = await f.insertSchedule(classId, {
+      status: "completed",
+      scheduledStart,
+      scheduledEnd: scheduledStart + 3600_000,
+      ...overrides,
+    });
+    await recording(scheduleId);
+    return scheduleId;
+  };
+  const older = await session(f.classId, 0);
+  const otherCampus = await session(f.otherClassId, 1);
+  const newer = await session(f.classId, 2, { schoolId: f.schoolId });
+  await recording(newer, "complete", null); // A part without a URL.
+  await session(f.classId, 3, { status: "scheduled" });
+  await session(f.classId, 4, { status: "cancelled" });
+  await session(f.classId, 5, { sessionType: "abeka" });
+  await session(f.foreign.classId, 6, { schoolId: f.schoolId });
+  await session(f.classId, -24 * 90); // Before the period starts.
+  for (const [status, url] of [
+    ["complete", null],
+    ["failed", "https://media.test/failed.mp4"],
+    ["active", "https://media.test/active.mp4"],
+  ] as const)
+    await recording(
+      await f.insertSchedule(f.classId, {
+        status: "completed",
+        scheduledStart: first + 7 * 3600_000,
+      }),
+      status,
+      url,
+    );
+  await f.insertSchedule(f.classId, { status: "completed" }); // Never recorded.
+
+  const { academicPeriodId } = f.args;
+  const campus = { academicPeriodId, campusId: f.campusId, cursor: null };
+  const row = (scheduleId: Id<"classSchedule">, hour: number) => ({
+    scheduleId,
+    className: "local",
+    start: first + hour * 3600_000,
+    end: first + (hour + 1) * 3600_000,
+  });
+  const principal = f.as("principal");
+  expect(await principal.query(recorded, campus)).toEqual({
+    timeZone: "America/Tegucigalpa",
+    rows: [row(newer, 2), row(older, 0)],
+    nextCursor: null,
+  });
+  const admin = f.as("admin");
+  const institution = { academicPeriodId, cursor: null };
+  expect((await admin.query(recorded, institution)).rows).toEqual([
+    row(newer, 2),
+    row(otherCampus, 1),
+    row(older, 0),
+  ]);
+  expect(
+    (await admin.query(recorded, { ...institution, classId: f.classId })).rows,
+  ).toEqual([row(newer, 2), row(older, 0)]);
+
+  await expect(
+    principal.query(recorded, { ...campus, classId: f.otherClassId }),
+  ).rejects.toThrow("PERMISSION_DENIED");
+  await expect(
+    principal.query(recorded, { ...campus, campusId: f.otherCampusId }),
+  ).rejects.toThrow("PERMISSION_DENIED");
+  await expect(
+    principal.query(recorded, { ...campus, cursor: "x".repeat(257) }),
+  ).rejects.toThrow("INVALID_DASHBOARD_CURSOR");
+  for (const role of ["teacher", "tutor", "student"])
+    await expect(f.as(role).query(recorded, campus)).rejects.toThrow(
+      "PERMISSION_DENIED",
+    );
+});
+
+test("pages recorded classes across unrecorded sessions under the read budget", async () => {
+  const f = await fixture();
+  const expected = await f.t.run(async ({ db }) => {
+    const ids = [];
+    for (let i = 0; i < 150; i++) {
+      const scheduledStart = first + i * 3600_000;
+      const scheduleId = await db.insert("classSchedule", {
+        classId: i % 2 === 0 ? f.classId : f.otherClassId,
+        schoolId: i % 3 === 0 ? undefined : f.schoolId,
+        scheduledStart,
+        scheduledEnd: scheduledStart + 3600_000,
+        roomName: `room-${i}`,
+        status: "completed",
+        createdAt: 0,
+        createdBy: f.admin,
+      });
+      if (i % 3 !== 0) continue; // Two in three sessions were never recorded.
+      // Reconnections split a class into several playable parts.
+      for (let part = 0; part < 3; part++)
+        await db.insert("recordings", {
+          scheduleId,
+          roomName: `room-${i}`,
+          egressId: `egress-${i}-${part}`,
+          status: "complete",
+          url: `https://media.test/${i}-${part}.mp4`,
+          details: "x".repeat(2000),
+          startedAt: scheduledStart + part,
+        });
+      ids.push(scheduleId);
+    }
+    return ids.reverse();
+  });
+
+  const found: Id<"classSchedule">[] = [];
+  let maxRead = 0;
+  let cursor: string | null = null;
+  for (let pageNumber = 0; pageNumber < 10; pageNumber++) {
+    const { result, metrics } = await f.as("admin").run(async (ctx) => {
+      const result = await ctx.runQuery(recorded, {
+        academicPeriodId: f.academicPeriodId,
+        cursor,
+      });
+      return { result, metrics: await ctx.meta.getTransactionMetrics() };
+    });
+    expect(result.rows.length).toBeLessThanOrEqual(20);
+    expect(metrics.documentsWritten.used).toBe(0);
+    maxRead = Math.max(maxRead, metrics.bytesRead.used);
+    found.push(...result.rows.map(({ scheduleId }) => scheduleId));
+    cursor = result.nextCursor;
+    if (!cursor) break;
+  }
+  expect(cursor).toBeNull();
+  expect(found).toEqual(expected);
+  expect(maxRead).toBeLessThan(DASHBOARD_READ_BUDGET);
+  process.stdout.write(
+    `Dashboard recorded library max page bytesRead: ${maxRead}\n`,
+  );
 });
 
 test.each([7, 28])(
