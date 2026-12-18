@@ -30,21 +30,27 @@ async function listPlayableRecordingDocuments(
     .sort((first, second) => first.startedAt - second.startedAt);
 }
 
-/** The class's first playable part, within the same bound as previews. */
-export async function firstPlayableRecording(
+/**
+ * A class's first playable part and the length of all of them, within the same
+ * bound as previews. The length is unknown when any part lacks its own.
+ */
+export async function playableRecordingSummary(
   ctx: QueryCtx,
   scheduleId: Id<"classSchedule">,
 ) {
-  let checked = 0;
-  for await (const recording of ctx.db
-    .query("recordings")
-    .withIndex("by_schedule", (q) =>
-      q.eq("scheduleId", scheduleId).eq("status", "complete"),
-    )) {
-    if (recording.url) return recording;
-    if (++checked >= RECORDING_PART_LIMIT) return null;
+  const parts = await listPlayableRecordingDocuments(ctx, scheduleId, true);
+  if (!parts.length) return null;
+  let durationMs: number | null = 0;
+  for (const part of parts) {
+    const length =
+      part.durationMs ??
+      (part.completedAt === undefined
+        ? undefined
+        : part.completedAt - part.startedAt);
+    durationMs =
+      durationMs === null || length === undefined ? null : durationMs + length;
   }
-  return null;
+  return { firstId: parts[0]._id, durationMs };
 }
 
 export const playbackPartValidator = v.object({

@@ -60,6 +60,7 @@ import type { CurriculumLessonProgress } from "@/lib/course-progress";
 import { getExternalClassPlatform } from "@/lib/class-session";
 import { getCalendarEventPrimaryAction } from "@/lib/calendar-event-action";
 import { CourseTasksTab } from "@/components/teaching/classes/course-tasks-tab";
+import { CourseRecordedClasses } from "@/components/teaching/classes/course-recorded-classes";
 import { CourseGradebook } from "@/components/teaching/classes/course-gradebook";
 import { gradebookEditsSaved } from "@/components/teaching/classes/course-gradebook-edits";
 import { CourseStudentGradebook } from "@/components/teaching/classes/course-student-gradebook";
@@ -596,6 +597,7 @@ export default function ClassDetailPage() {
                 />
               </NextClassPanel>
               <PastClassesPanel sessions={pastClasses} />
+              <CourseRecordedClasses classId={classId} />
             </TabsContent>
 
             {/* --- CURRICULUM TAB --- */}

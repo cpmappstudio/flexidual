@@ -103,6 +103,50 @@ vi.mock("@/components/recording-player-modal", () => ({
 vi.mock("@/components/classroom/session-closeout-dialog", () => ({
   SessionCloseoutDialog: () => null,
 }));
+// Radix selects are tested upstream; native ones expose the wiring under test.
+vi.mock("@/components/ui/responsive-filters", () => ({
+  ResponsiveFilters: ({
+    filters,
+    menuLabel,
+    clearLabel,
+  }: {
+    filters: {
+      key: string;
+      label: string;
+      allLabel: string;
+      value: string | null;
+      options: { value: string; label: string }[];
+      onChange: (value: string | null) => void;
+    }[];
+    menuLabel: string;
+    clearLabel: string;
+  }) => (
+    <fieldset aria-label={menuLabel}>
+      {/* Clears the way the real menu does: one filter at a time. */}
+      <button
+        type="button"
+        onClick={() => filters.forEach((filter) => filter.onChange(null))}
+      >
+        {clearLabel}
+      </button>
+      {filters.map((filter) => (
+        <select
+          key={filter.key}
+          aria-label={filter.label}
+          value={filter.value ?? ""}
+          onChange={(event) => filter.onChange(event.target.value || null)}
+        >
+          <option value="">{filter.allLabel}</option>
+          {filter.options.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      ))}
+    </fieldset>
+  ),
+}));
 
 afterEach(() => {
   cleanup();
@@ -1077,11 +1121,14 @@ test("previews the newest recorded classes and opens a cursor-paged library dial
       },
     ],
   });
+  // Recorded lengths: minutes, hours and minutes, unreported, seconds, hours.
+  const lengths = [50 * 60_000, 75 * 60_000, null, 45_000, 3_600_000];
   const recording = (index: number) => ({
     scheduleId: `recorded-${index}`,
     className: `Course ${index}`,
     start: Date.parse("2026-11-11T14:00:00Z") - index * 86_400_000,
     end: Date.parse("2026-11-11T15:00:00Z") - index * 86_400_000,
+    durationMs: lengths[index],
   });
   let pages: Record<string, unknown> = {
     first: {
@@ -1168,10 +1215,23 @@ test("previews the newest recorded classes and opens a cursor-paged library dial
       .slice(1)
       .map((row) => row.firstElementChild?.textContent);
   expect(rows()).toEqual(["Course 0", "Course 1", "Course 2", "Course 3"]);
+  const durations = () =>
+    within(dialog.getByRole("table"))
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => row.children[2]?.textContent);
+  expect(dialog.getByRole("columnheader", { name: "Duration" })).toBeTruthy();
+  expect(durations()).toEqual([
+    "50 min",
+    "1 hr 15 min",
+    "—Length not reported",
+    "45 sec",
+  ]);
   expect(dialog.getByText("Page 1")).toBeTruthy();
   fireEvent.click(dialog.getByRole("button", { name: "Go to next page" }));
   expect(lastArgs()?.cursor).toBe("page-2");
   expect(rows()).toEqual(["Course 4"]);
+  expect(durations()).toEqual(["1 hr"]);
   fireEvent.click(dialog.getByRole("button", { name: at("Nov 7") }));
   expect(await screen.findByText("Playing Course 4")).toBeTruthy();
   // Paging away must not close the class being watched.
@@ -1217,6 +1277,142 @@ test("previews the newest recorded classes and opens a cursor-paged library dial
   expect(within(card).getByRole("alert").textContent).toBe(
     "Recorded classes could not be loaded.",
   );
+});
+
+test("filters the recorded library like the classes list and reads past pages the filters emptied", () => {
+  state.useQuery.mockReturnValue({
+    institutionTimeZone: "America/Tegucigalpa",
+    periods: [
+      {
+        _id: "period",
+        name: "Term",
+        startDate: "2026-08-01",
+        endDate: "2027-05-31",
+      },
+    ],
+  });
+  const row = (index: number, className: string) => ({
+    scheduleId: `recorded-${index}`,
+    className,
+    start: Date.parse("2026-10-14T14:00:00Z") - index * 86_400_000,
+    end: Date.parse("2026-10-14T15:00:00Z") - index * 86_400_000,
+  });
+  const page = (rows: ReturnType<typeof row>[], nextCursor: string | null) => ({
+    timeZone: "America/Tegucigalpa",
+    rows,
+    nextCursor,
+  });
+  // Keyed by the filters sent and the cursor.
+  const pages: Record<string, unknown> = {
+    "{}@null": page([row(0, "Math"), row(1, "Science")], null),
+    '{"gradeCode":"7"}@null': page([], "grade-7-more"),
+    '{"gradeCode":"7"}@grade-7-more': page([row(0, "Math")], null),
+    '{"gradeCode":"7","month":"2026-09"}@null': page([], null),
+  };
+  state.useQueries.mockImplementation(({ recorded, options }) => {
+    if (options)
+      return {
+        options: {
+          courses: [
+            { value: "math", label: "Math" },
+            { value: "science", label: "Science" },
+          ],
+          grades: [{ value: "7", label: "Grade 7" }],
+          teachers: [],
+        },
+      };
+    if (!recorded) return {};
+    const { cursor, ...args } = recorded.args;
+    const filters = Object.fromEntries(
+      Object.entries(args).filter(
+        ([key]) => key !== "academicPeriodId" && key !== "campusId",
+      ),
+    );
+    return { recorded: pages[`${JSON.stringify(filters)}@${cursor}`] };
+  });
+  render(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+      <AdminDashboard
+        schoolId={schoolId}
+        campusId={campusId}
+        today="2026-11-12"
+        timeZone="America/Tegucigalpa"
+      />
+    </NextIntlClientProvider>,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "View all recorded classes" }),
+  );
+  const dialog = within(
+    screen.getByRole("dialog", { name: "Recorded classes" }),
+  );
+  const optionsRequest = state.useQueries.mock.calls.findLast(
+    ([q]) => q.options,
+  )?.[0].options;
+  expect(getFunctionName(optionsRequest.query)).toBe(
+    "adminSessionDashboard:listRecordedFilters",
+  );
+  expect(optionsRequest.args).toEqual({ academicPeriodId: "period", campusId });
+  const choices = (name: string) =>
+    within(dialog.getByRole("combobox", { name }))
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+  expect(
+    within(dialog.getByRole("group", { name: "Filters" }))
+      .getAllByRole("combobox")
+      .map((select) => select.getAttribute("aria-label")),
+  ).toEqual(["Course", "Grade", "Month"]); // No teacher to choose: no filter.
+  expect(choices("Course")).toEqual(["All courses", "Math", "Science"]);
+  expect(choices("Grade")).toEqual(["All grades", "Grade 7"]);
+  // Months of the period so far, newest first.
+  expect(choices("Month")).toEqual([
+    "All months",
+    "November 2026",
+    "October 2026",
+    "September 2026",
+    "August 2026",
+  ]);
+  const lastArgs = () =>
+    state.useQueries.mock.calls.findLast(([q]) => q.recorded)?.[0].recorded
+      .args;
+  const rows = () =>
+    within(dialog.getByRole("table"))
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => row.firstElementChild?.textContent);
+  expect(rows()).toEqual(["Math", "Science"]);
+
+  fireEvent.change(dialog.getByRole("combobox", { name: "Grade" }), {
+    target: { value: "7" },
+  });
+  // The first page held no grade 7 class: the table reads on to the match.
+  expect(lastArgs()).toEqual({
+    academicPeriodId: "period",
+    campusId,
+    gradeCode: "7",
+    cursor: "grade-7-more",
+  });
+  expect(rows()).toEqual(["Math"]);
+  expect(dialog.getByText("Page 1")).toBeTruthy();
+  expect(
+    dialog.getByRole("button", { name: "Go to previous page" }),
+  ).toHaveProperty("disabled", true);
+
+  fireEvent.change(dialog.getByRole("combobox", { name: "Month" }), {
+    target: { value: "2026-09" },
+  });
+  expect(lastArgs()).toMatchObject({ month: "2026-09", cursor: null });
+  expect(
+    dialog.getByText("No recorded classes match these filters."),
+  ).toBeTruthy();
+
+  fireEvent.click(dialog.getByRole("button", { name: "Clear filters" }));
+  expect(lastArgs()).toEqual({
+    academicPeriodId: "period",
+    campusId,
+    cursor: null,
+  });
+  expect(rows()).toEqual(["Math", "Science"]);
 });
 
 test("refreshes progress at institutional midnight without changing query args during the same day", () => {

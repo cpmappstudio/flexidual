@@ -665,7 +665,7 @@ function PeriodDashboard({
           today={today}
           activeCourses={activeCourses}
         />
-        <AdminRecordedSessions scope={scope} />
+        <AdminRecordedSessions scope={scope} period={period} today={today} />
       </div>
       <WeeklySessions scope={scope} period={period} today={today} />
       <div className="grid grid-cols-1 gap-4 @5xl:grid-cols-2 @5xl:has-[>:only-child]:grid-cols-1">

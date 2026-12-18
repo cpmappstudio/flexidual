@@ -38,6 +38,7 @@ import type * as courseQuizAccess from "../courseQuizAccess.js";
 import type * as courseQuizImageHttp from "../courseQuizImageHttp.js";
 import type * as courseQuizImages from "../courseQuizImages.js";
 import type * as courseQuizzes from "../courseQuizzes.js";
+import type * as courseRecordings from "../courseRecordings.js";
 import type * as courseTaskCorrections from "../courseTaskCorrections.js";
 import type * as courseTaskFileHttp from "../courseTaskFileHttp.js";
 import type * as courseTaskFiles from "../courseTaskFiles.js";
@@ -212,6 +213,7 @@ declare const fullApi: ApiFromModules<{
   courseQuizImageHttp: typeof courseQuizImageHttp;
   courseQuizImages: typeof courseQuizImages;
   courseQuizzes: typeof courseQuizzes;
+  courseRecordings: typeof courseRecordings;
   courseTaskCorrections: typeof courseTaskCorrections;
   courseTaskFileHttp: typeof courseTaskFileHttp;
   courseTaskFiles: typeof courseTaskFiles;

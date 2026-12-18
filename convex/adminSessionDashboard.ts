@@ -17,7 +17,13 @@ import schema, {
 import { getCurrentUserOrThrow } from "./users";
 import { isUserOnline } from "./presence";
 import { sessionRecordValidator } from "./sessionRecords";
-import { firstPlayableRecording } from "./model/sessionContent";
+import { playableRecordingSummary } from "./model/sessionContent";
+import {
+  getCourseGradeCodes,
+  getCourseTeacherIds,
+  isCourseTeacher,
+} from "./model/courseAssignments";
+import { getInstitutionGrades } from "./model/grades";
 import { courseProgressFields } from "./model/courseProgress";
 import { readIndexedCourseProgress } from "./model/courseProgressSummary";
 import { dashboardSummariesReady } from "./model/dashboardAggregates";
@@ -140,19 +146,33 @@ const reviewResult = v.object({
   rows: v.array(reviewRowValidator),
   nextCursor: v.union(v.string(), v.null()),
 });
-const recordedRowValidator = reviewRowValidator.pick(
-  "scheduleId",
-  "className",
-  "start",
-  "end",
-);
+const recordedRowValidator = reviewRowValidator
+  .pick("scheduleId", "className", "start", "end")
+  // Recorded length of every part; null when a part does not report it.
+  .extend({ durationMs: v.union(v.number(), v.null()) });
+type RecordedRow = Infer<typeof recordedRowValidator>;
 const recordedArgs = {
   ...courseScopeArgs,
+  gradeCode: v.optional(v.string()),
+  teacherId: v.optional(v.id("users")),
+  // A month of the institution's calendar, YYYY-MM.
+  month: v.optional(v.string()),
   cursor: reviewArgs.cursor,
 };
-const recordedResult = reviewResult
+export const recordedResult = reviewResult
   .omit("rows")
   .extend({ rows: v.array(recordedRowValidator) });
+const recordedFilterArgs = {
+  academicPeriodId: courseScopeArgs.academicPeriodId,
+  campusId: courseScopeArgs.campusId,
+};
+const recordedFiltersResult = v.object({
+  courses: v.array(v.object({ value: v.id("classes"), label: v.string() })),
+  grades: v.array(v.object({ value: v.string(), label: v.string() })),
+  teachers: v.array(v.object({ value: v.id("users"), label: v.string() })),
+});
+const RECORDED_MONTH = /^(\d{4})-(0[1-9]|1[0-2])$/;
+const MAX_GRADE_CODE_LENGTH = 64;
 
 const emptyCounts = () => ({
   scheduled: 0,
@@ -197,6 +217,27 @@ function academicPeriodBounds(
   return {
     from: getUtcDayStart(toCivilDate(period.startDate), timeZone),
     to: getUtcDayStart(addCivilDays(toCivilDate(period.endDate), 1), timeZone),
+  };
+}
+
+/** The period, or only the part of it in one month of the institution's calendar. */
+function recordedBounds(
+  period: Doc<"academicPeriods">,
+  timeZone: string,
+  month: string | undefined,
+) {
+  const bounds = academicPeriodBounds(period, timeZone);
+  if (month === undefined) return bounds;
+  const match = RECORDED_MONTH.exec(month);
+  if (!match) throw new ConvexError("INVALID_DASHBOARD_FILTER");
+  const [year, index] = [Number(match[1]), Number(match[2])];
+  const next =
+    index === 12
+      ? `${year + 1}-01`
+      : `${year}-${String(index + 1).padStart(2, "0")}`;
+  return {
+    from: Math.max(bounds.from, getUtcDayStart(`${month}-01`, timeZone)),
+    to: Math.min(bounds.to, getUtcDayStart(`${next}-01`, timeZone)),
   };
 }
 
@@ -364,7 +405,7 @@ async function requireDashboardScope(
   return { period, course };
 }
 
-async function listScopedCourses(
+async function scopedCourses(
   ctx: QueryCtx,
   scope: CourseScope,
   schoolId: Id<"schools">,
@@ -383,14 +424,10 @@ async function listScopedCourses(
   if (rows.length > 750)
     throw new ConvexError("DASHBOARD_READ_BUDGET_EXCEEDED");
   const campusMatches = new Map<Id<"campuses">, boolean>();
-  const courses = [];
+  const courses: Doc<"classes">[] = [];
   for (const row of rows) {
     if (await courseBelongsToSchool(ctx, row, schoolId, campusMatches))
-      courses.push({
-        classId: row._id,
-        name: row.name,
-        isActive: row.isActive,
-      });
+      courses.push(row);
   }
   return courses;
 }
@@ -488,7 +525,9 @@ export const readCourses = internalQuery({
   returns: v.array(courseOptionValidator),
   handler: async (ctx, args) => {
     const { period } = await requireDashboardScope(ctx, args);
-    return listScopedCourses(ctx, args, period.schoolId);
+    return (await scopedCourses(ctx, args, period.schoolId)).map(
+      ({ _id, name, isActive }) => ({ classId: _id, name, isActive }),
+    );
   },
 });
 
@@ -624,6 +663,47 @@ export const readReviewSessions = internalQuery({
   },
 });
 
+export const listRecordedFilters = query({
+  args: recordedFilterArgs,
+  returns: recordedFiltersResult,
+  handler: (ctx, args): Promise<Infer<typeof recordedFiltersResult>> =>
+    ctx.runQuery(internal.adminSessionDashboard.readRecordedFilters, args, {
+      transactionLimits: readLimits,
+    }),
+});
+
+/** Only the grades and teachers of the courses in scope, so no choice leads nowhere. */
+export const readRecordedFilters = internalQuery({
+  args: recordedFilterArgs,
+  returns: recordedFiltersResult,
+  handler: async (ctx, args) => {
+    const { period } = await requireDashboardScope(ctx, args);
+    const courses = await scopedCourses(ctx, args, period.schoolId);
+    const gradeCodes = new Set(courses.flatMap(getCourseGradeCodes));
+    const teachers = await Promise.all(
+      [...new Set(courses.flatMap(getCourseTeacherIds))].map((id) =>
+        ctx.db.get("users", id),
+      ),
+    );
+    const byLabel = (a: { label: string }, b: { label: string }) =>
+      a.label.localeCompare(b.label);
+    return {
+      courses: courses
+        .map((course) => ({ value: course._id, label: course.name }))
+        .sort(byLabel),
+      // The institution's own grade order.
+      grades: (await getInstitutionGrades(ctx, period.schoolId))
+        .filter((grade) => gradeCodes.has(grade.code))
+        .map((grade) => ({ value: grade.code, label: grade.name })),
+      teachers: teachers
+        .flatMap((user) =>
+          user ? [{ value: user._id, label: user.fullName }] : [],
+        )
+        .sort(byLabel),
+    };
+  },
+});
+
 export const listRecordedSessions = query({
   args: recordedArgs,
   returns: recordedResult,
@@ -641,9 +721,35 @@ export const readRecordedSessions = internalQuery({
     const timeZone = institutionTimeZone(
       await ctx.db.get("schools", scope.period.schoolId),
     );
-    const { from, to } = academicPeriodBounds(scope.period, timeZone);
-    const courseName = scopedCourseNames(ctx, args, scope);
-    const firstParts = new Map<Id<"classSchedule">, Id<"recordings"> | null>();
+    const { gradeCode, teacherId } = args;
+    if (gradeCode !== undefined && gradeCode.length > MAX_GRADE_CODE_LENGTH)
+      throw new ConvexError("INVALID_DASHBOARD_FILTER");
+    const { from, to } = recordedBounds(scope.period, timeZone, args.month);
+    if (to <= from) return { timeZone, rows: [], nextCursor: null };
+    const courseName = scopedCourseNames(
+      ctx,
+      args,
+      scope,
+      (course) =>
+        (!gradeCode || getCourseGradeCodes(course).includes(gradeCode)) &&
+        (!teacherId || isCourseTeacher(course, teacherId)),
+    );
+    if (scope.course)
+      return {
+        timeZone,
+        ...((await courseName(scope.course._id)) === null
+          ? { rows: [], nextCursor: null }
+          : await pageCourseRecordedSessions(
+              ctx,
+              scope.course,
+              { from, to },
+              args.cursor,
+            )),
+      };
+    const summaries = new Map<
+      Id<"classSchedule">,
+      Awaited<ReturnType<typeof playableRecordingSummary>>
+    >();
     // Few classes are recorded: walking sessions spent whole pages on unrecorded ones.
     const recordings = stream(ctx.db, schema)
       .query("recordings")
@@ -651,42 +757,90 @@ export const readRecordedSessions = internalQuery({
         q.eq("status", "complete").gte("startedAt", from).lt("startedAt", to),
       )
       .order("desc")
-      .map(
-        async (
-          recording,
-        ): Promise<Infer<typeof recordedRowValidator> | null> => {
-          const { scheduleId } = recording;
-          if (!recording.url || !scheduleId) return null;
-          const session = await ctx.db.get("classSchedule", scheduleId);
-          if (
-            !session ||
-            session.status !== "completed" ||
-            isExternalClassSession(session.sessionType) ||
-            (scope.course && session.classId !== scope.course._id)
-          )
-            return null;
-          const className = await courseName(session.classId);
-          if (className === null) return null;
-          // A class recorded in several parts is listed once, at its first one.
-          let first = firstParts.get(scheduleId);
-          if (first === undefined) {
-            first =
-              (await firstPlayableRecording(ctx, scheduleId))?._id ?? null;
-            firstParts.set(scheduleId, first);
-          }
-          return first === recording._id
-            ? {
-                scheduleId,
-                className,
-                start: session.scheduledStart,
-                end: session.scheduledEnd,
-              }
-            : null;
-        },
-      );
+      .map(async (recording): Promise<RecordedRow | null> => {
+        const { scheduleId } = recording;
+        if (!recording.url || !scheduleId) return null;
+        const session = await ctx.db.get("classSchedule", scheduleId);
+        if (
+          !session ||
+          session.status !== "completed" ||
+          isExternalClassSession(session.sessionType)
+        )
+          return null;
+        const className = await courseName(session.classId);
+        if (className === null) return null;
+        let summary = summaries.get(scheduleId);
+        if (summary === undefined) {
+          summary = await playableRecordingSummary(ctx, scheduleId);
+          summaries.set(scheduleId, summary);
+        }
+        // A class recorded in several parts is listed once, at its first one.
+        return summary?.firstId === recording._id
+          ? recordedRow(session, className, summary.durationMs)
+          : null;
+      });
     return { timeZone, ...(await collectPage(ctx, recordings, args.cursor)) };
   },
 });
+
+function recordedRow(
+  session: Doc<"classSchedule">,
+  className: string,
+  durationMs: number | null,
+): RecordedRow {
+  return {
+    scheduleId: session._id,
+    className,
+    start: session.scheduledStart,
+    end: session.scheduledEnd,
+    durationMs,
+  };
+}
+
+/**
+ * One page of a course's recorded classes, newest first. A course holds few
+ * classes, so its completed ones are walked by index and each probed once.
+ */
+export async function pageCourseRecordedSessions(
+  ctx: QueryCtx,
+  course: Doc<"classes">,
+  { from, to }: { from: number; to: number },
+  cursor: string | null,
+) {
+  const sessions = mergedStream(
+    courseSessionStreams(ctx, course._id, "completed", from, to),
+    ["scheduledStart"],
+  ).map(async (session) => {
+    const summary = await playableRecordingSummary(ctx, session._id);
+    return summary && recordedRow(session, course.name, summary.durationMs);
+  });
+  return collectPage(ctx, sessions, cursor);
+}
+
+/** A course's sessions of one status, legacy rows without a type included. */
+function courseSessionStreams(
+  ctx: QueryCtx,
+  classId: Id<"classes">,
+  status: "scheduled" | "completed",
+  from: number,
+  to: number,
+) {
+  return ([undefined, "live"] as const).map((sessionType) =>
+    stream(ctx.db, schema)
+      .query("classSchedule")
+      .withIndex(
+        "by_class_and_status_and_session_type_and_scheduled_start",
+        (q) =>
+          q
+            .eq("classId", classId)
+            .eq("status", status)
+            .eq("sessionType", sessionType)
+            .gte("scheduledStart", from)
+            .lt("scheduledStart", to),
+      )
+      .order("desc"),
+  );
+}
 
 /** Pages scoped class sessions newest first, authorizing each course once. */
 async function pageScopedSessions<T extends object>(
@@ -720,20 +874,7 @@ async function pageScopedSessions<T extends object>(
   const streams = statuses.flatMap<QueryStream<Doc<"classSchedule">>>(
     (status) =>
       course
-        ? ([undefined, "live"] as const).map((sessionType) =>
-            table
-              .withIndex(
-                "by_class_and_status_and_session_type_and_scheduled_start",
-                (q) =>
-                  q
-                    .eq("classId", course._id)
-                    .eq("status", status)
-                    .eq("sessionType", sessionType)
-                    .gte("scheduledStart", from)
-                    .lt("scheduledStart", to),
-              )
-              .order("desc"),
-          )
+        ? courseSessionStreams(ctx, course._id, status, from, to)
         : [period.schoolId, undefined].map((schoolId) =>
             table
               .withIndex("by_school_and_status_and_scheduled_start", (q) =>
@@ -757,7 +898,10 @@ async function pageScopedSessions<T extends object>(
   return collectPage(ctx, sessionStream, args.cursor);
 }
 
-/** Resolves each course once per page, or null when it is outside the scope. */
+/**
+ * Resolves each course once per page, or null when it is outside the scope or
+ * the filters it must also `accept`.
+ */
 function scopedCourseNames(
   ctx: QueryCtx,
   args: CourseScope,
@@ -765,10 +909,11 @@ function scopedCourseNames(
     period,
     course,
   }: { period: Doc<"academicPeriods">; course: Doc<"classes"> | null },
+  accept: (course: Doc<"classes">) => boolean = () => true,
 ) {
   const campusMatches = new Map<Id<"campuses">, boolean>();
   const courseNames = new Map<Id<"classes">, string | null>();
-  if (course) courseNames.set(course._id, course.name);
+  if (course) courseNames.set(course._id, accept(course) ? course.name : null);
   return async (classId: Id<"classes">) => {
     let className = courseNames.get(classId);
     if (className === undefined) {
@@ -776,6 +921,7 @@ function scopedCourseNames(
       const candidate = await ctx.db.get("classes", classId);
       className =
         candidate &&
+        accept(candidate) &&
         (await matchesDashboardCourse(
           ctx,
           candidate,

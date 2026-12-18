@@ -1,83 +1,88 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { ColumnDef } from "@tanstack/react-table";
 import { useQueries } from "convex/react";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { PlayCircle } from "lucide-react";
-import dynamic from "next/dynamic";
 import { useFormatter, useTranslations } from "next-intl";
-import { DataTable } from "@/components/table/data-table";
+import {
+  RecordedClassesTable,
+  useRecordedPage,
+  useRecordingPlayer,
+  useRecordingText,
+  type WatchRecording,
+} from "@/components/recorded-classes-table";
 import { Button } from "@/components/ui/button";
+import {
+  ResponsiveFilters,
+  type ResponsiveFilter,
+} from "@/components/ui/responsive-filters";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/convex/_generated/api";
 import { ExpandDialog, MetricCard } from "./dashboard-card";
 
 const list = api.adminSessionDashboard.listRecordedSessions;
-const RecordingPlayerModal = dynamic(() =>
-  import("@/components/recording-player-modal").then(
-    (m) => m.RecordingPlayerModal,
-  ),
-);
+const filterOptions = api.adminSessionDashboard.listRecordedFilters;
 // The card previews the newest classes of the first page it already loaded.
 const PREVIEW_ROWS = 3;
-const noTableState = () => {};
-type Result = FunctionReturnType<typeof list>;
-type Row = Result["rows"][number];
-type Scope = Omit<FunctionArgs<typeof list>, "cursor">;
-type Watch = (row: Row, timeZone: string) => void;
+type Args = FunctionArgs<typeof list>;
+type Scope = Pick<Args, "academicPeriodId" | "campusId" | "classId">;
+type Filters = Partial<
+  Pick<Args, "classId" | "gradeCode" | "teacherId" | "month">
+>;
+type FilterOptions = FunctionReturnType<typeof filterOptions>;
+type PeriodDates = { startDate: string; endDate: string };
 
-function useRecordingText() {
-  const t = useTranslations("adminDashboard");
-  const format = useFormatter();
-  const when = (row: Row, timeZone: string) =>
-    format.dateTimeRange(new Date(row.start), new Date(row.end), {
-      dateStyle: "medium",
-      timeStyle: "short",
-      timeZone,
-    });
-  return {
-    when,
-    // The same action reads the same wherever it is offered.
-    watchLabel: (row: Row, timeZone: string) =>
-      t("recordedWatchClass", {
-        course: row.className,
-        date: when(row, timeZone),
-      }),
-  };
+/** Months of the period that have begun, newest first, as YYYY-MM. */
+function periodMonths({ startDate, endDate }: PeriodDates, today: string) {
+  const last = (today < endDate ? today : endDate).slice(0, 7);
+  const months: string[] = [];
+  let [year, month] = startDate.split("-").map(Number);
+  for (let key = startDate.slice(0, 7); key <= last; ) {
+    months.unshift(key);
+    [year, month] = month === 12 ? [year + 1, 1] : [year, month + 1];
+    key = `${year}-${String(month).padStart(2, "0")}`;
+  }
+  return months;
 }
 
-function useRecordedPage(scope: Scope, cursor: string | null) {
-  const request = useMemo(
-    () => ({ recorded: { query: list, args: { ...scope, cursor } } }),
-    [scope, cursor],
-  );
-  return (useQueries(request) as { recorded?: Result | Error }).recorded;
-}
-
-export function AdminRecordedSessions({ scope }: { scope: Scope }) {
-  const t = useTranslations("adminDashboard");
+export function AdminRecordedSessions({
+  scope,
+  period,
+  today,
+}: {
+  scope: Scope;
+  period: PeriodDates;
+  today: string;
+}) {
+  const t = useTranslations();
   const { when, watchLabel } = useRecordingText();
-  // The player keeps its own copy: paging the library must not close it.
-  const [selected, setSelected] = useState<Row & { timeZone: string }>();
-  const watch: Watch = (row, timeZone) => setSelected({ ...row, timeZone });
-  const recorded = useRecordedPage(scope, null);
+  const { watch, player } = useRecordingPlayer();
+  const firstPage = useMemo(() => ({ ...scope, cursor: null }), [scope]);
+  const recorded = useRecordedPage(list, firstPage);
 
   return (
     <MetricCard
-      title={t("recordedTitle")}
+      title={t("recordedClasses.title")}
       action={
-        <ExpandDialog label={t("recordedLibrary")} title={t("recordedTitle")}>
-          <RecordedLibrary scope={scope} onWatch={watch} />
+        <ExpandDialog
+          label={t("adminDashboard.recordedLibrary")}
+          title={t("recordedClasses.title")}
+        >
+          <RecordedLibrary
+            scope={scope}
+            months={periodMonths(period, today)}
+            onWatch={watch}
+          />
         </ExpandDialog>
       }
     >
       {recorded instanceof Error ? (
         <p role="alert" className="text-sm text-muted-foreground">
-          {t("recordedLoadError")}
+          {t("recordedClasses.loadError")}
         </p>
       ) : !recorded ? (
-        <div aria-busy="true" aria-label={t("recordedLoading")}>
+        <div aria-busy="true" aria-label={t("adminDashboard.recordedLoading")}>
           <Skeleton className="h-28 w-full" />
         </div>
       ) : recorded.rows.length ? (
@@ -106,91 +111,144 @@ export function AdminRecordedSessions({ scope }: { scope: Scope }) {
         </ul>
       ) : (
         <p role="status" className="text-sm text-muted-foreground">
-          {recorded.nextCursor ? t("recordedNoneRecent") : t("recordedEmpty")}
+          {recorded.nextCursor
+            ? t("adminDashboard.recordedNoneRecent")
+            : t("recordedClasses.empty")}
         </p>
       )}
-      {selected && (
-        <RecordingPlayerModal
-          scheduleId={selected.scheduleId}
-          title={selected.className}
-          scheduledStart={selected.start}
-          scheduledEnd={selected.end}
-          timeZone={selected.timeZone}
-          open
-          onOpenChange={(open) => !open && setSelected(undefined)}
-        />
-      )}
+      {player}
     </MetricCard>
   );
 }
 
-function RecordedLibrary({ scope, onWatch }: { scope: Scope; onWatch: Watch }) {
-  const t = useTranslations("adminDashboard");
-  const { when, watchLabel } = useRecordingText();
-  const [cursors, setCursors] = useState<(string | null)[]>([null]);
-  const recorded = useRecordedPage(scope, cursors.at(-1) ?? null);
-  if (recorded instanceof Error)
-    return (
-      <p role="alert" className="text-sm text-muted-foreground">
-        {t("recordedLoadError")}
-      </p>
-    );
-  const timeZone = recorded?.timeZone;
-  const columns: ColumnDef<Row>[] = [
-    {
-      accessorKey: "className",
-      header: t("course"),
-      meta: { className: "font-medium" },
-    },
-    {
-      id: "date",
-      header: t("recordedDate"),
-      cell: ({ row }) => timeZone && when(row.original, timeZone),
-      meta: { className: "whitespace-nowrap tabular-nums" },
-    },
-    {
-      id: "watch",
-      header: () => <span className="sr-only">{t("recordedWatch")}</span>,
-      cell: ({ row }) =>
-        timeZone && (
-          <Button
-            variant="outline"
-            size="sm"
-            aria-label={watchLabel(row.original, timeZone)}
-            onClick={() => onWatch(row.original, timeZone)}
-          >
-            <PlayCircle aria-hidden />
-            {t("recordedWatch")}
-          </Button>
-        ),
-      meta: { className: "w-0 text-right" },
-    },
-  ];
+const NO_FILTERS: Filters = {};
+
+function RecordedLibrary({
+  scope,
+  months,
+  onWatch,
+}: {
+  scope: Scope;
+  months: string[];
+  onWatch: WatchRecording;
+}) {
+  const t = useTranslations("recordedClasses");
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const args = useMemo(
+    () => ({
+      ...scope,
+      ...Object.fromEntries(
+        Object.entries(filters).filter(([, value]) => value !== undefined),
+      ),
+    }),
+    [scope, filters],
+  );
   return (
-    <DataTable
-      data={recorded?.rows ?? []}
-      columns={columns}
-      bordered={false}
-      scrollLabel={t("recordedTitle")}
-      emptyMessage={
-        recorded?.nextCursor || cursors.length > 1
-          ? t("recordedEmptyPage")
-          : t("recordedEmpty")
+    <RecordedClassesTable
+      query={list}
+      args={args}
+      emptyMessage={t("empty")}
+      filtered={Object.values(filters).some(Boolean)}
+      onWatch={onWatch}
+      toolbar={
+        <RecordedFilters
+          scope={scope}
+          months={months}
+          filters={filters}
+          onChange={setFilters}
+        />
       }
-      server={{
-        sorting: [],
-        columnFilters: [],
-        onSortingChange: noTableState,
-        onColumnFiltersChange: noTableState,
-        pageIndex: cursors.length - 1,
-        hasNext: Boolean(recorded?.nextCursor),
-        isLoading: !recorded,
-        onPrevious: () => setCursors((current) => current.slice(0, -1)),
-        onNext: () => {
-          const next = recorded?.nextCursor;
-          if (next) setCursors((current) => [...current, next]);
+    />
+  );
+}
+
+/** The same filters and names as the classes list, plus the month of the class. */
+function RecordedFilters({
+  scope,
+  months,
+  filters,
+  onChange,
+}: {
+  scope: Scope;
+  months: string[];
+  filters: Filters;
+  onChange: (update: (current: Filters) => Filters) => void;
+}) {
+  const t = useTranslations();
+  const format = useFormatter();
+  const request = useMemo(
+    () => ({
+      options: {
+        query: filterOptions,
+        args: {
+          academicPeriodId: scope.academicPeriodId,
+          ...(scope.campusId ? { campusId: scope.campusId } : {}),
         },
-      }}
+      },
+    }),
+    [scope.academicPeriodId, scope.campusId],
+  );
+  const { options } = useQueries(request) as {
+    options?: FilterOptions | Error;
+  };
+  if (options === undefined)
+    return <Skeleton aria-hidden className="h-9 w-44" />;
+  // Without options the list still filters by month, which needs no server.
+  const choices =
+    options instanceof Error
+      ? { courses: [], grades: [], teachers: [] }
+      : options;
+  // Clearing calls every filter in turn: each change builds on the last.
+  const set = (key: keyof Filters) => (value: string | null) =>
+    onChange((current) => ({ ...current, [key]: value ?? undefined }));
+  const controls: ResponsiveFilter[] = [
+    {
+      key: "classId",
+      label: t("adminDashboard.course"),
+      allLabel: t("adminDashboard.allCourses"),
+      value: filters.classId ?? null,
+      options: scope.classId ? [] : choices.courses,
+      onChange: set("classId"),
+    },
+    {
+      key: "gradeCode",
+      label: t("class.grade"),
+      allLabel: t("calendar.allGrades"),
+      value: filters.gradeCode ?? null,
+      options: choices.grades,
+      onChange: set("gradeCode"),
+    },
+    {
+      key: "teacherId",
+      label: t("navigation.teacher"),
+      allLabel: t("calendar.allTeachers"),
+      value: filters.teacherId ?? null,
+      options: choices.teachers,
+      onChange: set("teacherId"),
+    },
+    {
+      key: "month",
+      label: t("adminDashboard.recordedMonth"),
+      allLabel: t("adminDashboard.recordedAllMonths"),
+      value: filters.month ?? null,
+      options: months.map((month) => ({
+        value: month,
+        label: format.dateTime(new Date(`${month}-15T12:00:00Z`), {
+          month: "long",
+          year: "numeric",
+          timeZone: "UTC",
+        }),
+      })),
+      onChange: set("month"),
+    },
+  ].filter((control) => control.options.length > 0);
+  return (
+    <ResponsiveFilters
+      filters={controls}
+      menuLabel={t("table.filters")}
+      clearLabel={t("table.clearFilters")}
+      desktopClassName="hidden lg:flex"
+      mobileClassName="lg:hidden"
     />
   );
 }

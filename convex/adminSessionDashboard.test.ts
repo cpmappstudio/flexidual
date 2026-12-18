@@ -831,6 +831,7 @@ test("lists each playable live class of the period in scope once, newest first",
     startedAt: number,
     status: Doc<"recordings">["status"] = "complete",
     url: string | null = "https://media.test/part.mp4",
+    length: Partial<Doc<"recordings">> = {},
   ) =>
     f.t.run(({ db }) =>
       db.insert("recordings", {
@@ -840,12 +841,15 @@ test("lists each playable live class of the period in scope once, newest first",
         status,
         url: url ?? undefined,
         startedAt,
+        ...length,
       }),
     );
+  const fiftyMinutes = 50 * 60_000;
   const session = async (
     classId: Id<"classes">,
     hour: number,
     overrides: Partial<Doc<"classSchedule">> = {},
+    length: Partial<Doc<"recordings">> = { durationMs: fiftyMinutes },
   ) => {
     const scheduledStart = first + hour * 3600_000;
     const scheduleId = await f.insertSchedule(classId, {
@@ -854,16 +858,20 @@ test("lists each playable live class of the period in scope once, newest first",
       scheduledEnd: scheduledStart + 3600_000,
       ...overrides,
     });
-    await recording(scheduleId, scheduledStart);
+    await recording(scheduleId, scheduledStart, "complete", undefined, length);
     return scheduleId;
   };
   const older = await session(f.classId, 0);
-  const otherCampus = await session(f.otherClassId, 1);
+  // The egress never reported its length: unknown, not zero.
+  const otherCampus = await session(f.otherClassId, 1, {}, {});
   const newer = await session(f.classId, 2, { schoolId: f.schoolId });
   await recording(newer, first + 2.5 * 3600_000, "complete", null); // No URL.
   // A reconnection split this class: it is listed once, at its first part.
   const split = await session(f.classId, 8);
-  await recording(split, first + 8.5 * 3600_000);
+  // A part without a reported length counts from its start to its completion.
+  await recording(split, first + 8.5 * 3600_000, "complete", undefined, {
+    completedAt: first + 8.5 * 3600_000 + 20 * 60_000,
+  });
   await recording(undefined, first + 9 * 3600_000); // An event, not a class.
   await session(f.classId, 3, { status: "scheduled" });
   await session(f.classId, 4, { status: "cancelled" });
@@ -888,29 +896,36 @@ test("lists each playable live class of the period in scope once, newest first",
 
   const { academicPeriodId } = f.args;
   const campus = { academicPeriodId, campusId: f.campusId, cursor: null };
-  const row = (scheduleId: Id<"classSchedule">, hour: number) => ({
+  const row = (
+    scheduleId: Id<"classSchedule">,
+    hour: number,
+    durationMs: number | null = fiftyMinutes,
+  ) => ({
     scheduleId,
     className: "local",
     start: first + hour * 3600_000,
     end: first + (hour + 1) * 3600_000,
+    durationMs,
   });
+  const seventyMinutes = 70 * 60_000;
   const principal = f.as("principal");
   expect(await principal.query(recorded, campus)).toEqual({
     timeZone: "America/Tegucigalpa",
-    rows: [row(split, 8), row(newer, 2), row(older, 0)],
+    rows: [row(split, 8, seventyMinutes), row(newer, 2), row(older, 0)],
     nextCursor: null,
   });
   const admin = f.as("admin");
   const institution = { academicPeriodId, cursor: null };
   expect((await admin.query(recorded, institution)).rows).toEqual([
-    row(split, 8),
+    row(split, 8, seventyMinutes),
     row(newer, 2),
-    row(otherCampus, 1),
+    row(otherCampus, 1, null),
     row(older, 0),
   ]);
+  // One course walks its own classes instead of every recording: same rows.
   expect(
     (await admin.query(recorded, { ...institution, classId: f.classId })).rows,
-  ).toEqual([row(split, 8), row(newer, 2), row(older, 0)]);
+  ).toEqual([row(split, 8, seventyMinutes), row(newer, 2), row(older, 0)]);
 
   await expect(
     principal.query(recorded, { ...campus, classId: f.otherClassId }),
@@ -925,6 +940,267 @@ test("lists each playable live class of the period in scope once, newest first",
     await expect(f.as(role).query(recorded, campus)).rejects.toThrow(
       "PERMISSION_DENIED",
     );
+});
+
+test("filters recorded classes by course, grade, teacher and institutional month, offering only choices in scope", async () => {
+  const f = await fixture();
+  const ids = await f.t.run(async ({ db }) => {
+    const teacher = (fullName: string) =>
+      db.insert("users", {
+        clerkId: fullName,
+        firstName: fullName,
+        lastName: "Teacher",
+        fullName,
+        isActive: true,
+        createdAt: 0,
+      });
+    const zoe = await teacher("Zoe");
+    const ana = await teacher("Ana");
+    for (const [code, order] of [
+      ["8", 2],
+      ["7", 1],
+      ["9", 3], // Not taught in scope: never offered.
+    ] as const)
+      await db.insert("institutionGrades", {
+        schoolId: f.schoolId,
+        code,
+        name: `Grade ${code}`,
+        order,
+        createdAt: 0,
+        createdBy: f.admin,
+      });
+    const course = (name: string, fields: Partial<Doc<"classes">>) =>
+      db.insert("classes", {
+        name,
+        isActive: true,
+        schoolId: f.schoolId,
+        campusId: f.campusId,
+        academicPeriodId: f.academicPeriodId,
+        curriculumId: f.curriculumId,
+        createdAt: 0,
+        createdBy: f.admin,
+        ...fields,
+      });
+    const math = await course("Math", { gradeCode: "7", teacherId: zoe });
+    const science = await course("Science", {
+      gradeAssignments: [{ gradeCode: "8", teacherId: ana }],
+    });
+    // Another campus: its teacher is outside the principal's choices.
+    await db.insert("classes", {
+      name: "Elsewhere",
+      isActive: true,
+      schoolId: f.schoolId,
+      campusId: f.otherCampusId,
+      academicPeriodId: f.academicPeriodId,
+      curriculumId: f.curriculumId,
+      teacherId: await teacher("Other campus"),
+      createdAt: 0,
+      createdBy: f.admin,
+    });
+    const recorded = async (classId: Id<"classes">, start: string) => {
+      const scheduledStart = Date.parse(start);
+      const scheduleId = await db.insert("classSchedule", {
+        classId,
+        schoolId: f.schoolId,
+        scheduledStart,
+        scheduledEnd: scheduledStart + 3600_000,
+        roomName: `room-${start}`,
+        status: "completed",
+        createdAt: 0,
+        createdBy: f.admin,
+      });
+      await db.insert("recordings", {
+        scheduleId,
+        roomName: `room-${start}`,
+        egressId: `egress-${start}`,
+        status: "complete",
+        url: "https://media.test/part.mp4",
+        startedAt: scheduledStart,
+      });
+      return scheduleId;
+    };
+    return {
+      zoe,
+      ana,
+      math,
+      science,
+      mathOct: await recorded(math, "2026-10-12T15:00:00Z"),
+      scienceOct: await recorded(science, "2026-10-13T15:00:00Z"),
+      // 23:30 on October 31 in Tegucigalpa, already November in UTC.
+      mathLateOct: await recorded(math, "2026-11-01T05:30:00Z"),
+      mathNov: await recorded(math, "2026-11-02T15:00:00Z"),
+      scienceNov: await recorded(science, "2026-11-03T15:00:00Z"),
+    };
+  });
+  const principal = f.as("principal");
+  const campus = {
+    academicPeriodId: f.academicPeriodId,
+    campusId: f.campusId,
+    cursor: null,
+  };
+  const listed = async (filters: Record<string, unknown>) =>
+    (await principal.query(recorded, { ...campus, ...filters })).rows.map(
+      (row) => row.scheduleId,
+    );
+
+  expect(await listed({})).toEqual([
+    ids.scienceNov,
+    ids.mathNov,
+    ids.mathLateOct,
+    ids.scienceOct,
+    ids.mathOct,
+  ]);
+  expect(await listed({ gradeCode: "7" })).toEqual([
+    ids.mathNov,
+    ids.mathLateOct,
+    ids.mathOct,
+  ]);
+  // A teacher of one grade of a multi-grade course counts as its teacher.
+  expect(await listed({ teacherId: ids.ana })).toEqual([
+    ids.scienceNov,
+    ids.scienceOct,
+  ]);
+  expect(await listed({ month: "2026-10" })).toEqual([
+    ids.mathLateOct,
+    ids.scienceOct,
+    ids.mathOct,
+  ]);
+  expect(await listed({ month: "2026-11", gradeCode: "8" })).toEqual([
+    ids.scienceNov,
+  ]);
+  expect(await listed({ classId: ids.math, month: "2026-11" })).toEqual([
+    ids.mathNov,
+  ]);
+  expect(await listed({ classId: ids.math, teacherId: ids.ana })).toEqual([]);
+  // Outside the period: nothing, and nothing further to page through.
+  expect(
+    await principal.query(recorded, { ...campus, month: "2026-07" }),
+  ).toEqual({ timeZone: "America/Tegucigalpa", rows: [], nextCursor: null });
+  for (const filters of [
+    { month: "2026-13" },
+    { month: "2026-1" },
+    { gradeCode: "x".repeat(65) },
+  ])
+    await expect(
+      principal.query(recorded, { ...campus, ...filters }),
+    ).rejects.toThrow("INVALID_DASHBOARD_FILTER");
+
+  const options = api.adminSessionDashboard.listRecordedFilters;
+  const scope = { academicPeriodId: f.academicPeriodId, campusId: f.campusId };
+  expect(await principal.query(options, scope)).toEqual({
+    courses: [
+      { value: f.classId, label: "local" },
+      { value: ids.math, label: "Math" },
+      { value: ids.science, label: "Science" },
+    ],
+    grades: [
+      { value: "7", label: "Grade 7" },
+      { value: "8", label: "Grade 8" },
+    ],
+    teachers: [
+      { value: ids.ana, label: "Ana" },
+      { value: ids.zoe, label: "Zoe" },
+    ],
+  });
+  await expect(
+    principal.query(options, { ...scope, campusId: f.otherCampusId }),
+  ).rejects.toThrow("PERMISSION_DENIED");
+  for (const role of ["teacher", "tutor", "student"])
+    await expect(f.as(role).query(options, scope)).rejects.toThrow(
+      "PERMISSION_DENIED",
+    );
+});
+
+test("lists a course's recorded classes, newest first, to everyone who may play them", async () => {
+  const f = await fixture();
+  const ids = await f.t.run(async ({ db }) => {
+    const user = async (clerkId: string) =>
+      (await db
+        .query("users")
+        .withIndex("by_clerk_id", (q) => q.eq("clerkId", clerkId))
+        .unique())!._id;
+    const teacher = await user("teacher");
+    const student = await user("student");
+    // A legacy course without a period still lists its classes.
+    const course = await db.insert("classes", {
+      name: "Recorded course",
+      isActive: true,
+      schoolId: f.schoolId,
+      campusId: f.campusId,
+      curriculumId: f.curriculumId,
+      teacherId: teacher,
+      students: [student],
+      createdAt: 0,
+      createdBy: f.admin,
+    });
+    const session = async (
+      classId: typeof course,
+      hour: number,
+      status: Doc<"classSchedule">["status"],
+      recorded: boolean,
+    ) => {
+      const scheduledStart = first + hour * 3600_000;
+      const scheduleId = await db.insert("classSchedule", {
+        classId,
+        schoolId: f.schoolId,
+        scheduledStart,
+        scheduledEnd: scheduledStart + 3600_000,
+        roomName: `course-${hour}`,
+        status,
+        createdAt: 0,
+        createdBy: f.admin,
+      });
+      if (recorded)
+        await db.insert("recordings", {
+          scheduleId,
+          roomName: `course-${hour}`,
+          egressId: `course-${hour}`,
+          status: "complete",
+          url: "https://media.test/part.mp4",
+          startedAt: scheduledStart,
+          durationMs: 45 * 60_000,
+        });
+      return scheduleId;
+    };
+    const expected = [];
+    for (let hour = 0; hour < 22; hour++) {
+      expected.unshift(await session(course, hour * 24, "completed", true));
+      await session(course, hour * 24 + 2, "completed", false);
+    }
+    await session(course, 1000, "scheduled", false);
+    await session(f.classId, 500, "completed", true); // Another course.
+    return { course, expected };
+  });
+  const list = api.courseRecordings.list;
+  const args = { classId: ids.course, cursor: null };
+  for (const role of ["teacher", "student", "principal", "admin"]) {
+    const firstPage = await f.as(role).query(list, args);
+    expect(firstPage.timeZone).toBe("America/Tegucigalpa");
+    expect(firstPage.rows[0]).toEqual({
+      scheduleId: ids.expected[0],
+      className: "Recorded course",
+      start: first + 21 * 24 * 3600_000,
+      end: first + (21 * 24 + 1) * 3600_000,
+      durationMs: 45 * 60_000,
+    });
+    expect(firstPage.rows.map((row) => row.scheduleId)).toEqual(
+      ids.expected.slice(0, 20),
+    );
+    const secondPage = await f
+      .as(role)
+      .query(list, { ...args, cursor: firstPage.nextCursor });
+    expect(secondPage.rows.map((row) => row.scheduleId)).toEqual(
+      ids.expected.slice(20),
+    );
+    expect(secondPage.nextCursor).toBeNull();
+  }
+  // A campus tutor who is not this course's tutor cannot play it, so no list.
+  await expect(f.as("tutor").query(list, args)).rejects.toThrow(
+    "PERMISSION_DENIED",
+  );
+  await expect(
+    f.as("principal").query(list, { ...args, cursor: "x".repeat(257) }),
+  ).rejects.toThrow("INVALID_DASHBOARD_CURSOR");
 });
 
 test("finds recorded classes behind many newer unrecorded classes and pages them under the read budget", async () => {
