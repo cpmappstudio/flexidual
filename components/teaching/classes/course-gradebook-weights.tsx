@@ -13,12 +13,12 @@ import { CourseGradingWeightsFields } from "@/components/settings/grading-weight
 import {
   getGradingCategories,
   gradingWeightInputs,
-  isPlatformGradingCategory,
   parseGradingWeightInputs,
   sameGradingWeights,
   type GradingWeightInputs,
 } from "@/lib/grading-weights";
 import { parseConvexError } from "@/lib/error-utils";
+import { useGradingCategoryName } from "@/hooks/use-grading-category-name";
 
 export function CourseGradebookWeights({
   classId,
@@ -62,10 +62,7 @@ export function CourseGradebookWeights({
   const unused = categories.filter(
     (w) => w.weightBps && !activities.some((a) => a.category === w.category),
   );
-  const name = (w: (typeof categories)[number]) =>
-    isPlatformGradingCategory(w.category)
-      ? t(`grading.weights.categories.${w.category}`)
-      : (w.name ?? t("grading.weights.unclassified"));
+  const categoryName = useGradingCategoryName();
   return (
     <EntityDialog
       open
@@ -124,7 +121,9 @@ export function CourseGradebookWeights({
                   key={w.category}
                   className="flex justify-between gap-4 py-2"
                 >
-                  <dt className="break-all">{name(w)}</dt>
+                  <dt className="break-all">
+                    {categoryName(w.category, w.name)}
+                  </dt>
                   <dd className="font-bold">{w.weightBps / 100} %</dd>
                 </div>
               ))}
@@ -136,9 +135,12 @@ export function CourseGradebookWeights({
             <p role="status" className="text-sm text-muted-foreground">
               {t("gradebook.teacher.unused", {
                 count: unused.length,
-                categories: format.list(unused.map(name), {
-                  type: "conjunction",
-                }),
+                categories: format.list(
+                  unused.map((w) => categoryName(w.category, w.name)),
+                  {
+                    type: "conjunction",
+                  },
+                ),
               })}
             </p>
           )}

@@ -8,6 +8,7 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
 import type { CoursePeriodGroups } from "@/convex/model/academicPeriodGroups";
+import type { GradingWeights } from "@/lib/grading-weights";
 import {
   coursePeriodGroups,
   PERIOD_GROUP_NOW,
@@ -25,6 +26,14 @@ const previewQuery = vi.hoisted(() => vi.fn());
 const grouping = vi.hoisted(() => ({
   value: undefined as CoursePeriodGroups | undefined,
 }));
+const categories = vi.hoisted(() => ({
+  value: undefined as GradingWeights | undefined,
+}));
+const weightedCategories = [
+  { category: "quiz", weightBps: 2000 },
+  { category: "assignment", weightBps: 5000 },
+  { category: "custom:test", name: "Test", weightBps: 3000 },
+];
 
 vi.mock("@/i18n/navigation", () => ({
   Link: (props: React.ComponentProps<"a">) => <a {...props} />,
@@ -36,12 +45,17 @@ vi.mock("@clerk/nextjs", () => ({
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
-    useQuery: () => ({
-      scaleMax: 100,
-      decimalPlaces: 2,
-      defaultMaxPoints: 100,
-      periodGroups: grouping.value,
-    }),
+    useQuery: (ref: Parameters<typeof getFunctionName>[0], args: unknown) =>
+      args === "skip"
+        ? undefined
+        : getFunctionName(ref).endsWith(":getGradingWeightsForCourse")
+          ? { weights: categories.value ?? null }
+          : {
+              scaleMax: 100,
+              decimalPlaces: 2,
+              defaultMaxPoints: 100,
+              periodGroups: grouping.value,
+            },
     useConvex: () => ({ query: previewQuery }),
     useMutation: (ref: Parameters<typeof getFunctionName>[0]) => {
       const name = getFunctionName(ref).split(":")[1];
@@ -64,6 +78,7 @@ import { CourseTaskEditor } from "@/components/teaching/classes/course-task-edit
 
 beforeEach(() => {
   grouping.value = undefined;
+  categories.value = undefined;
   vi.stubEnv("NEXT_PUBLIC_CONVEX_SITE_URL", "https://example.convex.site");
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
     configurable: true,
@@ -150,14 +165,48 @@ function renderPublishedEditor(overrides: Partial<Doc<"courseTasks">> = {}) {
   );
 }
 
-test("new assignments use their category without asking for it", async () => {
+test("a course without weights does not ask for a category", async () => {
   const { onSaved } = renderEditor();
-  expect(screen.queryByRole("combobox", { name: "category" })).toBeNull();
+  expect(screen.queryByRole("combobox")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "publish" }));
   await waitFor(() => expect(onSaved).toHaveBeenCalledWith("task-id"));
-  expect(mutations.create).toHaveBeenCalledWith(
-    expect.objectContaining({ gradingCategory: "assignment" }),
+  expect(mutations.create.mock.calls[0][0].gradingCategory).toBeUndefined();
+});
+
+test("a course with weights requires one of its categories, with none suggested", async () => {
+  categories.value = weightedCategories;
+  const { onSaved } = renderEditor();
+  const select = screen.getByRole("combobox", {
+    name: /grading\.weights\.category/,
+  });
+  expect(select.textContent).toBe("gradebook.manual.selectCategory");
+  fireEvent.click(screen.getByRole("button", { name: "publish" }));
+  expect(screen.getByRole("alert").textContent).toBe(
+    "weights.categoryRequired",
   );
+  expect(mutations.create).not.toHaveBeenCalled();
+
+  fireEvent.keyDown(select, { key: "Enter" });
+  expect(
+    screen.getAllByRole("option").map((option) => option.textContent),
+  ).toEqual([
+    "grading.weights.categories.quiz",
+    "grading.weights.categories.assignment",
+    "Test",
+  ]);
+  fireEvent.click(screen.getByRole("option", { name: "Test" }));
+  fireEvent.click(screen.getByRole("button", { name: "publish" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith("task-id"));
+  expect(mutations.create.mock.calls[0][0].gradingCategory).toBe("custom:test");
+});
+
+test("an ungraded activity does not ask for a category", async () => {
+  categories.value = weightedCategories;
+  const { onSaved } = renderEditor();
+  fireEvent.click(screen.getByRole("checkbox", { name: "gradable" }));
+  expect(screen.queryByRole("combobox")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "publish" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith("task-id"));
 });
 
 test("new assignments preselect the deadline's group and save its versioned choice", async () => {
@@ -249,18 +298,35 @@ test.each([undefined, "assignment", "quiz"] as const)(
   },
 );
 
-test("enabling grading on an assignment assigns its category automatically", async () => {
+test("enabling grading on existing content asks for its category", async () => {
+  categories.value = weightedCategories;
   renderPublishedEditor();
+  expect(screen.queryByRole("combobox")).toBeNull();
   fireEvent.click(screen.getByRole("checkbox", { name: "gradable" }));
+  fireEvent.click(screen.getByRole("button", { name: "save" }));
+  expect(screen.getByRole("alert").textContent).toBe(
+    "weights.categoryRequired",
+  );
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+  fireEvent.click(screen.getByRole("option", { name: "Test" }));
   fireEvent.click(screen.getByRole("button", { name: "save" }));
   await waitFor(() => expect(mutations.update).toHaveBeenCalledOnce());
   expect(mutations.update).toHaveBeenCalledWith(
     expect.objectContaining({
       grading: { maxPoints: 100 },
-      gradingCategory: "assignment",
+      gradingCategory: "custom:test",
       expectedUpdatedAt: Date.UTC(2020, 0, 1),
     }),
   );
+});
+
+test("already gradable assignments keep their category out of the form", () => {
+  categories.value = weightedCategories;
+  renderPublishedEditor({
+    grading: { maxPoints: 100, scaleMax: 100, decimalPlaces: 2 },
+    gradingCategory: "assignment",
+  });
+  expect(screen.queryByRole("combobox")).toBeNull();
 });
 
 test("keeps the form and names a rejected file without publishing a task", async () => {

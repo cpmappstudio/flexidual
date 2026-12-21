@@ -319,8 +319,10 @@ export const create = mutation({
     const grading = await resolveTaskGrading(ctx, course, args.grading);
     const gradingCategory = await resolveTaskGradingCategory(
       ctx,
-      args.gradingCategory ?? (grading ? "assignment" : undefined),
+      course,
+      args.gradingCategory,
       grading !== undefined,
+      "assignment",
     );
     const title = args.title.trim();
     if (!title) throw new ConvexError("TASK_TITLE_REQUIRED");
@@ -501,8 +503,10 @@ export const update = mutation({
     }
     const gradingCategory = await resolveTaskGradingCategory(
       ctx,
+      course,
       args.gradingCategory,
       grading !== undefined,
+      "assignment",
       task,
     );
     const academicPeriodGroup = await resolveTaskAcademicPeriodGroup(

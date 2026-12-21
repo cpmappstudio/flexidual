@@ -144,6 +144,8 @@ export async function getCourseGradebookReport(
       quiz: task.kind === "quiz",
       released: task.releasedAt !== undefined,
       category: task.gradingCategory,
+      categoryName:
+        task.gradingCategory && categories.get(task.gradingCategory),
       categoryVersion: openUntil === undefined ? undefined : task.updatedAt,
       startAt: task.availableAt ?? task.releasedAt ?? task._creationTime,
       dueAt: task.dueAt,
@@ -248,7 +250,7 @@ export const setActivityCategory = mutation({
     await requireOpenCourse(ctx, course, Date.now());
     if (task.updatedAt !== expectedUpdatedAt)
       throw new ConvexError("GRADING_CATEGORY_CHANGED");
-    await setTaskCategory(ctx, task, category);
+    await setTaskCategory(ctx, course, task, category);
     return null;
   },
 });

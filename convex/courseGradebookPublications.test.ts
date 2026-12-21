@@ -2493,6 +2493,7 @@ test("discarding a graded upload keeps the published period and active review in
       classId: f.classId,
       title: "Upload",
       grading: { maxPoints: 10 },
+      gradingCategory: "assignment",
       draft: true,
     });
   const taskId = await upload();
@@ -2668,9 +2669,12 @@ test("only enabling grading on an ungraded task changes the published period", a
   });
   await f.t.finishAllScheduledFunctions(vi.runAllTimers);
   expect((await overview()).hasUnpublishedChanges).toBe(false);
+  const task = await f.t.run(({ db }) => db.get("courseTasks", taskId));
   await f.teacher.mutation(api.courseTasks.update, {
     taskId,
     grading: { maxPoints: 10 },
+    gradingCategory: "assignment",
+    expectedUpdatedAt: task!.updatedAt,
   });
   expect((await overview()).hasUnpublishedChanges).toBe(true);
 });

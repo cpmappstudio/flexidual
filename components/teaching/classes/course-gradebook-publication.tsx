@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { EntityDialog } from "@/components/ui/entity-dialog";
 import { getErrorMessage, parseConvexError } from "@/lib/error-utils";
 import type { gradebookReadiness } from "@/lib/gradebook-report";
-import { isPlatformGradingCategory } from "@/lib/grading-weights";
+import { useGradingCategoryName } from "@/hooks/use-grading-category-name";
 import { CourseGradebookDrafts } from "./course-gradebook-drafts";
 import { publicationActionKey } from "./course-gradebook-status";
 
@@ -120,10 +120,7 @@ export function CourseGradebookPublication({
   }, [state, otherActive, review]);
   const previous = state?.published;
   const draftCount = rows.reduce((count, r) => count + r.drafts.length, 0);
-  const category = (key?: string, name?: string) =>
-    key && isPlatformGradingCategory(key)
-      ? t(`grading.weights.categories.${key}`)
-      : (name ?? t("grading.weights.unclassified"));
+  const category = useGradingCategoryName();
   const updatingCutAndFinal = groupId !== null && !!reviewedFinal?.id;
   const actionLabel = t(
     updatingCutAndFinal

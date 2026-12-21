@@ -18,12 +18,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  getGradingCategories,
-  isPlatformGradingCategory,
-} from "@/lib/grading-weights";
+import { getGradingCategories } from "@/lib/grading-weights";
 import { isValidPoints } from "@/lib/grading";
 import { getErrorMessage, parseConvexError } from "@/lib/error-utils";
+import { useGradingCategoryName } from "@/hooks/use-grading-category-name";
 import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import { CourseGradebookConfirmation } from "./course-gradebook-confirmation";
 
@@ -157,10 +155,7 @@ function ColumnForm({
     groups && groupId
       ? { periodId: groups.periodId, groupId, version: groups.version }
       : undefined;
-  const categoryName = (row: (typeof categories)[number]) =>
-    isPlatformGradingCategory(row.category)
-      ? t(`grading.weights.categories.${row.category}`)
-      : row.name;
+  const categoryName = useGradingCategoryName();
 
   async function submit(removeColumn = false) {
     if (saving.current || (!removeColumn && !valid)) return;
@@ -304,7 +299,7 @@ function ColumnForm({
               <SelectContent>
                 {categories.map((row) => (
                   <SelectItem key={row.category} value={row.category}>
-                    {categoryName(row)}
+                    {categoryName(row.category, row.name)}
                   </SelectItem>
                 ))}
               </SelectContent>

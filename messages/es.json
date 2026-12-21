@@ -433,7 +433,7 @@
     },
     "weights": {
       "title": "Categorías de evaluación",
-      "description": "Categorías y porcentajes predeterminados para los cursos sin configuración propia. Añade categorías para evaluaciones registradas fuera de FlexiDual. Las notas individuales y sus escalas no cambian.",
+      "description": "Categorías y porcentajes predeterminados para los cursos sin configuración propia. Añade las categorías con las que evalúa tu colegio. Las notas individuales y sus escalas no cambian.",
       "courseDescription": "Usa la ponderación de la institución o personalízala para este curso. Los cambios afectan el promedio actual. Las notas publicadas se mantienen hasta que vuelvas a publicar.",
       "categories": {
         "quiz": "Quices",
@@ -459,7 +459,8 @@
       "category": "Categoría de evaluación",
       "unclassified": "Sin categoría",
       "categoryLocked": "Esta actividad ya tiene evaluaciones. No se puede cambiar la categoría asignada.",
-      "categoryChanged": "La actividad cambió. Revisa la categoría actual antes de volver a elegir."
+      "categoryChanged": "La actividad cambió. Revisa la categoría actual antes de volver a elegir.",
+      "categoryRequired": "Elige una categoría de evaluación."
     },
     "title": "Calificación",
     "studentGrade": "Calificación de {name} (sobre {max})",

@@ -1999,6 +1999,7 @@ test("new quizzes store their category without copying course weights into gradi
     dueAt: Date.now() + 60_000,
     durationMinutes: 1,
     questions: [{ kind: "text", prompt: "Explain", maxPoints: 10 }],
+    gradingCategory: "quiz",
   });
   expect(
     await s.teacher.query(api.courseTasks.get, { taskId: id }),
@@ -2084,6 +2085,65 @@ test("new graded file tasks default to assignment without reclassifying legacy o
   expect(
     await s.teacher.query(api.courseTasks.get, { taskId: s.taskId }),
   ).not.toHaveProperty("gradingCategory");
+});
+
+test("an activity that starts being graded takes one of its course's categories", async () => {
+  const s = await setupWeighting();
+  await s.admin.mutation(api.academicSettings.updateGradingWeights, {
+    schoolId: s.schoolId,
+    weights: [
+      { category: "quiz", weightBps: 2_000 },
+      { category: "assignment", weightBps: 5_000 },
+      { category: "custom:test", name: "Test", weightBps: 3_000 },
+    ],
+    expectedVersion: 0,
+  });
+  const upload = (gradingCategory?: string) =>
+    s.teacher.mutation(api.courseTasks.create, {
+      classId: s.classId,
+      title: "Exam with a PDF",
+      grading: { maxPoints: 30 },
+      gradingCategory,
+    });
+  const quiz = (gradingCategory?: string) =>
+    s.teacher.mutation(api.courseQuizzes.create, {
+      classId: s.classId,
+      title: "Exam with questions",
+      dueAt: Date.now() + 60_000,
+      durationMinutes: 1,
+      questions: [{ kind: "text", prompt: "Explain", maxPoints: 30 }],
+      gradingCategory,
+    });
+  const category = async (taskId: Id<"courseTasks">) =>
+    (await s.teacher.query(api.courseTasks.get, { taskId }))?.gradingCategory;
+  for (const create of [upload, quiz]) {
+    await expect(create()).rejects.toThrow("GRADING_CATEGORY_REQUIRED");
+    await expect(create("custom:removed")).rejects.toThrow(
+      "GRADING_CATEGORY_CHANGED",
+    );
+    expect(await category(await create("custom:test"))).toBe("custom:test");
+  }
+
+  const practiceId = await s.teacher.mutation(api.courseTasks.create, {
+    classId: s.classId,
+    title: "Practice",
+    grading: null,
+  });
+  const practice = await s.t.run((ctx) =>
+    ctx.db.get("courseTasks", practiceId),
+  );
+  const startGrading = (gradingCategory?: string) =>
+    s.teacher.mutation(api.courseTasks.update, {
+      taskId: practiceId,
+      grading: { maxPoints: 10 },
+      ...(gradingCategory && {
+        gradingCategory,
+        expectedUpdatedAt: practice!.updatedAt,
+      }),
+    });
+  await expect(startGrading()).rejects.toThrow("GRADING_CATEGORY_REQUIRED");
+  await startGrading("custom:test");
+  expect(await category(practiceId)).toBe("custom:test");
 });
 
 test("confirming a reviewed older grade removes only its scale mark", async () => {

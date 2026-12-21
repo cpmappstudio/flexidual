@@ -57,6 +57,11 @@ import {
   useTaskPeriodGroup,
 } from "./course-task-period-group";
 import {
+  TaskGradingCategoryField,
+  taskGradingCategoryErrorKey,
+  useTaskGradingCategory,
+} from "./course-task-grading-category";
+import {
   QuizAttemptSummary,
   QuizDurationField,
   QuizShuffleField,
@@ -108,6 +113,7 @@ export function CourseQuizEditor({
   const [dueAt, setDueAt] = useState(
     task?.dueAt ? utcToLocalDateTime(task.dueAt, timeZone) : "",
   );
+  const gradingCategory = useTaskGradingCategory({ classId, active: !task });
   const periodGroup = useTaskPeriodGroup({
     configuration: policy?.periodGroups,
     active: !task,
@@ -272,10 +278,8 @@ export function CourseQuizEditor({
     if (code === "INVALID_QUIZ_QUESTIONS") return t("invalidQuestions");
     if (code === "INVALID_QUIZ_DURATION") return t("invalidDuration");
     if (code === "COURSE_CLOSED") return t("courseUnavailable");
-    if (code === "TASK_GRADING_CATEGORY_LOCKED")
-      return gradingT("weights.categoryLocked");
-    if (code === "GRADING_CATEGORY_CHANGED")
-      return gradingT("weights.categoryChanged");
+    const categoryError = taskGradingCategoryErrorKey(code);
+    if (categoryError) return gradingT(`weights.${categoryError}`);
     return t("saveError");
   }
 
@@ -363,6 +367,13 @@ export function CourseQuizEditor({
       showError(t("invalidDates"), dateTarget);
       return;
     }
+    if (gradingCategory.required) {
+      showError(
+        gradingT("weights.categoryRequired"),
+        gradingCategory.controlId,
+      );
+      return;
+    }
     if (periodGroup.error) {
       showError(groupT(periodGroup.error), periodGroup.controlId);
       return;
@@ -428,7 +439,7 @@ export function CourseQuizEditor({
           durationMinutes,
           shuffleQuestions,
           questions: savedQuestions,
-          gradingCategory: "quiz",
+          gradingCategory: gradingCategory.selection,
           ...(periodGroup.selection
             ? { academicPeriodGroup: periodGroup.selection }
             : {}),
@@ -721,6 +732,11 @@ export function CourseQuizEditor({
                         }}
                       />
                     </div>
+                    <TaskGradingCategoryField
+                      state={gradingCategory}
+                      disabled={disabled}
+                      onChangeAction={() => setDirty(true)}
+                    />
                     <TaskPeriodGroupField
                       state={periodGroup}
                       disabled={disabled}

@@ -847,6 +847,35 @@ test("the category menu only changes the selected task, with the version shown",
   expect(state.saveGrade).not.toHaveBeenCalled();
 });
 
+test("the category menu offers the course's own categories with their weights", async () => {
+  state.reports.first!.weights = [
+    { category: "assignment", weightBps: 5000 },
+    { category: "custom:test", name: "Test", weightBps: 3000 },
+    {
+      category: "custom:participation",
+      name: "Participation",
+      weightBps: 2000,
+    },
+  ];
+  const quiz = state.reports.first!.activities[1];
+  Object.assign(quiz, { category: "custom:test", categoryName: "Test" });
+  render(gradebook());
+  const trigger = screen.getByRole("button", {
+    name: "Change category for Decimals quiz (Test)",
+  });
+  expect(trigger.textContent).toBe("Test");
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  expect(
+    (await screen.findAllByRole("menuitemradio")).map(
+      (item) => item.textContent,
+    ),
+  ).toEqual(["Quizzes0%", "Assignments50%", "Test30%", "Participation20%"]);
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Participation" }));
+  expect(state.setCategory).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ category: "custom:participation" }),
+  );
+});
+
 test("unclassified activities can be categorized, and conflicts never overwrite the visible grade", async () => {
   const [assignment, quiz] = state.reports.first!.activities;
   delete assignment.category;
