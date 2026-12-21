@@ -467,6 +467,7 @@ export default defineSchema({
       "academicPeriodGroup.groupId",
     ])
     .index("by_classId_and_releasedAt", ["classId", "releasedAt"])
+    .index("by_gradingCategory_and_classId", ["gradingCategory", "classId"])
     .index("by_classId_and_isDraft_and_releasedAt", [
       "classId",
       "isDraft",

@@ -273,7 +273,7 @@ export const backfillGradebookCategories = internalMutation({
           previous.hasGrades !== hasGrades
         )
           throw new ConvexError("GRADING_CATEGORY_CHANGED");
-        await setTaskCategory(ctx, task, category);
+        await setTaskCategory(ctx, course, task, category);
       }
       result.push({
         taskId: task._id,

@@ -43,7 +43,10 @@ import {
   courseQuizQuestionViewValidator,
   courseQuizScoreValidator,
 } from "./model/courseQuizValidators";
-import { gradingCategoryValidator } from "./model/gradingWeights";
+import {
+  gradingCategoryValidator,
+  resolveTaskGradingCategory,
+} from "./model/gradingWeights";
 import { createSystemNotification } from "./model/systemNotifications";
 import { getClassNotificationContext } from "./model/systemNotificationEvents";
 import {
@@ -144,7 +147,13 @@ export const create = mutation({
       title,
       description,
       grading,
-      gradingCategory: args.gradingCategory ?? "quiz",
+      gradingCategory: await resolveTaskGradingCategory(
+        ctx,
+        course,
+        args.gradingCategory,
+        true,
+        "quiz",
+      ),
       academicPeriodGroup,
       availableAt: args.availableAt,
       dueAt: args.dueAt,

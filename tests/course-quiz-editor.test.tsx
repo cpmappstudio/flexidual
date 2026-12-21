@@ -13,6 +13,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
+import type { GradingWeights } from "@/lib/grading-weights";
 import {
   coursePeriodGroups,
   PERIOD_GROUP_NOW,
@@ -28,6 +29,7 @@ const state = vi.hoisted(() => ({
   policy: { scaleMax: 100, decimalPlaces: 2, defaultMaxPoints: 100 } as
     | FunctionReturnType<typeof api.academicSettings.getGradingForCourse>
     | undefined,
+  weights: null as GradingWeights | null,
   imageRequest: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
@@ -41,6 +43,8 @@ vi.mock("convex/react", async () => {
       state.queryCalls.push({ name, args });
       if (args === "skip") return undefined;
       if (name === "academicSettings:getGradingForCourse") return state.policy;
+      if (name === "academicSettings:getGradingWeightsForCourse")
+        return { weights: state.weights };
       if (name === "courseQuizzes:getForEditing")
         return state.task && !state.snapshotLoading
           ? {
@@ -107,6 +111,7 @@ beforeEach(() => {
     },
   ];
   state.policy = { scaleMax: 100, decimalPlaces: 2, defaultMaxPoints: 100 };
+  state.weights = null;
   state.queryCalls = [];
   state.imageRequest.mockReset().mockImplementation(async () =>
     Response.json({
@@ -272,6 +277,7 @@ test("new quizzes preselect and save the closing date's group using the existing
   expect(new Set(state.queryCalls.map((call) => call.name))).toEqual(
     new Set([
       "academicSettings:getGradingForCourse",
+      "academicSettings:getGradingWeightsForCourse",
       "courseQuizzes:getForEditing",
     ]),
   );
@@ -370,17 +376,37 @@ test("editing an existing quiz preserves its stored association without another 
   );
 });
 
-test("new quizzes use their category without asking for it", async () => {
+test("a course without weights does not ask for a quiz category", async () => {
   renderEditor();
-  expect(
-    screen.queryByRole("combobox", { name: es.grading.weights.category }),
-  ).toBeNull();
+  expect(screen.queryByRole("combobox")).toBeNull();
   fillChoice();
   submit();
   await waitFor(() => expect(state.create).toHaveBeenCalledOnce());
-  expect(state.create).toHaveBeenCalledWith(
-    expect.objectContaining({ gradingCategory: "quiz" }),
+  expect(state.create.mock.calls[0][0].gradingCategory).toBeUndefined();
+});
+
+test("a course with weights requires one of its categories for a new quiz", async () => {
+  state.weights = [
+    { category: "quiz", weightBps: 2000 },
+    { category: "assignment", weightBps: 5000 },
+    { category: "custom:test", name: "Test", weightBps: 3000 },
+  ];
+  renderEditor();
+  fillChoice();
+  const select = screen.getByRole("combobox", {
+    name: new RegExp(es.grading.weights.category),
+  });
+  expect(select.textContent).toBe(es.gradebook.manual.selectCategory);
+  submit();
+  expect(state.create).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toContain(
+    es.grading.weights.categoryRequired,
   );
+  fireEvent.keyDown(select, { key: "Enter" });
+  fireEvent.click(screen.getByRole("option", { name: "Test" }));
+  submit();
+  await waitFor(() => expect(state.create).toHaveBeenCalledOnce());
+  expect(state.create.mock.calls[0][0].gradingCategory).toBe("custom:test");
 });
 
 test.each([undefined, "quiz", "assignment"] as const)(
@@ -2285,7 +2311,7 @@ test("choosing a question image previews locally and publishes without a descrip
   expect(state.create.mock.calls[0][0].questions[0].image).toEqual({
     id: "uploaded-image",
   });
-  expect(state.create.mock.calls[0][0].gradingCategory).toBe("quiz");
+  expect(state.create.mock.calls[0][0].gradingCategory).toBeUndefined();
 });
 
 test("paste targets its question, leaves text paste intact and confirms replacing an existing image", async () => {

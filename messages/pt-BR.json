@@ -45,6 +45,7 @@
     "reviewGrade": "Revisar nota",
     "categoryFor": "Alterar categoria de {name} ({category})",
     "dueDate": "Entrega {date}",
+    "openActivity": "Ver atividade",
     "notAssigned": "Não atribuída a este estudante",
     "needsReview": "Requer revisão",
     "provisionalHint": "A média inclui os rascunhos. Notas pendentes não contam como zero. O peso das categorias sem notas é distribuído entre as demais.",
@@ -432,7 +433,7 @@
     },
     "weights": {
       "title": "Categorias de avaliação",
-      "description": "Categorias e percentuais padrão para cursos sem configuração própria. Adicione categorias para avaliações registradas fora do FlexiDual. As notas individuais e suas escalas não mudam.",
+      "description": "Categorias e percentuais padrão para cursos sem configuração própria. Adicione as categorias com as quais sua escola avalia. As notas individuais e suas escalas não mudam.",
       "courseDescription": "Use os pesos da instituição ou personalize-os para este curso. As alterações afetam a média atual. As notas publicadas permanecem iguais até você publicar novamente.",
       "categories": {
         "quiz": "Quizzes",
@@ -458,7 +459,8 @@
       "category": "Categoria de avaliação",
       "unclassified": "Sem categoria",
       "categoryLocked": "Esta atividade já tem avaliações. A categoria atribuída não pode ser alterada.",
-      "categoryChanged": "A atividade mudou. Confira a categoria atual antes de escolher novamente."
+      "categoryChanged": "A atividade mudou. Confira a categoria atual antes de escolher novamente.",
+      "categoryRequired": "Escolha uma categoria de avaliação."
     },
     "title": "Nota",
     "studentGrade": "Nota de {name} (de {max})",

@@ -45,6 +45,7 @@
     "reviewGrade": "Review grade",
     "categoryFor": "Change category for {name} ({category})",
     "dueDate": "Due {date}",
+    "openActivity": "View activity",
     "notAssigned": "Not assigned to this student",
     "needsReview": "Needs review",
     "provisionalHint": "The average includes drafts. Pending grades do not count as zeros. The weight of categories with no grades is shared among the other categories.",
@@ -432,7 +433,7 @@
     },
     "weights": {
       "title": "Evaluation categories",
-      "description": "Default categories and percentages for courses without their own configuration. Add categories for evaluations recorded outside FlexiDual. Individual grades and their scales do not change.",
+      "description": "Default categories and percentages for courses without their own configuration. Add the categories your school grades with. Individual grades and their scales do not change.",
       "courseDescription": "Use your institution’s weights or customize them for this course. Changes affect the current average. Published grades stay the same until you publish again.",
       "categories": {
         "quiz": "Quizzes",
@@ -458,7 +459,8 @@
       "category": "Evaluation category",
       "unclassified": "No category",
       "categoryLocked": "This activity already has evaluations. Its assigned category cannot be changed.",
-      "categoryChanged": "The activity changed. Check the current category before choosing again."
+      "categoryChanged": "The activity changed. Check the current category before choosing again.",
+      "categoryRequired": "Choose an evaluation category."
     },
     "title": "Grade",
     "studentGrade": "Grade for {name} (out of {max})",

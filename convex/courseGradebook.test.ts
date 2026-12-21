@@ -980,6 +980,64 @@ test("manual columns support custom categories and protect effective configurati
   ).rejects.toThrow("GRADING_CATEGORY_IN_USE");
 });
 
+test("activities use the course's own categories, and a category in use cannot be removed", async () => {
+  const f = await setup();
+  await grantAdmin(f);
+  const platform = [
+    { category: "assignment", weightBps: 4000 },
+    { category: "quiz", weightBps: 6000 },
+  ];
+  const weights = [
+    platform[0],
+    { category: "quiz", weightBps: 3000 },
+    { category: "custom:test", name: "Test", weightBps: 3000 },
+  ];
+  const setInstitution = (next: typeof weights, expectedVersion: number) =>
+    f.teacher.mutation(api.academicSettings.updateGradingWeights, {
+      schoolId: f.schoolId,
+      weights: next,
+      expectedVersion,
+      replaceCategories: true,
+    });
+  await setInstitution(weights, 0);
+  const classify = (category: string) =>
+    f.teacher.mutation(api.courseGradebook.setActivityCategory, {
+      taskId: f.quizId,
+      category,
+      expectedUpdatedAt: now,
+    });
+  await expect(classify("custom:removed")).rejects.toThrow(
+    "GRADING_CATEGORY_CHANGED",
+  );
+  await classify("custom:test");
+  const report = await f.teacher.query(api.courseGradebook.get, f.args);
+  expect(report.activities.find((a) => a.id === f.quizId)).toMatchObject({
+    category: "custom:test",
+    categoryName: "Test",
+    quiz: true,
+  });
+
+  await expect(setInstitution(platform, 1)).rejects.toThrow(
+    "GRADING_CATEGORY_IN_USE",
+  );
+  await f.t.run(({ db }) =>
+    db.patch("classes", f.classId, {
+      gradingWeights: weights,
+      gradingWeightsVersion: 1,
+    }),
+  );
+  await setInstitution(platform, 1);
+  for (const gradingWeights of [null, platform])
+    await expect(
+      f.teacher.mutation(api.classes.update, {
+        classId: f.classId,
+        gradingWeights,
+        expectedGradingWeightsVersion: 1,
+        replaceCategories: true,
+      }),
+    ).rejects.toThrow("GRADING_CATEGORY_IN_USE");
+});
+
 test("manual column edits lock academic meaning after the first record and preserve course grades", async () => {
   const f = await setup();
   await grantAdmin(f);

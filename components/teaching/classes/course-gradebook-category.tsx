@@ -15,12 +15,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
-  GRADING_CATEGORIES,
+  getGradingCategories,
   GRADING_WEIGHT_TOTAL,
   type GradingWeights,
-  isPlatformGradingCategory,
 } from "@/lib/grading-weights";
 import { getErrorMessage, parseConvexError } from "@/lib/error-utils";
+import { useGradingCategoryName } from "@/hooks/use-grading-category-name";
 
 type Activity = FunctionReturnType<
   typeof api.courseGradebook.get
@@ -39,13 +39,12 @@ export function CourseGradebookCategory({
   const format = useFormatter();
   const update = useMutation(api.courseGradebook.setActivityCategory);
   const [saving, setSaving] = useState(false);
-  const label =
-    activity.category && isPlatformGradingCategory(activity.category)
-      ? t(`grading.weights.categories.${activity.category}`)
-      : (activity.categoryName ?? t("grading.weights.unclassified"));
+  const categoryName = useGradingCategoryName();
+  const categories = getGradingCategories(weights);
+  const label = categoryName(activity.category, activity.categoryName);
 
   const weight = (key: string | undefined) =>
-    weights?.find((w) => w.category === key)?.weightBps;
+    categories.find((w) => w.category === key)?.weightBps;
   const name =
     weights && activity.category && !weight(activity.category)
       ? label + " · 0 %"
@@ -55,13 +54,7 @@ export function CourseGradebookCategory({
 
   const { id: taskId, categoryVersion: expectedUpdatedAt } = activity;
   async function select(category: string) {
-    if (
-      saving ||
-      category === activity.category ||
-      !isPlatformGradingCategory(category) ||
-      !gradesSaved()
-    )
-      return;
+    if (saving || category === activity.category || !gradesSaved()) return;
     setSaving(true);
     try {
       await update({ taskId, category, expectedUpdatedAt });
@@ -95,15 +88,15 @@ export function CourseGradebookCategory({
           value={activity.category}
           onValueChange={select}
         >
-          {GRADING_CATEGORIES.map((category) => (
-            <DropdownMenuRadioItem key={category} value={category}>
-              {t(`grading.weights.categories.${category}`)}
+          {categories.map((row) => (
+            <DropdownMenuRadioItem key={row.category} value={row.category}>
+              {categoryName(row.category, row.name)}
               {weights && (
                 <span aria-hidden="true" className="ml-auto pl-4 tabular-nums">
-                  {format.number(
-                    (weight(category) ?? 0) / GRADING_WEIGHT_TOTAL,
-                    { style: "percent", maximumFractionDigits: 2 },
-                  )}
+                  {format.number(row.weightBps / GRADING_WEIGHT_TOTAL, {
+                    style: "percent",
+                    maximumFractionDigits: 2,
+                  })}
                 </span>
               )}
             </DropdownMenuRadioItem>

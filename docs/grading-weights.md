@@ -50,17 +50,26 @@ Al personalizar un curso se copian los identificadores, nombres y porcentajes de
 la plantilla vigente; se pueden quitar las filas propias heredadas y añadir otras
 sin modificar la institución. Desactivar la personalización vuelve a heredar.
 
-`courseTasks.gradingCategory` identifica la categoría de una actividad calificable.
-Las actividades nuevas reciben en el servidor su categoría habitual cuando no se
-especifica otra: `quiz` para quices y `assignment` para entregas calificables.
-Los formularios de creación y edición no muestran un selector de categoría.
-Activar la calificación de una actividad antes no calificable también
-asigna `assignment`. Editar una actividad ya calificable conserva su categoría
+`courseTasks.gradingCategory` guarda el identificador de una categoría efectiva
+del curso, de plataforma o propia. El formato (`files` o `quiz`) no limita la
+categoría: un quiz puede contar como «Test» y una entrega como «Quiz».
+
+Si el curso tiene ponderación, el formulario pide la categoría al crear una
+actividad calificable o al activar la calificación de una existente, sin valor
+sugerido. El servidor rechaza la escritura sin categoría (`GRADING_CATEGORY_REQUIRED`)
+o con una que el curso ya no tiene (`GRADING_CATEGORY_CHANGED`). Sin ponderación
+no hay nada que elegir: el campo no aparece y el servidor asigna `quiz` a los
+quices y `assignment` a las entregas, como antes. `resolveTaskGradingCategory`
+concentra esta regla para ambos formatos. El formulario lee las categorías con
+`getGradingWeightsForCourse`, igual que las columnas manuales, y solo mientras
+el campo aplica; la política de calificación sigue sin incluir ponderaciones.
+Editar una actividad ya calificable conserva su categoría
 guardada, incluida su ausencia en registros antiguos. Si ya hay evaluaciones,
 el editor de Actividades bloquea los cambios de una categoría asignada.
 
 En un curso abierto, el docente o administrador autorizado puede corregir la
 categoría desde la cabecera de la actividad en el Gradebook, incluso con notas.
+El menú ofrece todas las categorías efectivas del curso con su porcentaje.
 Un examen entregado en PDF puede contar como `quiz` y conservar su formato de
 entrega, los archivos y las evaluaciones. El cambio invalida la revisión en
 curso. El estudiante conserva la nota oficial anterior hasta la nueva publicación.
@@ -75,9 +84,14 @@ Se omiten las actividades ya clasificadas. Si cambió la versión, la propuesta
 o la presencia de evaluaciones, se cancela el lote y se debe repetir la consulta.
 
 La escala y `expectedGrading` no incluyen porcentajes ni categorías.
-Las categorías propias no amplían el validador de `courseTasks.gradingCategory`:
-los assignments y quizzes siguen usando sus categorías de plataforma. Las columnas manuales del Gradebook permiten registrar notas en estas categorías;
-no crean entregas ni preguntas de quiz.
+Las columnas manuales del Gradebook también registran notas en cualquier
+categoría del curso; no crean entregas ni preguntas de quiz.
+
+Una categoría propia usada por una actividad o una columna no se puede quitar
+(`GRADING_CATEGORY_IN_USE`), ni en el curso ni en la institución mientras el
+curso herede; sí puede quedar en 0 %. Las actividades se buscan con el índice
+`by_gradingCategory_and_classId`. Los identificadores los crea el cliente, por
+lo que la comprobación institucional confirma el colegio de cada curso.
 
 ## Gradebook docente por agrupador
 

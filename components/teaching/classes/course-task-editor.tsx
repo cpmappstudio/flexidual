@@ -51,6 +51,11 @@ import {
   taskPeriodGroupErrorKey,
   useTaskPeriodGroup,
 } from "./course-task-period-group";
+import {
+  TaskGradingCategoryField,
+  taskGradingCategoryErrorKey,
+  useTaskGradingCategory,
+} from "./course-task-grading-category";
 
 export function CourseTaskEditor({
   classId,
@@ -96,9 +101,14 @@ export function CourseTaskEditor({
   const [dueAt, setDueAt] = useState(
     task?.dueAt ? utcToLocalDateTime(task.dueAt, timeZone) : "",
   );
+  const startsGrading = gradable && !task?.grading;
+  const gradingCategory = useTaskGradingCategory({
+    classId,
+    active: startsGrading,
+  });
   const periodGroup = useTaskPeriodGroup({
     configuration: policy?.periodGroups,
-    active: gradable && (!task || !task.grading),
+    active: startsGrading,
     dueAt,
     availableAt,
     timeZone,
@@ -138,10 +148,8 @@ export function CourseTaskEditor({
     if (code.includes("TASK_GRADING_LOCKED"))
       return gradingT("configurationLocked");
     if (code.includes("INVALID_TASK_GRADING")) return gradingT("invalidPoints");
-    if (code.includes("TASK_GRADING_CATEGORY_LOCKED"))
-      return gradingT("weights.categoryLocked");
-    if (code.includes("GRADING_CATEGORY_CHANGED"))
-      return gradingT("weights.categoryChanged");
+    const categoryError = taskGradingCategoryErrorKey(code);
+    if (categoryError) return gradingT(`weights.${categoryError}`);
     return t("saveError");
   }
 
@@ -212,6 +220,10 @@ export function CourseTaskEditor({
       setFormError(t("invalidDates"));
       return;
     }
+    if (gradingCategory.required) {
+      setFormError(gradingT("weights.categoryRequired"));
+      return;
+    }
     if (periodGroup.error) {
       setFormError(groupT(periodGroup.error));
       return;
@@ -267,7 +279,9 @@ export function CourseTaskEditor({
           dueAt: deadline,
           allowLateSubmissions: deadline === undefined ? true : allowLate,
           draft: true,
-          ...(grading ? { grading, gradingCategory: "assignment" } : {}),
+          ...(grading
+            ? { grading, gradingCategory: gradingCategory.selection }
+            : {}),
           ...(periodGroup.selection
             ? { academicPeriodGroup: periodGroup.selection }
             : {}),
@@ -305,7 +319,7 @@ export function CourseTaskEditor({
             : {}),
           ...(!task.grading && grading
             ? {
-                gradingCategory: "assignment",
+                gradingCategory: gradingCategory.selection,
                 expectedUpdatedAt: task.updatedAt,
               }
             : {}),
@@ -419,6 +433,10 @@ export function CourseTaskEditor({
                   </>
                 )}
               </div>
+              <TaskGradingCategoryField
+                state={gradingCategory}
+                disabled={saving}
+              />
               <TaskDateFields
                 task={task}
                 availableAt={availableAt}
