@@ -45,6 +45,7 @@
     "reviewGrade": "Revisar nota",
     "categoryFor": "Cambiar categoría de {name} ({category})",
     "dueDate": "Entrega {date}",
+    "openActivity": "Ver actividad",
     "notAssigned": "No asignada a este estudiante",
     "needsReview": "Requiere revisión",
     "provisionalHint": "El promedio incluye los borradores. Las notas pendientes no cuentan como cero. El peso de las categorías sin notas se reparte entre las demás.",

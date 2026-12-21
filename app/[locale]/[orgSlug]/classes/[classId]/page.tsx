@@ -182,7 +182,9 @@ export default function ClassDetailPage() {
       url.searchParams.delete("tab");
       url.searchParams.delete("group");
     }
-    if (value === "tasks") {
+    // Any tab change drops the linked activity, so a later link to the same
+    // activity (for example from a Gradebook column) changes the URL again.
+    if (value !== activeTab) {
       setLinkedTaskId(undefined);
       url.searchParams.delete("task");
       url.searchParams.delete("student");

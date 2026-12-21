@@ -45,6 +45,7 @@
     "reviewGrade": "Review grade",
     "categoryFor": "Change category for {name} ({category})",
     "dueDate": "Due {date}",
+    "openActivity": "View activity",
     "notAssigned": "Not assigned to this student",
     "needsReview": "Needs review",
     "provisionalHint": "The average includes drafts. Pending grades do not count as zeros. The weight of categories with no grades is shared among the other categories.",

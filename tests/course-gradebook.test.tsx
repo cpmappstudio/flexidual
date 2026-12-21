@@ -430,6 +430,17 @@ test("the scale follows the activity title, separate from the category", () => {
   );
 });
 
+test("each activity title links to that activity, and manual columns do not", () => {
+  addManualColumn();
+  render(gradebook());
+  const header = screen.getByRole("columnheader", { name: /^Fractions/ });
+  const link = within(header).getByRole("link", { name: /^Fractions/ });
+  expect(link.getAttribute("href")).toBe(`?task=${assignmentId}`);
+  expect(link.getAttribute("title")).toBe("View activity · Due 1/2/27");
+  const manual = screen.getByRole("columnheader", { name: /Participation/ });
+  expect(within(manual).queryByRole("link")).toBeNull();
+});
+
 test("activities without a deadline retain the category without a fake date", () => {
   state.reports.first!.activities[0].dueAt = undefined;
   render(gradebook());

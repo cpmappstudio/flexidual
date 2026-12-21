@@ -45,6 +45,7 @@
     "reviewGrade": "Revisar nota",
     "categoryFor": "Alterar categoria de {name} ({category})",
     "dueDate": "Entrega {date}",
+    "openActivity": "Ver atividade",
     "notAssigned": "Não atribuída a este estudante",
     "needsReview": "Requer revisão",
     "provisionalHint": "A média inclui os rascunhos. Notas pendentes não contam como zero. O peso das categorias sem notas é distribuído entre as demais.",

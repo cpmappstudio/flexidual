@@ -13,8 +13,10 @@ import { toast } from "sonner";
 import { hasTaskGradeDraft } from "@/hooks/use-task-grade-draft";
 import { hasGradebookGradeDraft } from "@/hooks/use-gradebook-grade-draft";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
+import Link from "next/link";
 import {
   ArrowRight,
+  ArrowUpRight,
   ClipboardList,
   Users,
   Plus,
@@ -443,8 +445,32 @@ export function CourseGradebook({
                       {title}
                       <Pencil className="size-3.5" aria-hidden="true" />
                     </Button>
-                  ) : (
+                  ) : "manual" in activity ? (
                     title
+                  ) : (
+                    <Link
+                      href={`?task=${encodeURIComponent(activity.id)}`}
+                      title={
+                        due
+                          ? `${t("gradebook.openActivity")} · ${due}`
+                          : t("gradebook.openActivity")
+                      }
+                      className="group/activity-link inline-flex max-w-full cursor-pointer items-start justify-center gap-1 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                      onClick={(event) => {
+                        if (!gradesSaved()) event.preventDefault();
+                      }}
+                    >
+                      <span className="min-w-0 text-balance decoration-2 underline-offset-4 group-hover/activity-link:underline group-focus-visible/activity-link:underline">
+                        {activity.title}&nbsp;
+                        <span className="text-xs font-medium whitespace-nowrap tabular-nums">
+                          /{scale}
+                        </span>
+                      </span>
+                      <ArrowUpRight
+                        className="mt-0.5 size-3.5 shrink-0 -translate-x-1 opacity-0 transition-all group-hover/activity-link:translate-x-0 group-hover/activity-link:opacity-100 group-focus-visible/activity-link:translate-x-0 group-focus-visible/activity-link:opacity-100"
+                        aria-hidden="true"
+                      />
+                    </Link>
                   )}
                 </div>
                 <div className="flex min-h-7 min-w-0 max-w-full items-center justify-center pointer-coarse:min-h-11">
