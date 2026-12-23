@@ -97,6 +97,19 @@ test("dates outside the period require a manual choice instead of clamping to a 
   expect(selection()?.groupId).toBe("first");
 });
 
+test("a cut that only takes a final grade is neither suggested nor offered", () => {
+  const configuration = coursePeriodGroups();
+  configuration.startDate = "2026-08-19";
+  configuration.groups[0].endDate = "2026-12-17";
+  render(fixture({ configuration, dueAt: "2026-12-10T12:00" }));
+  expect(selection()).toBeNull();
+  expect(screen.getByTestId("error").textContent).toBe("required");
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+  expect(screen.queryByRole("option", { name: /First term/ })).toBeNull();
+  fireEvent.click(screen.getByRole("option", { name: /Second term/ }));
+  expect(selection()?.groupId).toBe("second");
+});
+
 test("a manual choice survives subsequent date changes", () => {
   const view = render(fixture({ dueAt: "2027-01-03T12:00" }));
   choose("Second term");

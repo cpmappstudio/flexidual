@@ -51,6 +51,7 @@ export function parseConvexError(error: unknown): ConvexErrorData | null {
         "ACADEMIC_PERIOD_GROUPS_CHANGED",
         "TASK_PERIOD_GROUP_REQUIRED",
         "INVALID_TASK_PERIOD_GROUP",
+        "CUT_HAS_FINAL_GRADE",
         "COURSE_CLOSED",
         "CLASS_NOT_FOUND",
         "TASK_HAS_GRADES",
@@ -151,6 +152,8 @@ export function getErrorMessage(
     case "TASK_PERIOD_GROUP_REQUIRED":
     case "INVALID_TASK_PERIOD_GROUP":
       return t("gradebook.manual.configurationChanged");
+    case "CUT_HAS_FINAL_GRADE":
+      return t("grading.periodGroup.finalGrade");
     case "GRADEBOOK_CHANGED":
       return t("gradebook.manual.changed");
     case "GRADEBOOK_COLUMN_NOT_FOUND":

@@ -5,6 +5,9 @@ import { DataTable } from "@/components/table/data-table";
 import type { DataTableProps } from "@/lib/table/types";
 import { cn } from "@/lib/utils";
 
+export const scoreColumnClassName =
+  "text-center [thead_&]:px-1.5 whitespace-normal [overflow-wrap:anywhere] [tbody_&]:p-0";
+
 export function EmptyGradeValue({ label }: { label: string }) {
   return (
     <span className="text-muted-foreground" title={label}>

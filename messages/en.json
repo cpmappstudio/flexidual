@@ -32,6 +32,11 @@
       "gradeRange": "Enter a grade from 0 to {max, number}, {decimalPlaces, plural, =0 {with no decimal places} one {with up to one decimal place} other {with up to # decimal places}}."
     },
     "tab": "Gradebook",
+    "finalEntry": {
+      "column": "Final grade",
+      "hint": "Enter only each student’s final grade. After you save, you can’t add activities to {group}.",
+      "save": "{count, plural, =0 {Save grades} other {Save # of {total, number} grades}}"
+    },
     "pendingValue": "Pending",
     "group": "Academic period group",
     "add": "Add grade",
@@ -428,6 +433,7 @@
       "option": "{name} ({start} – {end})",
       "required": "Select a group for this activity. Its date may fall outside the academic period.",
       "invalid": "This group does not belong to the course's academic period. Review the selection.",
+      "finalGrade": "This group only takes the final grade, not activities. Choose another one.",
       "changed": "The activity or its groups changed. Select the group again; if needed, close and reopen the editor.",
       "locked": "This operation cannot change an existing activity's group."
     },

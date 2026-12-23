@@ -17,6 +17,7 @@ import {
   sameGradingWeights,
   type GradingWeightInputs,
 } from "@/lib/grading-weights";
+import { FINAL_GRADE_CATEGORY } from "@/lib/gradebook";
 import { parseConvexError } from "@/lib/error-utils";
 import { useGradingCategoryName } from "@/hooks/use-grading-category-name";
 
@@ -59,9 +60,12 @@ export function CourseGradebookWeights({
     (value === null || !!weights) &&
     !sameGradingWeights(weights, data.overridden ? data.weights : null);
   const categories = getGradingCategories(effective);
-  const unused = categories.filter(
-    (w) => w.weightBps && !activities.some((a) => a.category === w.category),
-  );
+  const unused = activities.some((a) => a.category === FINAL_GRADE_CATEGORY)
+    ? []
+    : categories.filter(
+        (w) =>
+          w.weightBps && !activities.some((a) => a.category === w.category),
+      );
   const categoryName = useGradingCategoryName();
   return (
     <EntityDialog

@@ -25,6 +25,12 @@ export type ManualGradebookColumn = Extract<
 >;
 export type GradebookScore = Report["rows"][number]["scores"][string];
 
+export const gradeInputClassName =
+  "w-24 max-w-full appearance-none border-transparent bg-transparent px-0.5 text-center text-base font-semibold tabular-nums shadow-none hover:border-input focus-visible:border-primary focus-visible:bg-card md:text-base pointer-coarse:min-h-11 [&::-webkit-inner-spin-button]:appearance-none";
+// An empty box, with a border that stands out, shows where to type the grade.
+export const emptyGradeInputClassName =
+  "border-primary/80 bg-card hover:border-primary";
+
 export function GradebookDraftMarker() {
   return (
     <PencilLine
@@ -148,10 +154,11 @@ export function CourseGradebookGradeEditor({
         <Input
           id={id}
           aria-description={draft ? t("gradebook.teacher.draft") : undefined}
-          placeholder={t("courseTasks.pending")}
           className={cn(
-            "w-24 max-w-full appearance-none border-transparent bg-transparent px-0.5 text-center text-base font-semibold tabular-nums shadow-none placeholder:text-sm placeholder:text-primary hover:border-input focus-visible:border-primary focus-visible:bg-card md:text-base pointer-coarse:min-h-11 [&::-webkit-inner-spin-button]:appearance-none",
+            gradeInputClassName,
+            points === "" && emptyGradeInputClassName,
             draft &&
+              points !== "" &&
               "not-focus:w-14 not-focus:supports-[field-sizing:content]:w-auto field-sizing-content",
           )}
           type="number"

@@ -32,6 +32,11 @@
       "gradeRange": "Ingresa una nota entre 0 y {max, number}, {decimalPlaces, plural, =0 {sin decimales} one {con hasta un decimal} other {con hasta # decimales}}."
     },
     "tab": "Calificaciones",
+    "finalEntry": {
+      "column": "Nota final",
+      "hint": "Escribe solo la nota final de cada estudiante. Después de guardar, no podrás añadir actividades a {group}.",
+      "save": "{count, plural, =0 {Guardar notas} other {Guardar # de {total, number} notas}}"
+    },
     "pendingValue": "Pendiente",
     "group": "Agrupador del periodo académico",
     "add": "Añadir nota",
@@ -428,6 +433,7 @@
       "option": "{name} ({start} – {end})",
       "required": "Selecciona un agrupador para esta actividad. Su fecha puede estar fuera del periodo académico.",
       "invalid": "Este agrupador no pertenece al periodo académico del curso. Revisa la selección.",
+      "finalGrade": "Este agrupador solo admite la nota final, no actividades. Elige otro.",
       "changed": "La actividad o sus agrupadores cambiaron. Vuelve a seleccionar el agrupador; si es necesario, cierra y reabre el editor.",
       "locked": "Esta operación no permite cambiar el agrupador de una actividad existente."
     },

@@ -18,6 +18,14 @@ import type { AcademicPeriodGroup } from "./academic-period-groups";
 export const MAX_GRADEBOOK_ACTIVITIES = 100;
 export const GRADEBOOK_CELL_BUDGET = 200;
 export const GRADEBOOK_PAGE_SIZE = 25;
+// Reserved: configured categories are platform ids or start with "custom:".
+export const FINAL_GRADE_CATEGORY = "final";
+
+// shortcut: cuts closed before 2027 take only a direct grade, no activities, for schools
+// that adopted FlexiDual mid-year; make it a cut setting if another school needs it later.
+export function acceptsFinalGrade({ endDate }: { endDate: string }) {
+  return endDate < "2027-01-01";
+}
 
 export type GradebookTotal = Infer<typeof gradebookTotalValidator>;
 export type GradebookContribution = {
@@ -81,8 +89,13 @@ export function calculateGradebookTotal(
     !isValidPoints(policy.scaleMax, 1_000_000, policy.decimalPlaces)
   )
     return unavailable("invalid");
+  const applied = contributions.some(
+    ({ category }) => category === FINAL_GRADE_CATEGORY,
+  )
+    ? [{ category: FINAL_GRADE_CATEGORY, weightBps: GRADING_WEIGHT_TOTAL }]
+    : categories;
   const configured = new Map(
-    categories.map((category) => [category.category, category.weightBps]),
+    applied.map((category) => [category.category, category.weightBps]),
   );
   const averages = new Map<string, { sum: GradingRatio; count: number }>();
   const represented = new Set<string>();
@@ -113,7 +126,7 @@ export function calculateGradebookTotal(
     });
   }
   let total: GradingRatio = { numerator: 0n, denominator: 1n };
-  const availableWeight = availableCategoryWeight(categories, averages.keys());
+  const availableWeight = availableCategoryWeight(applied, averages.keys());
   for (const [category, average] of averages) {
     const weight = configured.get(category)!;
     total = add(total, {
@@ -128,7 +141,7 @@ export function calculateGradebookTotal(
     grade: gradingRatioToScale(total, policy.scaleMax, policy.decimalPlaces),
     provisional:
       provisional ||
-      categories.some(
+      applied.some(
         ({ category, weightBps }) =>
           weightBps > 0 && !represented.has(category),
       ),

@@ -19,6 +19,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { getGradingCategories } from "@/lib/grading-weights";
+import { acceptsFinalGrade } from "@/lib/gradebook";
 import { isValidPoints } from "@/lib/grading";
 import { getErrorMessage, parseConvexError } from "@/lib/error-utils";
 import { useGradingCategoryName } from "@/hooks/use-grading-category-name";
@@ -117,6 +118,11 @@ function ColumnForm({
     ? getGradingCategories(weights.weights)
     : [];
   const groups = policy.periodGroups;
+  const options = groups?.groups.filter(
+    (group) =>
+      !acceptsFinalGrade(group) ||
+      group.id === column?.academicPeriodGroup?.groupId,
+  );
   const decimals =
     column?.grading.maxPoints === Number(maxPoints)
       ? column.grading.decimalPlaces
@@ -139,7 +145,7 @@ function ColumnForm({
     isValidPoints(Number(maxPoints), 1_000_000, decimals) &&
     (!groups ||
       (locked && column && !column.academicPeriodGroup) ||
-      groups.groups.some((group) => group.id === groupId));
+      options?.some((group) => group.id === groupId));
   const grading =
     column && column.grading.maxPoints === Number(maxPoints)
       ? column.grading
@@ -261,7 +267,7 @@ function ColumnForm({
                   />
                 </SelectTrigger>
                 <SelectContent>
-                  {groups.groups.map((group) => (
+                  {options?.map((group) => (
                     <SelectItem key={group.id} value={group.id}>
                       {group.name}
                     </SelectItem>

@@ -775,6 +775,19 @@ test("plus opens the column form with the group currently displayed", () => {
   });
 });
 
+test("a group that takes a final grade offers only that way to grade it", () => {
+  state.reports.first = {
+    ...state.reports.second!,
+    groupId: "first",
+    finalGradeAvailable: true,
+  };
+  render(gradebook());
+  expect(screen.getByLabelText(/Final grade · Ana/)).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: messages.gradebook.add }),
+  ).toBeNull();
+});
+
 function addManualColumn(points: number | null = null) {
   const id = "manual-note" as Id<"courseGradebookColumns">;
   state.reports.first!.activities.push({

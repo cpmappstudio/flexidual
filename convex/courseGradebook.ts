@@ -40,6 +40,7 @@ import {
 } from "./model/gradebook";
 import { completeGradebookReport } from "../lib/gradebook-report";
 import {
+  acceptsFinalGrade,
   GRADEBOOK_CELL_BUDGET,
   GRADEBOOK_PAGE_SIZE,
   MAX_GRADEBOOK_ACTIVITIES,
@@ -118,6 +119,13 @@ export async function getCourseGradebookReport(
     policy,
     weights: weighting.weights,
     closed: openUntil === undefined,
+    finalGradeAvailable:
+      openUntil !== undefined &&
+      weighting.weights !== null &&
+      tasks.length + columns.length === 0 &&
+      configuration?.groups.some(
+        (group) => group.id === groupId && acceptsFinalGrade(group),
+      ),
     cellBatches: [],
     cells: [],
   };

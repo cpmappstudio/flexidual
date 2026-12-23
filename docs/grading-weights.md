@@ -183,6 +183,21 @@ concurrente requiere una acción explícita. Hay una consulta adicional únicame
 para la celda abierta, que sigue actualizada aunque cambie la página de la tabla.
 El límite de 100 columnas y 200 pares alumno/evaluación incluye ambas fuentes.
 
+## Nota final de un corte cerrado
+
+Para colegios que adoptaron FlexiDual con el año empezado. Si un corte terminó
+antes de 2027 (`acceptsFinalGrade`) y no tiene actividades ni columnas, el
+Gradebook muestra su misma tabla con una casilla por estudiante y oculta "Añadir
+nota". No admite pegar una columna: el orden de otra lista puede no coincidir y
+asignaría notas a otros estudiantes. `courseGradebookColumns.saveFinalGrades`
+guarda todo en una sola transacción como una columna manual con la categoría
+reservada `final`.
+
+Esa nota es el total del corte, sin ponderación. Después se corrige y se publica
+como cualquier columna manual. Esos cortes no admiten actividades ni otras
+columnas, tengan o no nota final (`CUT_HAS_FINAL_GRADE`): los selectores no los
+ofrecen. Los demás no cambian.
+
 ## Base de cálculo para la publicación (fase 1)
 
 `getGradebookPublicationReadiness` reutiliza el total existente por estudiante y

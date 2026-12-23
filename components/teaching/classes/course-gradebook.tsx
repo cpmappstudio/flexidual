@@ -5,6 +5,7 @@ import type {
   CellContext,
   ColumnDef,
   SortingState,
+  Updater,
 } from "@tanstack/react-table";
 import type { FunctionReturnType } from "convex/server";
 import { useQuery } from "convex/react";
@@ -34,6 +35,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import {
   CourseGradebookTable,
   EmptyGradeValue,
+  scoreColumnClassName,
 } from "./course-gradebook-table";
 import { createSortableHeader } from "@/components/table/column-helpers";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -48,7 +50,10 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { CourseTaskTeacherReview } from "./course-task-detail";
-import { MAX_GRADEBOOK_ACTIVITIES } from "@/lib/gradebook";
+import {
+  FINAL_GRADE_CATEGORY,
+  MAX_GRADEBOOK_ACTIVITIES,
+} from "@/lib/gradebook";
 import { useGradebookCells } from "@/hooks/use-gradebook-cells";
 import { useGradebookReadiness } from "@/hooks/use-gradebook-readiness";
 import { getErrorMessage, parseConvexError } from "@/lib/error-utils";
@@ -59,6 +64,7 @@ import {
   publicationActionKey,
 } from "./course-gradebook-status";
 import { CourseGradebookFinal } from "./course-gradebook-final";
+import { CourseGradebookFinalEntry } from "./course-gradebook-final-entry";
 import { CourseGradebookPublication } from "./course-gradebook-publication";
 import {
   CourseGradebookGradeEditor,
@@ -353,6 +359,9 @@ export function CourseGradebook({
     overview?.publishedAt != null &&
     overview.hasUnpublishedChanges &&
     readiness.ready;
+  const hasFinalGrade = data?.activities.some(
+    (activity) => activity.category === FINAL_GRADE_CATEGORY,
+  );
   const showFinalOption = !!data?.groups.length && !!overview?.finalPublished;
   const showPeriodSelector =
     data &&
@@ -429,7 +438,9 @@ export function CourseGradebook({
             return (
               <div className="grid justify-items-center gap-1.5 leading-snug">
                 <div title={due} className="min-w-0 font-bold">
-                  {"manual" in activity && !data.closed ? (
+                  {"manual" in activity &&
+                  !data.closed &&
+                  activity.category !== FINAL_GRADE_CATEGORY ? (
                     <Button
                       type="button"
                       variant="ghost"
@@ -473,13 +484,15 @@ export function CourseGradebook({
                     </Link>
                   )}
                 </div>
-                <div className="flex min-h-7 min-w-0 max-w-full items-center justify-center pointer-coarse:min-h-11">
-                  <CourseGradebookCategory
-                    activity={activity}
-                    gradesSaved={gradesSaved}
-                    weights={data.weights}
-                  />
-                </div>
+                {activity.category !== FINAL_GRADE_CATEGORY && (
+                  <div className="flex min-h-7 min-w-0 max-w-full items-center justify-center pointer-coarse:min-h-11">
+                    <CourseGradebookCategory
+                      activity={activity}
+                      gradesSaved={gradesSaved}
+                      weights={data.weights}
+                    />
+                  </div>
+                )}
                 {activity.dueAt !== undefined && (
                   <time
                     className="sr-only"
@@ -494,8 +507,11 @@ export function CourseGradebook({
           cell: ScoreCell,
           enableSorting: false,
           meta: {
-            className:
-              "text-center [thead_&]:px-1.5 [thead_&]:align-bottom whitespace-normal [overflow-wrap:anywhere] [tbody_&]:p-0",
+            className: cn(
+              scoreColumnClassName,
+              activity.category !== FINAL_GRADE_CATEGORY &&
+                "[thead_&]:align-bottom",
+            ),
             actorId: userId,
             activity,
             onReview: (studentId: Id<"users">) => {
@@ -556,6 +572,36 @@ export function CourseGradebook({
   function closeReview() {
     setReview(undefined);
   }
+  const tableProps = data && {
+    className: cn(
+      "[&_[data-slot=table-container]]:max-h-[80svh] [&_[data-slot=table-container]]:scroll-pt-28 [&_[data-slot=table-container]]:scroll-ps-(--student-width)",
+      "[&_table]:table-fixed [&_table]:min-w-[calc(var(--student-width)+var(--average-width)+var(--activity-width)*var(--activity-count))]",
+      "[&_thead]:z-20 [&_thead]:bg-primary [&_thead_th]:text-white [&_thead_th]:font-bold [&_thead_th]:py-2 [&_tbody_td]:h-11",
+    ),
+    columns,
+    scrollLabel: t("gradebook.teacher.title"),
+    server: {
+      sorting,
+      columnFilters: [],
+      onSortingChange: (updater: Updater<SortingState>) => {
+        if (!gradesSaved()) return;
+        setSorting((current) =>
+          typeof updater === "function" ? updater(current) : updater,
+        );
+        setPageIndex(0);
+      },
+      onColumnFiltersChange: () => undefined,
+      pageIndex: data.pageIndex,
+      hasNext: data.hasNext,
+      isLoading: false,
+      onPrevious: () => {
+        if (gradesSaved()) setPageIndex(Math.max(0, data.pageIndex - 1));
+      },
+      onNext: () => {
+        if (gradesSaved()) setPageIndex(data.pageIndex + 1);
+      },
+    },
+  };
   if (finalOpen)
     return (
       <CourseGradebookFinal
@@ -569,7 +615,9 @@ export function CourseGradebook({
       className="min-w-0 space-y-3 [--activity-width:9rem] [--average-width:5.5rem] [--student-width:6.5rem] sm:[--activity-width:10rem] sm:[--average-width:8rem] sm:[--student-width:11rem]"
       style={
         {
-          "--activity-count": data?.activities.length ?? 0,
+          "--activity-count": data?.finalGradeAvailable
+            ? 1
+            : (data?.activities.length ?? 0),
         } as React.CSSProperties
       }
     >
@@ -766,7 +814,7 @@ export function CourseGradebook({
                 )}
               </Button>
             )}
-            {!data?.closed && (
+            {!data?.closed && !data?.finalGradeAvailable && !hasFinalGrade && (
               <Button
                 type="button"
                 variant="outline"
@@ -798,7 +846,7 @@ export function CourseGradebook({
           </div>
         </div>
       </div>
-      {!data ? (
+      {!data || !tableProps ? (
         <Skeleton
           role="status"
           aria-label={t("common.loading")}
@@ -808,6 +856,30 @@ export function CourseGradebook({
         <p role="alert" className="text-sm text-destructive">
           {t("gradebook.tooManyActivities", { max: MAX_GRADEBOOK_ACTIVITIES })}
         </p>
+      ) : data.finalGradeAvailable && data.groupId && studentIds.length ? (
+        <div ref={tableRef}>
+          <CourseGradebookFinalEntry
+            key={data.groupId}
+            classId={classId}
+            groupId={data.groupId}
+            groupName={groupName}
+            students={sortedStudents.map(
+              (student): Row => ({
+                ...student,
+                studentId: student._id,
+                scores: {},
+                total: {
+                  percentage: null,
+                  grade: null,
+                  provisional: true,
+                  reason: "empty",
+                },
+              }),
+            )}
+            policy={data.policy}
+            table={tableProps}
+          />
+        </div>
       ) : !studentIds.length || !data.activities.length ? (
         <div
           className="grid justify-items-center gap-3 rounded-xl border bg-card px-5 py-12 text-center"
@@ -835,37 +907,10 @@ export function CourseGradebook({
         </div>
       ) : (
         <CourseGradebookTable
+          {...tableProps}
           paginate={data.hasNext || data.pageIndex > 0}
-          className={cn(
-            "[&_[data-slot=table-container]]:max-h-[80svh] [&_[data-slot=table-container]]:scroll-pt-28 [&_[data-slot=table-container]]:scroll-ps-(--student-width)",
-            "[&_table]:table-fixed [&_table]:min-w-[calc(var(--student-width)+var(--average-width)+var(--activity-width)*var(--activity-count))]",
-            "[&_thead]:z-20 [&_thead]:bg-primary [&_thead_th]:text-white [&_thead_th]:font-bold [&_thead_th]:py-2 [&_tbody_td]:h-11",
-          )}
           ref={tableRef}
           data={rows}
-          columns={columns}
-          scrollLabel={t("gradebook.teacher.title")}
-          server={{
-            sorting,
-            columnFilters: [],
-            onSortingChange: (updater) => {
-              if (!gradesSaved()) return;
-              setSorting((current) =>
-                typeof updater === "function" ? updater(current) : updater,
-              );
-              setPageIndex(0);
-            },
-            onColumnFiltersChange: () => undefined,
-            pageIndex: data.pageIndex,
-            hasNext: data.hasNext,
-            isLoading: false,
-            onPrevious: () => {
-              if (gradesSaved()) setPageIndex(Math.max(0, data.pageIndex - 1));
-            },
-            onNext: () => {
-              if (gradesSaved()) setPageIndex(data.pageIndex + 1);
-            },
-          }}
         />
       )}
       {weightsOpen && data && (
