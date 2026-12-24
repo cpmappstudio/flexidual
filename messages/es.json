@@ -53,7 +53,30 @@
     "abekaProgress": "Progreso en Abeka",
     "abekaLessons": "{completed, number} de {total, number} lecciones",
     "chat": "Chat",
-    "recordings": "Grabaciones"
+    "recordings": "Grabaciones",
+    "staff": {
+      "day": "Clases de hoy",
+      "noClasses": "Sin clases hoy",
+      "noOwnClasses": "Sin clases contigo hoy",
+      "toGrade": "Por calificar",
+      "gradeWork": "Calificar",
+      "submitted": "Entregada {day}",
+      "submittedOn": "Entregada el {date}",
+      "quizForStudent": "Quiz habilitado para {name}",
+      "toGradeDot": "Hay entregas por calificar",
+      "toVerifyDot": "Hay clases por verificar",
+      "studentUpToDate": "Está al día",
+      "nothingToSubmit": "No tiene nada por entregar.",
+      "nothingToGrade": "No hay nada por entregar ni por calificar en tus cursos.",
+      "missingGrade": "Falta",
+      "missingGradeLabel": "Falta la nota de {course} en {column}. Abrir calificaciones",
+      "toVerify": "Clases por verificar",
+      "allToVerify": "Ver las {count} clases",
+      "absences": "Ausencias",
+      "absenceReason": "{status}: {reason}",
+      "watchedRecordings": "Grabaciones vistas",
+      "noCourses": "Aún no tiene cursos."
+    }
   },
   "gradebook": {
     "manual": {
@@ -780,9 +803,6 @@
     "backToActivities": "Volver a las actividades",
     "tab": "Actividades",
     "pendingIndicator": "Tienes una actividad por completar en este curso",
-    "dashboardTitle": "Actividades por completar",
-    "dashboardEmpty": "No tienes actividades por completar ahora.",
-    "historyOpen": "Ver todas",
     "historyTitle": "Actividades por curso",
     "historyDescription": "Actividades pendientes, entregadas y cerradas de los cursos activos.",
     "historyEmpty": "No hay cursos activos con actividades.",
@@ -799,13 +819,6 @@
     "historyNoCourses": "No se encontraron cursos.",
     "historyNoMatches": "No hay actividades que coincidan con los filtros.",
     "historyLoadMore": "Cargar más actividades",
-    "dashboardEncouragement": {
-      "review": "Un pequeño repaso hoy puede darte grandes ideas para tu próxima actividad.",
-      "confidence": "Lo que practiques hoy puede ayudarte a comenzar tu próxima actividad con confianza.",
-      "discover": "Cada actividad es una oportunidad para descubrir lo que puedes lograr. ¡Sigue aprendiendo!"
-    },
-    "dashboardPrevious": "Actividad anterior",
-    "dashboardNext": "Siguiente actividad",
     "heading": "Actividades del curso",
     "intro": "Consulta las actividades, sus materiales y las entregas.",
     "newTask": "Nueva tarea",
@@ -2343,7 +2356,6 @@
     "dragToStart": "Arrastra una tarjeta de lección aquí para comenzar",
     "late": "Tarde",
     "partial": "Parcial",
-    "myClasses": "Mis Cursos",
     "activeCourses": "Cursos Activos",
     "attendance": "Asistencia",
     "totalScheduled": "Total Programado",
@@ -2361,8 +2373,6 @@
         "explore": "Siempre hay algo nuevo por descubrir. ¡Échale un vistazo a tus cursos!",
         "recharge": "Descansar también ayuda a aprender. ¡Recarga energías y vuelve con curiosidad!"
       },
-      "laterToday": "Más tarde hoy",
-      "doneForToday": "Eso es todo por hoy",
       "viewCalendar": "Ver mi calendario"
     },
     "profile": {
@@ -2378,8 +2388,6 @@
       "currentLevel": "Nivel Actual",
       "classAttendance": "Asistencia a clases de Classroom",
       "attendanceSummary": "Has asistido a {attended} de {completed} {completed, plural, one {clase realizada} other {clases realizadas}}.",
-      "attendanceVerifiedSummary": "{verified, plural, one {# clase verificada} other {# clases verificadas}}.",
-      "pendingVerificationSummary": "{count, plural, one {# clase está pendiente de verificación.} other {# clases están pendientes de verificación.}}",
       "noCompletedClassesYet": "Aún no hay clases realizadas.",
       "classesAttended": "Clases asistidas",
       "classesAttendedShort": "Asistidas",
@@ -2416,7 +2424,6 @@
       "pending": "Pendiente de verificación",
       "pendingDescription": "La asistencia de esta clase aún no ha sido confirmada.",
       "completeRecord": "Completar reporte de clase",
-      "openStatusDetails": "Ver detalle de {count} {label}",
       "sessionFallback": "Clase programada",
       "connectionTime": "Tiempo registrado: {attended} de {scheduled} min",
       "excuseReason": "Motivo: {reason}",

@@ -22,14 +22,22 @@ export function ActivitiesTab({
   courses,
   now,
   orgSlug,
+  staff,
 }: {
   tasks: HomeTasks;
   reviewed: FunctionReturnType<typeof api.courseTasks.listMyReviewed>;
   courses: HomeCourse[];
   now: number;
   orgSlug: string;
+  staff?: {
+    studentId: string;
+    studentName: string;
+    toGrade: FunctionReturnType<typeof api.courseTasks.listStudentToGrade>;
+    isTeacher: boolean;
+  };
 }) {
   const t = useTranslations("studentHome");
+  const staffT = useTranslations("studentHome.staff");
   const taskT = useTranslations("courseTasks");
   const format = useFormatter();
   const labels = useDayLabels(now);
@@ -39,6 +47,9 @@ export function ActivitiesTab({
     courseById.get(classId)?.className;
   const taskHref = (task: { classId: string; taskId: string }) =>
     `/${orgSlug}/classes/${task.classId}?task=${task.taskId}`;
+  // For the staff, work already handed in opens on this student's submission.
+  const submissionHref = (task: { classId: string; taskId: string }) =>
+    staff ? `${taskHref(task)}&student=${staff.studentId}` : taskHref(task);
 
   const dueLabel = ({ dueAt, timeZone }: HomeTasks["pending"][number]) => {
     if (dueAt === undefined) return taskT("noDeadline");
@@ -53,10 +64,157 @@ export function ActivitiesTab({
   };
   const isOverdue = (task: HomeTasks["pending"][number]) =>
     task.dueAt !== undefined && task.dueAt <= now;
-  const overdue = tasks.pending.filter(isOverdue);
-  const toDo = tasks.pending.filter((task) => !isOverdue(task));
+  const pendingRow = (task: HomeTasks["pending"][number]) => {
+    const late = isOverdue(task);
+    const kind = !task.quiz
+      ? t("task")
+      : task.quizEndsAt !== undefined && task.quizEndsAt > now
+        ? t("quizInProgress")
+        : !task.individualAccess
+          ? t("quiz")
+          : staff
+            ? staffT("quizForStudent", { name: staff.studentName })
+            : t("quizForYou");
+    return {
+      task,
+      href: taskHref(task),
+      detail: kind,
+      end: dueLabel(task),
+      endClassName: cn(
+        late && "text-destructive",
+        (late ||
+          (task.dueAt !== undefined &&
+            labels.daysAway(task.dueAt, task.timeZone) === 0)) &&
+          "font-bold",
+      ),
+    };
+  };
+  const toGrade = {
+    title: staffT("toGrade"),
+    late: false,
+    rows: (staff?.toGrade ?? []).map((task) => {
+      const nearby = labels.nearby(task.submittedAt, task.timeZone);
+      const submitted = nearby
+        ? staffT("submitted", { day: nearby })
+        : staffT("submittedOn", {
+            date: labels.monthDay(task.submittedAt, task.timeZone),
+          });
+      const kind = t(task.quiz ? "quiz" : "task");
+      return {
+        task,
+        href: submissionHref(task),
+        detail: staff?.isTeacher ? `${kind} · ${submitted}` : kind,
+        end: staff?.isTeacher ? staffT("gradeWork") : submitted,
+        endClassName: staff?.isTeacher ? homeLink : undefined,
+      };
+    }),
+  };
+  const overdue = {
+    title: t("overdue"),
+    late: true,
+    rows: tasks.pending.filter(isOverdue).map(pendingRow),
+  };
+  const toDo = {
+    title: t("toDo"),
+    late: false,
+    rows: tasks.pending.filter((task) => !isOverdue(task)).map(pendingRow),
+  };
+  // Grading is the teacher's own work, so it goes first for them.
+  const groups = staff?.isTeacher
+    ? [toGrade, overdue, toDo]
+    : [overdue, toDo, toGrade];
 
   const hasReviews = reviewed.length > 0 || tasks.missed.length > 0;
+
+  const reviewedList = reviewed.length > 0 && (
+    <HomeSection key="reviewed" title={t("reviewed")}>
+      {reviewed.map((task) => (
+        <li key={task.taskId}>
+          <Link
+            href={submissionHref(task)}
+            className={cn(homeRow, "group block py-3 text-sm")}
+          >
+            <span className="flex items-baseline justify-between gap-3">
+              <span
+                title={task.title}
+                className="line-clamp-2 min-w-0 font-bold [overflow-wrap:anywhere]"
+              >
+                {task.title}
+              </span>
+              {task.grade && (
+                <span className="shrink-0 tabular-nums">
+                  <span className="text-base font-bold">
+                    {format.number(task.grade.points, {
+                      maximumFractionDigits: 2,
+                    })}
+                  </span>
+                  <span className="text-muted-foreground">
+                    /{format.number(task.grade.max)}
+                  </span>
+                </span>
+              )}
+            </span>
+            <span className="block text-muted-foreground [overflow-wrap:anywhere]">
+              {courseName(task.classId)} ·{" "}
+              {capitalize(
+                labels.nearby(task.reviewedAt, task.timeZone) ??
+                  labels.monthDay(task.reviewedAt, task.timeZone, "short"),
+              )}
+            </span>
+            {task.comment && (
+              <span className="mt-1 line-clamp-3 [overflow-wrap:anywhere]">
+                {t("comment", { comment: task.comment })}
+              </span>
+            )}
+            {task.correctedFile && (
+              <span
+                className={cn(
+                  homeLink,
+                  "mt-1 block underline-offset-4 group-hover:underline",
+                )}
+              >
+                {t("correctedPdf")}
+              </span>
+            )}
+          </Link>
+        </li>
+      ))}
+    </HomeSection>
+  );
+  const missedList = tasks.missed.length > 0 && (
+    <HomeSection key="missed" title={t("missed")}>
+      {tasks.missed.map((task) => {
+        const nearby = labels.nearby(task.closedAt, task.timeZone);
+        return (
+          <li key={task.taskId}>
+            <Link
+              href={taskHref(task)}
+              className={cn(homeRow, "block py-3 text-sm")}
+            >
+              <span
+                title={task.title}
+                className="line-clamp-2 font-bold [overflow-wrap:anywhere]"
+              >
+                {task.title}
+              </span>
+              <span className="block text-muted-foreground [overflow-wrap:anywhere]">
+                {courseName(task.classId)} ·{" "}
+                {nearby
+                  ? t("closed", { day: nearby })
+                  : t("closedOn", {
+                      date: labels.monthDay(
+                        task.closedAt,
+                        task.timeZone,
+                        "short",
+                      ),
+                    })}
+              </span>
+            </Link>
+          </li>
+        );
+      })}
+    </HomeSection>
+  );
 
   return (
     <div
@@ -66,7 +224,7 @@ export function ActivitiesTab({
       )}
     >
       <div className="grid min-w-0 gap-2">
-        {tasks.pending.length === 0 ? (
+        {groups.every(({ rows }) => rows.length === 0) ? (
           <div className="flex items-center gap-4 sm:gap-8">
             <Image
               src="/astronaut/clap.png"
@@ -76,18 +234,23 @@ export function ActivitiesTab({
               className="h-28 w-auto object-contain sm:h-32"
             />
             <div>
-              <h2 className="text-xl font-bold sm:text-2xl">{t("upToDate")}</h2>
-              <p className="text-muted-foreground">{t("nothingToDo")}</p>
+              <h2 className="text-xl font-bold sm:text-2xl">
+                {staff ? staffT("studentUpToDate") : t("upToDate")}
+              </h2>
+              <p className="text-muted-foreground">
+                {staff
+                  ? staffT(
+                      staff.isTeacher ? "nothingToGrade" : "nothingToSubmit",
+                    )
+                  : t("nothingToDo")}
+              </p>
             </div>
           </div>
         ) : (
           <div className="divide-y overflow-hidden rounded-md border bg-card">
-            {[
-              { title: t("overdue"), items: overdue, late: true },
-              { title: t("toDo"), items: toDo, late: false },
-            ].map(
-              ({ title, items, late }) =>
-                items.length > 0 && (
+            {groups.map(
+              ({ title, rows, late }) =>
+                rows.length > 0 && (
                   <section key={title}>
                     <h2
                       className={cn(
@@ -97,27 +260,16 @@ export function ActivitiesTab({
                     >
                       {title}{" "}
                       <span className="ml-1 font-normal tabular-nums">
-                        {items.length}
+                        {rows.length}
                       </span>
                     </h2>
                     <ul className="divide-y">
-                      {items.map((task) => {
+                      {rows.map(({ task, href, detail, end, endClassName }) => {
                         const Icon = task.quiz ? FileQuestion : FileText;
-                        const kind = !task.quiz
-                          ? "task"
-                          : task.quizEndsAt !== undefined &&
-                              task.quizEndsAt > now
-                            ? "quizInProgress"
-                            : task.individualAccess
-                              ? "quizForYou"
-                              : "quiz";
-                        const today =
-                          task.dueAt !== undefined &&
-                          labels.daysAway(task.dueAt, task.timeZone) === 0;
                         return (
                           <li key={task.taskId}>
                             <Link
-                              href={taskHref(task)}
+                              href={href}
                               className="grid min-h-16 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 px-3 py-2 transition-colors hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:gap-x-4 sm:px-4"
                             >
                               <CurriculumIcon
@@ -140,17 +292,16 @@ export function ActivitiesTab({
                                     className="mr-1.5 inline size-4 align-[-0.1875rem]"
                                     aria-hidden="true"
                                   />
-                                  {t(kind)} · {courseName(task.classId)}
+                                  {detail} · {courseName(task.classId)}
                                 </span>
                               </span>
                               <span
                                 className={cn(
                                   "max-w-28 text-right text-sm sm:max-w-none",
-                                  late && "text-destructive",
-                                  (late || today) && "font-bold",
+                                  endClassName,
                                 )}
                               >
-                                {dueLabel(task)}
+                                {end}
                               </span>
                             </Link>
                           </li>
@@ -175,99 +326,8 @@ export function ActivitiesTab({
 
       {hasReviews && (
         <aside className="grid min-w-0 gap-8">
-          {reviewed.length > 0 && (
-            <HomeSection title={t("reviewed")}>
-              {reviewed.map((task) => (
-                <li key={task.taskId}>
-                  <Link
-                    href={taskHref(task)}
-                    className={cn(homeRow, "group block py-3 text-sm")}
-                  >
-                    <span className="flex items-baseline justify-between gap-3">
-                      <span
-                        title={task.title}
-                        className="line-clamp-2 min-w-0 font-bold [overflow-wrap:anywhere]"
-                      >
-                        {task.title}
-                      </span>
-                      {task.grade && (
-                        <span className="shrink-0 tabular-nums">
-                          <span className="text-base font-bold">
-                            {format.number(task.grade.points, {
-                              maximumFractionDigits: 2,
-                            })}
-                          </span>
-                          <span className="text-muted-foreground">
-                            /{format.number(task.grade.max)}
-                          </span>
-                        </span>
-                      )}
-                    </span>
-                    <span className="block text-muted-foreground [overflow-wrap:anywhere]">
-                      {courseName(task.classId)} ·{" "}
-                      {capitalize(
-                        labels.nearby(task.reviewedAt, task.timeZone) ??
-                          labels.monthDay(
-                            task.reviewedAt,
-                            task.timeZone,
-                            "short",
-                          ),
-                      )}
-                    </span>
-                    {task.comment && (
-                      <span className="mt-1 line-clamp-3 [overflow-wrap:anywhere]">
-                        {t("comment", { comment: task.comment })}
-                      </span>
-                    )}
-                    {task.correctedFile && (
-                      <span
-                        className={cn(
-                          homeLink,
-                          "mt-1 block underline-offset-4 group-hover:underline",
-                        )}
-                      >
-                        {t("correctedPdf")}
-                      </span>
-                    )}
-                  </Link>
-                </li>
-              ))}
-            </HomeSection>
-          )}
-          {tasks.missed.length > 0 && (
-            <HomeSection title={t("missed")}>
-              {tasks.missed.map((task) => {
-                const nearby = labels.nearby(task.closedAt, task.timeZone);
-                return (
-                  <li key={task.taskId}>
-                    <Link
-                      href={taskHref(task)}
-                      className={cn(homeRow, "block py-3 text-sm")}
-                    >
-                      <span
-                        title={task.title}
-                        className="line-clamp-2 font-bold [overflow-wrap:anywhere]"
-                      >
-                        {task.title}
-                      </span>
-                      <span className="block text-muted-foreground [overflow-wrap:anywhere]">
-                        {courseName(task.classId)} ·{" "}
-                        {nearby
-                          ? t("closed", { day: nearby })
-                          : t("closedOn", {
-                              date: labels.monthDay(
-                                task.closedAt,
-                                task.timeZone,
-                                "short",
-                              ),
-                            })}
-                      </span>
-                    </Link>
-                  </li>
-                );
-              })}
-            </HomeSection>
-          )}
+          {/* The staff looks first for what was never handed in. */}
+          {staff ? [missedList, reviewedList] : [reviewedList, missedList]}
         </aside>
       )}
       <StudentTaskHistory
@@ -276,6 +336,7 @@ export function ActivitiesTab({
         courses={courses}
         now={now}
         orgSlug={orgSlug}
+        studentId={staff?.studentId}
       />
     </div>
   );

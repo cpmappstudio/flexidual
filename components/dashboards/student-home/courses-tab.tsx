@@ -1,14 +1,22 @@
 "use client";
 
 import { useMemo } from "react";
-import { MessagesSquare, PlayCircle, Presentation } from "lucide-react";
+import {
+  ClipboardCheck,
+  MessagesSquare,
+  PlayCircle,
+  Presentation,
+} from "lucide-react";
 import { useTranslations } from "next-intl";
 import { AbekaProgressButton } from "@/components/abeka/abeka-progress-button";
 import {
   RecordedClassesTable,
   useRecordingPlayer,
 } from "@/components/recorded-classes-table";
-import { PrerecordedProgressTable } from "@/components/recordings/prerecorded-progress-report";
+import {
+  PrerecordedProgressReport,
+  PrerecordedProgressTable,
+} from "@/components/recordings/prerecorded-progress-report";
 import { CurriculumIcon } from "@/components/teaching/curriculums/curriculum-icon";
 import { Button } from "@/components/ui/button";
 import {
@@ -112,16 +120,20 @@ export function CoursesTab({
   now,
   timeZone,
   orgSlug,
+  staff,
 }: {
   courses: HomeCourse[];
   /** When each course meets next. */
   nextClasses: Map<string, number>;
-  unread: Map<string, number>;
+  /** Messages of each course chat, only on the student's own page. */
+  unread?: Map<string, number>;
   now: number;
   timeZone: string;
   orgSlug: string;
+  staff?: { studentId: string; isTeacher: boolean };
 }) {
   const t = useTranslations("studentHome");
+  const staffT = useTranslations("studentHome.staff");
   const common = useTranslations();
   const labels = useDayLabels(now);
   const withAbeka = courses.some((course) => course.abekaProgress);
@@ -146,7 +158,7 @@ export function CoursesTab({
       <ul className="divide-y">
         {courses.map((course, index) => {
           const start = nextClasses.get(course.classId);
-          const messages = unread.get(course.classId) ?? 0;
+          const messages = unread?.get(course.classId) ?? 0;
           return (
             <li
               key={course.classId}
@@ -178,9 +190,11 @@ export function CoursesTab({
                       {course.className}
                     </Link>
                   </h3>
-                  <p className="text-sm text-muted-foreground">
-                    {course.teacher.fullName}
-                  </p>
+                  {!staff?.isTeacher && (
+                    <p className="text-sm text-muted-foreground">
+                      {course.teacher.fullName}
+                    </p>
+                  )}
                 </div>
               </div>
               <p className="max-md:pl-15.5 max-md:text-sm">
@@ -200,6 +214,7 @@ export function CoursesTab({
                     classId={course.classId}
                     timeZone={course.timeZone}
                     progress={course.abekaProgress}
+                    studentId={staff?.studentId}
                     orgSlug={orgSlug}
                   />
                   <p>
@@ -210,36 +225,76 @@ export function CoursesTab({
                   </p>
                 </div>
               )}
-              <div className="flex flex-wrap items-center max-xl:col-span-full xl:-col-end-1 max-xl:pl-13.5 max-md:-mr-3 xl:grid xl:grid-cols-[6.5rem_6rem_minmax(0,1fr)] xl:justify-items-start xl:gap-2">
-                <Button asChild variant="ghost" className={shortcut}>
-                  <Link
-                    href={`/${orgSlug}/chats/${course.classId}`}
-                    aria-label={`${t("chat")} · ${course.className}${
-                      messages
-                        ? `, ${common("systemNotifications.unreadMessages", { count: messages })}`
-                        : ""
-                    }`}
-                  >
-                    <MessagesSquare aria-hidden="true" />
-                    {t("chat")}
-                    {messages > 0 && (
-                      <span className="grid h-5 min-w-5 place-items-center rounded-full bg-destructive px-1.5 text-xs text-white tabular-nums">
-                        {messages}
-                      </span>
+              <div
+                className={cn(
+                  "flex flex-wrap items-center max-xl:col-span-full xl:-col-end-1 max-xl:pl-13.5 max-md:-mr-3 xl:grid xl:justify-items-start xl:gap-2",
+                  staff
+                    ? "xl:grid-cols-[9rem_minmax(0,1fr)]"
+                    : "xl:grid-cols-[6.5rem_6rem_minmax(0,1fr)]",
+                )}
+              >
+                {staff ? (
+                  <>
+                    <Button asChild variant="ghost" className={shortcut}>
+                      <Link
+                        href={`/${orgSlug}/classes/${course.classId}?tab=gradebook`}
+                        aria-label={`${common("gradebook.tab")} · ${course.className}`}
+                      >
+                        <ClipboardCheck aria-hidden="true" />
+                        {common("gradebook.tab")}
+                      </Link>
+                    </Button>
+                    {!course.externalType &&
+                      course.canViewPrerecordedProgress && (
+                        <PrerecordedProgressReport
+                          course={course}
+                          studentId={staff.studentId}
+                          orgSlug={orgSlug}
+                        >
+                          <Button
+                            variant="ghost"
+                            aria-label={`${staffT("watchedRecordings")} · ${course.className}`}
+                            className={shortcut}
+                          >
+                            <PlayCircle aria-hidden="true" />
+                            {staffT("watchedRecordings")}
+                          </Button>
+                        </PrerecordedProgressReport>
+                      )}
+                  </>
+                ) : (
+                  <>
+                    <Button asChild variant="ghost" className={shortcut}>
+                      <Link
+                        href={`/${orgSlug}/chats/${course.classId}`}
+                        aria-label={`${t("chat")} · ${course.className}${
+                          messages
+                            ? `, ${common("systemNotifications.unreadMessages", { count: messages })}`
+                            : ""
+                        }`}
+                      >
+                        <MessagesSquare aria-hidden="true" />
+                        {t("chat")}
+                        {messages > 0 && (
+                          <span className="grid h-5 min-w-5 place-items-center rounded-full bg-destructive px-1.5 text-xs text-white tabular-nums">
+                            {messages}
+                          </span>
+                        )}
+                      </Link>
+                    </Button>
+                    <Button asChild variant="ghost" className={shortcut}>
+                      <Link
+                        href={`/${orgSlug}/classes/${course.classId}?tab=notebook`}
+                        aria-label={`${common("courseNotebook.tab")} · ${course.className}`}
+                      >
+                        <Presentation aria-hidden="true" />
+                        {common("courseNotebook.tab")}
+                      </Link>
+                    </Button>
+                    {!course.externalType && (
+                      <RecordingsButton course={course} orgSlug={orgSlug} />
                     )}
-                  </Link>
-                </Button>
-                <Button asChild variant="ghost" className={shortcut}>
-                  <Link
-                    href={`/${orgSlug}/classes/${course.classId}?tab=notebook`}
-                    aria-label={`${common("courseNotebook.tab")} · ${course.className}`}
-                  >
-                    <Presentation aria-hidden="true" />
-                    {common("courseNotebook.tab")}
-                  </Link>
-                </Button>
-                {!course.externalType && (
-                  <RecordingsButton course={course} orgSlug={orgSlug} />
+                  </>
                 )}
               </div>
             </li>

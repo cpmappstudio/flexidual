@@ -33,7 +33,9 @@ function view() {
         course={course}
         studentId="learner"
         orgSlug="campus"
-      />
+      >
+        <button>Recordings watched</button>
+      </PrerecordedProgressReport>
     </NextIntlClientProvider>,
   );
 }
@@ -61,7 +63,7 @@ test("loads only on opening, reuses Abeka percentage display and preserves parti
   expect(mocks.query).not.toHaveBeenCalled();
   fireEvent.click(
     screen.getByRole("button", {
-      name: "Prerecorded class progress · Science",
+      name: "Recordings watched",
     }),
   );
   expect(mocks.query.mock.calls[0][1]).toEqual({
@@ -98,7 +100,7 @@ test("loads more explicitly and does not claim the first page is the whole cours
   view();
   fireEvent.click(
     screen.getByRole("button", {
-      name: "Prerecorded class progress · Science",
+      name: "Recordings watched",
     }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Load More" }));
@@ -116,7 +118,7 @@ test.each(["LoadingFirstPage", "CanLoadMore", "Exhausted"])(
     view();
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Prerecorded class progress · Science",
+        name: "Recordings watched",
       }),
     );
     expect(

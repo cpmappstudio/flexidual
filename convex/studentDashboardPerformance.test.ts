@@ -224,10 +224,13 @@ test("daily profile schedule retains late live sessions, filters locally and avo
     });
     return { events, metrics: await ctx.meta.getTransactionMetrics() };
   });
+  // The day shows its finished and cancelled classes too.
   expect(read.events?.map((event) => event.scheduleId)).toEqual([
     ids.extended,
     ids.expired,
     ids.today,
+    ids.closed,
+    ids.cancelled,
   ]);
   expect(read.metrics.documentsRead.used).toBeLessThan(70);
   const legacy = await teacher.query(api.student.getStudentDashboardStats, {

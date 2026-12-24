@@ -8,6 +8,7 @@ import {
   EmptyGradeValue,
 } from "@/components/teaching/classes/course-gradebook-table";
 import type { api } from "@/convex/_generated/api";
+import { Link } from "@/i18n/navigation";
 import { cn } from "@/lib/utils";
 import { CourseName, homeCourseColumn, homeTable } from "./home-section";
 import type { HomeCourse } from "./student-day";
@@ -20,12 +21,16 @@ export function GradesTab({
   grades,
   courses,
   orgSlug,
+  staff = false,
 }: {
   grades: HomeGrades;
   courses: HomeCourse[];
   orgSlug: string;
+  /** The staff also sees which grades of the published columns are missing. */
+  staff?: boolean;
 }) {
   const t = useTranslations("studentHome");
+  const staffT = useTranslations("studentHome.staff");
   const gradeT = useTranslations("gradebook.student");
   const format = useFormatter();
   const gradesByCourse = new Map(grades.map((item) => [item.classId, item]));
@@ -36,6 +41,7 @@ export function GradesTab({
   const columns = [
     ...cuts.map((name) => ({
       name,
+      // Undefined when the course does not have this cut.
       result: (classId: HomeCourse["classId"]) =>
         gradesByCourse.get(classId)?.cuts.find((cut) => cut.name === name)
           ?.result,
@@ -88,10 +94,21 @@ export function GradesTab({
             },
             cell: ({ row: { original: course } }) => {
               const result = column.result(course.classId);
-              return result ? (
-                format.number(result.grade, {
+              if (result)
+                return format.number(result.grade, {
                   maximumFractionDigits: result.decimalPlaces,
-                })
+                });
+              return staff && result === null && index <= latest ? (
+                <Link
+                  href={`/${orgSlug}/classes/${course.classId}?tab=gradebook`}
+                  aria-label={staffT("missingGradeLabel", {
+                    course: course.className,
+                    column: column.name,
+                  })}
+                  className="-my-2 grid min-h-11 place-items-center rounded-sm text-xs font-bold text-destructive underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @2xl:text-sm"
+                >
+                  {staffT("missingGrade")}
+                </Link>
               ) : (
                 <EmptyGradeValue label={gradeT("missingGrade")} />
               );

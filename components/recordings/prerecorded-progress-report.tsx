@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, type ReactElement } from "react";
 import { usePaginatedQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import type { ColumnDef } from "@tanstack/react-table";
-import { PlayCircle, Video } from "lucide-react";
+import { PlayCircle } from "lucide-react";
 import { useFormatter, useTranslations } from "next-intl";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -149,20 +149,15 @@ export function PrerecordedProgressTable({
   );
 }
 
-export function PrerecordedProgressReport(props: Props) {
+/** Opens the progress of a course from the button it receives. */
+export function PrerecordedProgressReport({
+  children,
+  ...props
+}: Props & { children: ReactElement }) {
   const t = useTranslations("recordings");
   return (
     <Dialog>
-      <DialogTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={`${t("viewingProgress")} · ${props.course.className}`}
-          title={t("viewingProgress")}
-        >
-          <Video aria-hidden="true" />
-        </Button>
-      </DialogTrigger>
+      <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent className="sm:max-w-2xl max-h-[85dvh] overflow-y-auto">
         <DialogTitle>
           {t("viewingProgress")} · {props.course.className}

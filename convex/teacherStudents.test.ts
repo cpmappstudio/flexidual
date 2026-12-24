@@ -369,6 +369,57 @@ test("a student profile shows teachers only the courses they teach", async () =>
         assignedAt: now - 1,
         submissionRevision: 0,
       });
+      for (const title of ["To grade", "Commented"]) {
+        const submittedId = await ctx.db.insert("courseTasks", {
+          classId,
+          createdBy: data.adminId,
+          title,
+          grading:
+            title === "To grade"
+              ? { maxPoints: 10, scaleMax: 100, decimalPlaces: 0 }
+              : undefined,
+          releasedAt: now - 1,
+          allowLateSubmissions: true,
+          updatedAt: now,
+        });
+        await ctx.db.insert("courseTaskRecipients", {
+          taskId: submittedId,
+          classId,
+          studentId: data.studentId,
+          releasedAt: now - 1,
+          assignedAt: now - 1,
+          submittedAt: now - 1,
+          submissionRevision: 1,
+          ...(title === "Commented" && {
+            feedback: {
+              text: "Good",
+              authorId: data.adminId,
+              createdAt: now,
+              updatedAt: now,
+              forRevision: 1,
+            },
+          }),
+        });
+      }
+      const missedId = await ctx.db.insert("classSchedule", {
+        ...base,
+        classId,
+        scheduledStart: now - 90_000_000,
+        scheduledEnd: now - 88_000_000,
+        roomName: `missed-${classId}`,
+        status: "completed",
+        sessionClosureStatus: "completed",
+      });
+      await ctx.db.insert("studentAttendanceRecords", {
+        scheduleId: missedId,
+        studentId: data.studentId,
+        status: "excused",
+        excuseReason: "Trip",
+        confirmedBy: data.adminId,
+        confirmedAt: now,
+        lastUpdatedBy: data.adminId,
+        lastUpdatedAt: now,
+      });
     }
     const eventId = await ctx.db.insert("events", {
       ...base,
@@ -443,6 +494,19 @@ test("a student profile shows teachers only the courses they teach", async () =>
           ),
       ),
     );
+    const [home, reviewed, toGrade, grades, nextClasses, absences] =
+      await Promise.all([
+        client.query(api.courseTasks.listMyHomeTasks, {
+          ...target,
+          now,
+          classIds: courses,
+        }),
+        client.query(api.courseTasks.listMyReviewed, target),
+        client.query(api.courseTasks.listStudentToGrade, target),
+        client.query(api.courseGradebookPublications.listMyGrades, target),
+        client.query(api.student.listMyNextClasses, { ...target, from: now }),
+        client.query(api.student.listStudentAbsences, target),
+      ]);
     const ids = (rows: { classId: string }[]) =>
       courses.filter((id) => rows.some(({ classId }) => classId === id));
     return {
@@ -456,8 +520,14 @@ test("a student profile shows teachers only the courses they teach", async () =>
       unverified: ids(unverified.page),
       history: ids(history.page),
       pendingTasks: ids(pendingTasks),
-      taskHistory: courses.filter((_, index) => taskHistory[index] === 1),
+      taskHistory: courses.filter((_, index) => taskHistory[index] > 0),
       events: events.page.length,
+      homeTasks: ids(home.pending),
+      reviewed: ids(reviewed),
+      toGrade: ids(toGrade),
+      grades: ids(grades),
+      nextClasses: ids(nextClasses),
+      absences: ids(absences),
     };
   };
   const expected = (visible: typeof courses, events: number) => ({
@@ -471,12 +541,35 @@ test("a student profile shows teachers only the courses they teach", async () =>
     pendingTasks: visible,
     taskHistory: visible,
     events,
+    homeTasks: visible,
+    reviewed: visible,
+    toGrade: visible,
+    grades: visible,
+    nextClasses: visible,
+    absences: visible,
   });
   expect(await view("teacher")).toEqual(expected([data.classId], 0));
   expect(await view("grade-teacher")).toEqual(expected([data.classId], 0));
   expect(await view("other-teacher")).toEqual(expected([data.otherClassId], 0));
-  for (const subject of ["principal", "admin", "student"])
+  for (const subject of ["principal", "admin"])
     expect(await view(subject)).toEqual(expected(courses, 1));
+  // What is still to grade is only for the staff.
+  expect(await view("student")).toEqual({
+    ...expected(courses, 1),
+    toGrade: [],
+  });
+  const target = { studentId: data.studentId, orgSlug: "campus" };
+  for (const client of [t, t.withIdentity({ subject: "other-student" })]) {
+    expect(
+      await Promise.all([
+        client.query(api.courseTasks.listMyReviewed, target),
+        client.query(api.courseTasks.listStudentToGrade, target),
+        client.query(api.courseGradebookPublications.listMyGrades, target),
+        client.query(api.student.listMyNextClasses, { ...target, from: now }),
+        client.query(api.student.listStudentAbsences, target),
+      ]),
+    ).toEqual([[], [], [], [], []]);
+  }
   // A teacher of both courses sees both, and nothing beyond courses.
   await t.run((ctx) =>
     ctx.db.patch("classes", data.otherClassId, { teacherId: data.teacherId }),

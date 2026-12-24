@@ -53,7 +53,30 @@
     "abekaProgress": "Abeka progress",
     "abekaLessons": "{completed, number} of {total, number} lessons",
     "chat": "Chat",
-    "recordings": "Recordings"
+    "recordings": "Recordings",
+    "staff": {
+      "day": "Today's classes",
+      "noClasses": "No classes today",
+      "noOwnClasses": "No classes with you today",
+      "toGrade": "To grade",
+      "gradeWork": "Grade",
+      "submitted": "Submitted {day}",
+      "submittedOn": "Submitted on {date}",
+      "quizForStudent": "Quiz opened for {name}",
+      "toGradeDot": "There are submissions to grade",
+      "toVerifyDot": "There are classes to verify",
+      "studentUpToDate": "Up to date",
+      "nothingToSubmit": "There is nothing left to submit.",
+      "nothingToGrade": "There is nothing to submit or grade in your courses.",
+      "missingGrade": "Missing",
+      "missingGradeLabel": "The {column} grade of {course} is missing. Open gradebook",
+      "toVerify": "Classes to verify",
+      "allToVerify": "View all {count} classes",
+      "absences": "Absences",
+      "absenceReason": "{status}: {reason}",
+      "watchedRecordings": "Recordings watched",
+      "noCourses": "No courses yet."
+    }
   },
   "gradebook": {
     "manual": {
@@ -780,9 +803,6 @@
     "backToActivities": "Back to activities",
     "tab": "Activities",
     "pendingIndicator": "You have an activity to complete in this course",
-    "dashboardTitle": "Activities to complete",
-    "dashboardEmpty": "No activities to complete right now.",
-    "historyOpen": "View all",
     "historyTitle": "Activities by course",
     "historyDescription": "Pending, submitted, and closed activities in active courses.",
     "historyEmpty": "There are no active courses with activities.",
@@ -799,13 +819,6 @@
     "historyNoCourses": "No courses found.",
     "historyNoMatches": "No activities match these filters.",
     "historyLoadMore": "Load more activities",
-    "dashboardEncouragement": {
-      "review": "A little review today can give you big ideas for your next activity.",
-      "confidence": "What you practice today can help you start your next activity with confidence.",
-      "discover": "Every activity is a chance to discover what you can do. Keep learning!"
-    },
-    "dashboardPrevious": "Previous activity",
-    "dashboardNext": "Next activity",
     "heading": "Course activities",
     "intro": "View activities, materials, and submissions.",
     "newTask": "New assignment",
@@ -2343,7 +2356,6 @@
     "dragToStart": "Drag a lesson card here to start",
     "late": "Late",
     "partial": "Partial",
-    "myClasses": "My Courses",
     "activeCourses": "Active Courses",
     "attendance": "Attendance",
     "totalScheduled": "Total Scheduled",
@@ -2361,8 +2373,6 @@
         "explore": "There is always something new to discover. Take a peek at your courses!",
         "recharge": "Taking a break helps you learn, too. Recharge and come back curious!"
       },
-      "laterToday": "Later today",
-      "doneForToday": "That is all for today",
       "viewCalendar": "View my calendar"
     },
     "profile": {
@@ -2378,8 +2388,6 @@
       "currentLevel": "Current Level",
       "classAttendance": "Classroom Attendance",
       "attendanceSummary": "You have attended {attended} of {completed} {completed, plural, one {class held} other {classes held}}.",
-      "attendanceVerifiedSummary": "{verified, plural, one {# class verified} other {# classes verified}}.",
-      "pendingVerificationSummary": "{count, plural, one {# class is pending verification.} other {# classes are pending verification.}}",
       "noCompletedClassesYet": "No classes have been held yet.",
       "classesAttended": "Classes attended",
       "classesAttendedShort": "Attended",
@@ -2416,7 +2424,6 @@
       "pending": "Pending verification",
       "pendingDescription": "Attendance has not been confirmed for this class yet.",
       "completeRecord": "Complete class report",
-      "openStatusDetails": "View details for {count} {label}",
       "sessionFallback": "Scheduled class",
       "connectionTime": "Time recorded: {attended} of {scheduled} min",
       "excuseReason": "Reason: {reason}",

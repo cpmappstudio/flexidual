@@ -160,7 +160,6 @@ flexidual
 │  ├─ dashboards
 │  │  ├─ admin-dashboard.tsx
 │  │  ├─ student-home
-│  │  ├─ student-hub-page.tsx
 │  │  └─ teaching-dashboard.tsx
 │  ├─ dynamic-breadcrumb.tsx
 │  ├─ flexidual-header.tsx

@@ -1,4 +1,4 @@
-import StudentHubPage from "@/components/dashboards/student-hub-page";
+import StudentProfile from "@/components/dashboards/student-home/student-profile-page";
 
 export default async function StudentProfilePage({
   params,
@@ -7,5 +7,5 @@ export default async function StudentProfilePage({
 }) {
   const { studentId } = await params;
 
-  return <StudentHubPage studentId={studentId} />;
+  return <StudentProfile key={studentId} studentId={studentId} />;
 }

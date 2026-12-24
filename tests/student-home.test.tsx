@@ -1,4 +1,4 @@
-import { useEffect, type ComponentProps } from "react";
+import { useEffect, type ComponentProps, type ReactNode } from "react";
 import {
   act,
   cleanup,
@@ -11,6 +11,7 @@ import { getFunctionName } from "convex/server";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import StudentHomePage from "@/components/dashboards/student-home/student-home-page";
+import StudentProfilePage from "@/components/dashboards/student-home/student-profile-page";
 import messages from "@/messages/en.json";
 
 const MINUTE = 60_000;
@@ -35,7 +36,21 @@ vi.mock("@/i18n/navigation", () => ({
 }));
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }));
 vi.mock("next/image", () => ({ default: () => null }));
-vi.mock("next/dynamic", () => ({ default: () => () => null }));
+// The only part loaded on demand is the dialog that edits the student.
+vi.mock("next/dynamic", () => ({
+  default: () => (props: { trigger: ReactNode }) => props.trigger,
+}));
+vi.mock("@/hooks/use-org-base-path", () => ({
+  useOrgBasePath: () => "/campus",
+}));
+vi.mock("@/hooks/use-browser-time-zone", () => ({
+  useBrowserTimeZone: () => "UTC",
+}));
+vi.mock("@/components/classroom/session-closeout-dialog", () => ({
+  SessionCloseoutDialog: ({ roomName }: { roomName: string }) => (
+    <p>Closeout of {roomName}</p>
+  ),
+}));
 vi.mock("@/components/student/rocket-transition", () => ({
   RocketLaunchButtonContent: ({
     label,
@@ -134,6 +149,33 @@ const setCourses = (...classes: ReturnType<typeof course>[]) => {
     },
   };
 };
+const setProfile = (role: "administration" | "teacher", extra = {}) => {
+  setCourses(course("math", "Math"), course("science", "Science"));
+  const dashboard = state.results["student:getStudentDashboardStats"] as Record<
+    string,
+    object
+  >;
+  state.results = {
+    ...state.results,
+    "student:getStudentDashboardStats": {
+      ...dashboard,
+      canEdit: role === "administration",
+      student: { ...dashboard.student, orgId: "campus-id", gradeName: "7th" },
+      overall: { ...dashboard.overall, pendingVerification: 4 },
+    },
+    "student:getStudentDashboardSchedule": [],
+    "student:listStudentAbsences": [],
+    "courseTasks:listStudentToGrade": [],
+    "presence:studentProfile": { online: true, lastDisconnected: 0 },
+    ...extra,
+  };
+};
+const profile = () => (
+  <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+    <StudentProfilePage studentId="learner" />
+  </NextIntlClientProvider>
+);
+const tabNames = () => screen.getAllByRole("tab").map((tab) => tab.textContent);
 const page = () => (
   <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
     <StudentHomePage />
@@ -449,6 +491,21 @@ test("a course shows its next class, its shortcuts and its Abeka progress", () =
   ).toBeDefined();
 });
 
+test("the courses follow the alphabet, whatever the enrollment order", () => {
+  setCourses(
+    course("science", "Science"),
+    course("art-10", "Art 10"),
+    course("art-7", "Art 7"),
+  );
+  render(page());
+  openTab(/My courses/);
+  expect(
+    screen
+      .getAllByRole("heading", { level: 3 })
+      .map((title) => title.textContent),
+  ).toEqual(["Art 7", "Art 10", "Science"]);
+});
+
 test("only what depends on the time asks again each minute", async () => {
   render(page());
   const keys = (name: string) =>
@@ -473,4 +530,272 @@ test("only what depends on the time asks again each minute", async () => {
     await vi.advanceTimersByTimeAsync(MINUTE);
   });
   expect(keys("schedule:getMySchedule")).toBe(2);
+});
+
+test("administration opens on the grades, edits the student and sees the whole day", () => {
+  setProfile("administration", {
+    "student:getStudentDashboardSchedule": [
+      lesson("math", now - 2 * HOUR, { status: "completed" }),
+      lesson("science", now + HOUR, { status: "cancelled" }),
+    ],
+    "courseGradebookPublications:listMyGrades": [
+      {
+        classId: "math",
+        cuts: [
+          { name: "Q1", result: grade(90) },
+          { name: "Q2", result: grade(95) },
+          { name: "Q3", result: null },
+        ],
+        final: null,
+      },
+      {
+        classId: "science",
+        cuts: [
+          { name: "Q1", result: grade(80) },
+          { name: "Q2", result: null },
+          { name: "Q3", result: null },
+        ],
+        final: null,
+      },
+    ],
+  });
+  render(profile());
+  expect(heading()).toBe("Sofia Reyes");
+  expect(screen.getByText("7th")).toBeDefined();
+  expect(screen.getByText("Online")).toBeDefined();
+  expect(screen.getByRole("button", { name: "Edit Student" })).toBeDefined();
+  expect(tabNames()).toEqual([
+    "Grades",
+    "Activities",
+    "AttendanceThere are classes to verify",
+    "Courses",
+  ]);
+  const route = within(screen.getByRole("region", { name: "Today's classes" }));
+  expect(route.getByText("Wednesday, October 14")).toBeDefined();
+  expect(
+    route.getAllByRole("listitem").map((step) => step.textContent),
+  ).toEqual([
+    expect.stringMatching(/Finished.*Math$/),
+    expect.stringMatching(/Cancelled.*Science$/),
+  ]);
+  // Only a grade missing from a column that already has grades is pointed out.
+  const missing = screen.getAllByRole("link", { name: /is missing/ });
+  expect(missing.map((link) => link.getAttribute("aria-label"))).toEqual([
+    "The Q2 grade of Science is missing. Open gradebook",
+  ]);
+  expect(missing[0].getAttribute("href")).toBe(
+    "/campus/classes/science?tab=gradebook",
+  );
+});
+
+test("a teacher starts with the work to grade and cannot edit the student", () => {
+  setProfile("teacher", {
+    "courseTasks:listStudentToGrade": [
+      { ...task("Reading log"), submittedAt: now - DAY },
+    ],
+    "courseTasks:listMyHomeTasks": {
+      pending: [
+        task("Late", { dueAt: now - DAY }),
+        task("Verbs", { quiz: true, individualAccess: true }),
+      ],
+      missed: [{ ...task("Gone"), closedAt: now - 9 * DAY }],
+    },
+    "courseTasks:listMyReviewed": [
+      { ...task("Essay"), reviewedAt: now - DAY, correctedFile: false },
+    ],
+  });
+  render(profile());
+  expect(screen.queryByRole("button", { name: "Edit Student" })).toBeNull();
+  expect(screen.getByText(/No classes with you today/)).toBeDefined();
+  expect(tabNames().slice(0, 2)).toEqual([
+    "ActivitiesThere are submissions to grade",
+    "Grades",
+  ]);
+  expect(
+    screen
+      .getAllByRole("heading", { level: 2 })
+      .map((title) => title.textContent),
+  ).toEqual([
+    "To grade 1",
+    "Overdue 1",
+    "To do 1",
+    "Not submitted",
+    "Reviewed",
+  ]);
+  const href = (name: RegExp) =>
+    screen.getByRole("link", { name }).getAttribute("href");
+  // What was handed in opens on this student; the rest, on the activity.
+  expect(href(/Reading log.*Submitted yesterday.*Grade$/)).toBe(
+    "/campus/classes/math?task=Reading log&student=learner",
+  );
+  expect(href(/^Essay/)).toBe(
+    "/campus/classes/math?task=Essay&student=learner",
+  );
+  expect(href(/^Late/)).toBe("/campus/classes/math?task=Late");
+  expect(href(/Quiz opened for Sofia/)).toBe("/campus/classes/math?task=Verbs");
+});
+
+test("administration sees when the work to grade was handed in, after the rest", () => {
+  setProfile("administration", {
+    "courseTasks:listStudentToGrade": [
+      { ...task("Density lab"), submittedAt: now - 5 * DAY },
+    ],
+    "courseTasks:listMyHomeTasks": { pending: [task("Late")], missed: [] },
+  });
+  render(profile());
+  openTab(/Activities/);
+  expect(
+    screen
+      .getAllByRole("heading", { level: 2 })
+      .map((title) => title.textContent),
+  ).toEqual(["To do 1", "To grade 1"]);
+  expect(
+    screen.getByRole("link", { name: /Density lab.*Submitted on October 9$/ }),
+  ).toBeDefined();
+});
+
+test("attendance lists the classes to verify and the absences beside the table", () => {
+  const session = (id: string, classId: string, canCompleteReport = true) => ({
+    ...lesson(classId, now - DAY),
+    scheduleId: id,
+    roomName: `room-${id}`,
+    timeZone,
+    canCompleteReport,
+  });
+  state.events["student:listStudentPendingAttendance:undefined"] = [
+    session("one", "math"),
+    session("two", "science", false),
+  ];
+  setProfile("administration", {
+    "student:listStudentAbsences": [
+      {
+        scheduleId: "gone",
+        classId: "science",
+        start: now - 6 * DAY,
+        timeZone,
+        status: "excused",
+        excuseReason: "Medical appointment",
+      },
+    ],
+  });
+  render(profile());
+  openTab(/Attendance/);
+  const list = (name: string) =>
+    within(screen.getByRole("heading", { level: 2, name }).parentElement!);
+  const toVerify = list("Classes to verify");
+  expect(
+    toVerify.getAllByRole("listitem").map((row) => row.textContent),
+  ).toEqual([
+    expect.stringMatching(
+      /^MathTuesday, October 13, 9:00.AMTeacher of MathComplete class report$/,
+    ),
+    // Whoever cannot complete the report only sees that it is missing.
+    expect.stringMatching(/^ScienceTuesday.*Teacher of Science$/),
+  ]);
+  fireEvent.click(toVerify.getByRole("button"));
+  expect(screen.getByText("Closeout of room-one")).toBeDefined();
+
+  const absence = list("Absences").getByRole("button");
+  expect(absence.textContent).toBe(
+    "ScienceThursday, October 8Excused absence: Medical appointment",
+  );
+  fireEvent.click(absence);
+  // The detail is where the attendance is corrected.
+  expect(
+    state.requests.findLast(
+      ({ name }) => name === "student:listStudentAttendanceHistory",
+    )?.args,
+  ).toEqual({
+    studentId: "learner",
+    orgSlug: "campus",
+    status: "excused",
+    classId: "science",
+  });
+});
+
+test("all the classes to verify are one step away when they do not fit", () => {
+  state.events["student:listStudentPendingAttendance:undefined"] = [
+    "one",
+    "two",
+    "three",
+  ].map((id) => ({
+    ...lesson("math", now - DAY),
+    scheduleId: id,
+    timeZone,
+    canCompleteReport: true,
+  }));
+  setProfile("teacher");
+  render(profile());
+  openTab(/Attendance/);
+  expect(screen.queryByText("Teacher of Math")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "View all 4 classes" }));
+  expect(screen.getByRole("dialog").textContent).toContain(
+    "Class reports to complete",
+  );
+});
+
+test("the staff opens each course's gradebook and what the student watched", () => {
+  setProfile("teacher");
+  const dashboard = state.results["student:getStudentDashboardStats"] as object;
+  const show = (canViewPrerecordedProgress: boolean) => {
+    state.results["student:getStudentDashboardStats"] = {
+      ...dashboard,
+      classes: [
+        course("math", "Math", { canViewPrerecordedProgress }),
+        course("history", "History", {
+          externalType: "abeka",
+          abekaProgress: {
+            completed: 62,
+            total: 170,
+            percentage: 36,
+            syncedAt: now,
+          },
+        }),
+      ],
+    };
+  };
+  show(true);
+  const view = render(profile());
+  openTab(/Courses/);
+  expect(
+    screen
+      .getAllByRole("link", { name: /^Gradebook/ })
+      .map((link) => link.getAttribute("href")),
+  ).toEqual([
+    "/campus/classes/history?tab=gradebook",
+    "/campus/classes/math?tab=gradebook",
+  ]);
+  expect(screen.queryByText("Teacher of Math")).toBeNull();
+  expect(screen.queryByRole("link", { name: /^Chat/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /Abeka/ })).toBeDefined();
+  const watched = () =>
+    screen.queryAllByRole("button", { name: /^Recordings watched/ });
+  expect(watched()).toHaveLength(1);
+  fireEvent.click(watched()[0]);
+  expect(
+    state.requests.findLast(
+      ({ name }) => name === "videoViewingProgress:courseReport",
+    )?.args,
+  ).toEqual({ classId: "math", studentId: "learner", orgSlug: "campus" });
+
+  show(false);
+  view.rerender(profile());
+  expect(watched()).toHaveLength(0);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("the profile asks only for that student, and says when there is no access", () => {
+  setProfile("teacher");
+  const view = render(profile());
+  const own = state.requests.filter(
+    ({ name, args }) =>
+      args !== "skip" &&
+      name !== "users:getAvatarUrl" &&
+      !("studentId" in (args as object)),
+  );
+  expect(own).toEqual([]);
+  state.results["student:getStudentDashboardStats"] = null;
+  view.rerender(profile());
+  expect(screen.queryByRole("tab")).toBeNull();
+  expect(screen.getByText(messages.errors.permissionDenied)).toBeDefined();
 });

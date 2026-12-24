@@ -576,7 +576,7 @@ test("the student home separates open work, missed graded work and reviewed work
     ["Missed", NOW - DAY],
   ]);
   expect(
-    (await s.student.query(api.courseTasks.listMyReviewed)).map(
+    (await s.student.query(api.courseTasks.listMyReviewed, {})).map(
       ({ title, grade, comment, correctedFile }) => ({
         title,
         grade,
@@ -604,13 +604,54 @@ test("the student home separates open work, missed graded work and reviewed work
       correctedFile: true,
     },
   ]);
+  // For the staff: no grade yet, or handed in again after its grade.
+  await add("Graded", {}, { submittedAt: NOW }, { points: 9 });
+  const drafted = await add("Draft saved", {}, { submittedAt: NOW });
+  await s.t.run((ctx) =>
+    ctx.db.insert("courseTaskGrades", {
+      taskId: drafted.taskId,
+      classId: s.classId,
+      studentId: s.users.student,
+      recipientId: drafted.recipientId,
+      version: 1,
+      draft: {
+        points: 7,
+        submissionRevision: 1,
+        updatedAt: NOW,
+        authorId: s.users.teacher,
+      },
+      lastOperationId: "draft",
+      lastOperationBy: s.users.teacher,
+      lastOperationKind: "draft",
+    }),
+  );
+  await add("Not graded work", { grading: undefined }, { submittedAt: NOW });
+  await add("Older quiz", { kind: "quiz", quiz }, { submittedAt: NOW - 9 });
+  const campus = await s.t.run((ctx) => ctx.db.get("campuses", s.campusId));
+  const target = { studentId: s.users.student, orgSlug: campus!.slug };
+  expect(
+    (await s.admin.query(api.courseTasks.listStudentToGrade, target))
+      .map(({ title, quiz }) => [title, quiz] as const)
+      .sort(([first], [second]) => first.localeCompare(second)),
+  ).toEqual([
+    ["Commented", false],
+    ["Corrected", false],
+    ["Older quiz", true],
+    ["Resubmitted after its grade", false],
+    ["Waiting for review", false],
+  ]);
+  expect(
+    await s.student.query(api.courseTasks.listStudentToGrade, target),
+  ).toEqual([]);
   expect(
     await s.outsider.query(api.courseTasks.listMyHomeTasks, {
       classIds: [s.classId],
       now: NOW,
     }),
   ).toEqual({ pending: [], missed: [] });
-  expect(await s.outsider.query(api.courseTasks.listMyReviewed)).toEqual([]);
+  expect(await s.outsider.query(api.courseTasks.listMyReviewed, {})).toEqual(
+    [],
+  );
 });
 
 test("the next class of each course skips cancelled ones", async () => {

@@ -41,6 +41,7 @@ import {
   canViewStudentCourse,
   listViewableStudentClasses,
   resolveStudentDashboardAccess,
+  studentDashboardTargetValidator,
 } from "./model/studentDashboardAccess";
 import { getClassTimeZone } from "./model/timeZone";
 import {
@@ -56,6 +57,7 @@ import {
 import { canManageClass } from "./permissions";
 import { getCurrentUserOrThrow } from "./users";
 import {
+  findTaskGrade,
   gradingConfigurationValidator,
   resolveTaskGrading,
 } from "./model/grading";
@@ -1049,7 +1051,7 @@ const homeTaskFields = {
 
 /** The student home: what can still be handed in, and what closed without it. */
 export const listMyHomeTasks = query({
-  args: { now: v.number(), classIds: v.array(v.id("classes")) },
+  args: pendingArgs,
   returns: v.object({
     pending: v.array(
       v.object({
@@ -1069,8 +1071,8 @@ export const listMyHomeTasks = query({
       }),
     ),
   }),
-  handler: async (ctx, { now, classIds }) => {
-    const items = await listUnsubmitted(ctx, { classIds });
+  handler: async (ctx, { now, ...args }) => {
+    const items = await listUnsubmitted(ctx, args);
     const pending = (await filterOpen(ctx, items, now)).map(
       ({ task, recipient, course, dueAt, timeZone }) => ({
         taskId: task._id,
@@ -1126,7 +1128,7 @@ const REVIEWED_RECIPIENTS_PER_CLASS = 20;
 
 /** The student home: the latest grades, comments and corrected files. */
 export const listMyReviewed = query({
-  args: {},
+  args: studentDashboardTargetValidator.fields,
   returns: v.array(
     v.object({
       ...homeTaskFields,
@@ -1137,8 +1139,8 @@ export const listMyReviewed = query({
       correctedFile: v.boolean(),
     }),
   ),
-  handler: async (ctx) => {
-    const access = await resolveStudentDashboardAccess(ctx, {});
+  handler: async (ctx, args) => {
+    const access = await resolveStudentDashboardAccess(ctx, args);
     if (!access) return [];
     const courses = await listViewableStudentClasses(ctx, access);
     const reviewed = await Promise.all(
@@ -1206,6 +1208,74 @@ export const listMyReviewed = query({
       .filter((item) => item !== null)
       .sort((first, second) => second.reviewedAt - first.reviewedAt)
       .slice(0, HOME_LIST_SIZE);
+  },
+});
+
+// shortcut: looks at each course's 100 newest submissions, index the ungraded
+// ones if a course ever has more activities than that.
+const SUBMISSIONS_PER_CLASS = 100;
+
+/** The student profile: what the student handed in and has no grade yet. */
+export const listStudentToGrade = query({
+  args: { studentId: v.string(), orgSlug: v.string() },
+  returns: v.array(
+    v.object({
+      ...homeTaskFields,
+      submittedAt: v.number(),
+      timeZone: v.string(),
+      quiz: v.boolean(),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const access = await resolveStudentDashboardAccess(ctx, args);
+    // Only for the staff: a prepared grade must not show before its time.
+    if (!access || access.student._id === access.viewer._id) return [];
+    const courses = await listViewableStudentClasses(ctx, access);
+    const toGrade = await Promise.all(
+      courses.map(async (course) => {
+        const [recipients, timeZone] = await Promise.all([
+          ctx.db
+            .query("courseTaskRecipients")
+            .withIndex(
+              "by_studentId_and_classId_and_submittedAt_and_releasedAt",
+              (q) =>
+                q
+                  .eq("studentId", access.student._id)
+                  .eq("classId", course._id)
+                  .gt("submittedAt", 0),
+            )
+            .order("desc")
+            .take(SUBMISSIONS_PER_CLASS),
+          getClassTimeZone(ctx, course),
+        ]);
+        return Promise.all(
+          recipients.map(async (recipient) => {
+            const task = await ctx.db.get("courseTasks", recipient.taskId);
+            if (!task?.grading || task.releasedAt === undefined) return null;
+            const grade = await findTaskGrade(
+              ctx,
+              task._id,
+              recipient.studentId,
+            );
+            const result = grade?.draft ?? grade?.published;
+            if (result?.submissionRevision === recipient.submissionRevision)
+              return null;
+            return {
+              taskId: task._id,
+              classId: course._id,
+              title: task.title,
+              submittedAt: recipient.submittedAt!,
+              timeZone: timeZone ?? "UTC",
+              quiz: task.kind === "quiz",
+            };
+          }),
+        );
+      }),
+    );
+    return toGrade
+      .flat()
+      .filter((item) => item !== null)
+      .sort((first, second) => second.submittedAt - first.submittedAt);
   },
 });
 

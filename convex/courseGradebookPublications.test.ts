@@ -392,7 +392,9 @@ test.each([true, false])(
       published: { points: 0, source: "no_attempt" },
     });
     const result = { grade: 3, scaleMax: 5, decimalPlaces: 2 };
-    expect(await student.query(api.courseGradebookPublications.listMyGrades))
+    expect(
+      await student.query(api.courseGradebookPublications.listMyGrades, {}),
+    )
       // A school without cuts only has the course's final grade.
       .toEqual([
         grouped
@@ -409,7 +411,7 @@ test.each([true, false])(
     expect(
       await f.t
         .withIdentity({ subject: "outsider" })
-        .query(api.courseGradebookPublications.listMyGrades),
+        .query(api.courseGradebookPublications.listMyGrades, {}),
     ).toEqual([]);
     expect(
       await student.query(api.courseGradebookPublications.getMyGrades, f.args),

@@ -25,7 +25,7 @@ export type DayLesson = {
   roomName: string;
   status: "scheduled" | "active" | "completed" | "cancelled";
   isLive: boolean;
-  sessionType: ClassSessionType;
+  sessionType?: ClassSessionType;
 };
 
 /**
@@ -52,4 +52,22 @@ export function planStudentDay(
       upcoming.length === 0 &&
       lessons.some((lesson) => lesson.status !== "cancelled"),
   };
+}
+
+/** When each course meets next: today's classes first, then the later ones. */
+export function nextClassByCourse(
+  lessons: DayLesson[],
+  later: { classId: string; start: number }[],
+  now: number,
+) {
+  const next = new Map(later.map((item) => [item.classId, item.start]));
+  for (const lesson of [...lessons].reverse())
+    if (
+      lesson.classId &&
+      lesson.status !== "cancelled" &&
+      lesson.status !== "completed" &&
+      lesson.end > now
+    )
+      next.set(lesson.classId, lesson.start);
+  return next;
 }

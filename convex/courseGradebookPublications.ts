@@ -32,6 +32,7 @@ import { getStudentGradebookActivities } from "./model/studentGradebook";
 import {
   listViewableStudentClasses,
   resolveStudentDashboardAccess,
+  studentDashboardTargetValidator,
 } from "./model/studentDashboardAccess";
 import { getClassTimeZone } from "./model/timeZone";
 import {
@@ -450,7 +451,7 @@ const homeGrade = v.union(
 
 /** The student home: every published cut and final grade, by course. */
 export const listMyGrades = query({
-  args: {},
+  args: studentDashboardTargetValidator.fields,
   returns: v.array(
     v.object({
       classId: v.id("classes"),
@@ -458,8 +459,8 @@ export const listMyGrades = query({
       final: homeGrade,
     }),
   ),
-  handler: async (ctx) => {
-    const access = await resolveStudentDashboardAccess(ctx, {});
+  handler: async (ctx, args) => {
+    const access = await resolveStudentDashboardAccess(ctx, args);
     if (!access) return [];
     const studentId = access.student._id;
     const readCut = async (course: Doc<"classes">, groupId: string | null) => {

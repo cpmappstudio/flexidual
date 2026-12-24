@@ -1,13 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useFormatter, useTranslations } from "next-intl";
 import {
   ATTENDANCE_STATUSES,
   type AttendanceStatus,
 } from "@/components/attendance/attendance-status";
-import { StudentAttendanceHistory } from "@/components/dashboards/student-attendance-summary";
+import { StudentAttendanceHistory } from "@/components/dashboards/student-attendance-history";
 import { CourseGradebookTable } from "@/components/teaching/classes/course-gradebook-table";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,6 +16,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { AttendanceFollowUp } from "./attendance-follow-up";
 import { CourseName, homeCourseColumn, homeTable } from "./home-section";
 import type { HomeCourse } from "./student-day";
 
@@ -100,12 +101,17 @@ export function AttendanceTab({
   total,
   studentName,
   orgSlug,
+  staff,
 }: {
   courses: HomeCourse[];
   counts: Counts;
   total: number;
   studentName: string;
   orgSlug: string;
+  staff?: Pick<
+    ComponentProps<typeof AttendanceFollowUp>,
+    "studentId" | "pendingVerification" | "isTeacher" | "now"
+  >;
 }) {
   const t = useTranslations("studentHome");
   const historyT = useTranslations("student.attendanceHistory");
@@ -114,9 +120,15 @@ export function AttendanceTab({
   const [history, setHistory] = useState<{
     id: number;
     open: boolean;
+    mode: "verified" | "pending";
     status?: AttendanceStatus;
     classId?: HomeCourse["classId"];
-  }>({ id: 0, open: false });
+  }>({ id: 0, open: false, mode: "verified" });
+  const openHistory = (filters: {
+    mode: "verified" | "pending";
+    status?: AttendanceStatus;
+    classId?: HomeCourse["classId"];
+  }) => setHistory(({ id }) => ({ ...filters, id: id + 1, open: true }));
   const inClassroom = courses.filter((course) => !course.externalType);
 
   const rows: { course?: HomeCourse; counts: Counts }[] = [
@@ -129,95 +141,108 @@ export function AttendanceTab({
 
   return (
     <>
-      {total === 0 ? (
-        <p className="text-muted-foreground">
-          {profileT("noCompletedClassesYet")}
-        </p>
-      ) : (
-        <CourseGradebookTable
-          data={rows}
-          paginate={false}
-          scrollLabel={profileT("classAttendance")}
-          caption={profileT("classAttendance")}
-          className={cn(
-            homeTable,
-            inClassroom.length > 1 &&
-              "[&_tbody_tr:first-child]:bg-primary/5 [&_tbody_tr:first-child]:hover:bg-primary/5",
-          )}
-          columns={[
-            {
-              id: "course",
-              header: t("course"),
-              meta: { className: homeCourseColumn },
-              cell: ({ row: { original: row } }) => (
-                <div className="grid grid-cols-1 items-center gap-x-6 @4xl:grid-cols-2">
-                  {row.course ? (
-                    <CourseName
-                      course={row.course}
-                      href={`/${orgSlug}/classes/${row.course.classId}`}
-                    />
-                  ) : (
-                    <p className="flex min-h-11 items-center text-sm font-bold @2xl:text-base">
-                      {historyT("allCourses")}
-                    </p>
-                  )}
-                  <AttendanceBar counts={row.counts} />
-                </div>
-              ),
-            },
-            ...ATTENDANCE_STATUSES.map(
-              (status): ColumnDef<(typeof rows)[number]> => ({
-                id: status,
-                header: statusT(status),
-                meta: {
-                  className:
-                    "w-13.5 p-0 text-center last:w-15 @2xl:w-24 @2xl:last:w-24 @4xl:w-32 @4xl:last:w-32 [thead_&]:px-0!",
-                },
-                cell: ({ row: { original: row } }) => {
-                  const count = row.counts[status];
-                  return count === 0 ? (
-                    <span className="text-muted-foreground">0</span>
-                  ) : (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      aria-haspopup="dialog"
-                      aria-label={t("countLabel", {
-                        count,
-                        status: statusT(status),
-                        course: row.course?.className ?? historyT("allCourses"),
-                      })}
-                      className={cn(
-                        "h-11 min-w-12 text-base font-bold underline decoration-3 underline-offset-6 hover:bg-primary/10",
-                        COUNT_COLORS[status],
+      <div className="grid items-start gap-9 @3xl:gap-10 @3xl:has-[>aside]:grid-cols-[minmax(0,1fr)_19rem]">
+        <div className="@container min-w-0">
+          {total === 0 && !staff?.pendingVerification ? (
+            <p className="text-muted-foreground">
+              {profileT("noCompletedClassesYet")}
+            </p>
+          ) : (
+            <CourseGradebookTable
+              data={rows}
+              paginate={false}
+              scrollLabel={profileT("classAttendance")}
+              caption={profileT("classAttendance")}
+              className={cn(
+                homeTable,
+                inClassroom.length > 1 &&
+                  "[&_tbody_tr:first-child]:bg-primary/5 [&_tbody_tr:first-child]:hover:bg-primary/5",
+              )}
+              columns={[
+                {
+                  id: "course",
+                  header: t("course"),
+                  meta: { className: homeCourseColumn },
+                  cell: ({ row: { original: row } }) => (
+                    <div className="grid grid-cols-1 items-center gap-x-6 @4xl:grid-cols-2">
+                      {row.course ? (
+                        <CourseName
+                          course={row.course}
+                          href={`/${orgSlug}/classes/${row.course.classId}`}
+                        />
+                      ) : (
+                        <p className="flex min-h-11 items-center text-sm font-bold @2xl:text-base">
+                          {historyT("allCourses")}
+                        </p>
                       )}
-                      onClick={() =>
-                        setHistory(({ id }) => ({
-                          id: id + 1,
-                          open: true,
-                          status,
-                          classId: row.course?.classId,
-                        }))
-                      }
-                    >
-                      {count}
-                    </Button>
-                  );
+                      <AttendanceBar counts={row.counts} />
+                    </div>
+                  ),
                 },
-              }),
-            ),
-          ]}
-        />
-      )}
+                ...ATTENDANCE_STATUSES.map(
+                  (status): ColumnDef<(typeof rows)[number]> => ({
+                    id: status,
+                    header: statusT(status),
+                    meta: {
+                      className:
+                        "w-13.5 p-0 text-center last:w-15 @2xl:w-24 @2xl:last:w-24 @4xl:w-32 @4xl:last:w-32 [thead_&]:px-0!",
+                    },
+                    cell: ({ row: { original: row } }) => {
+                      const count = row.counts[status];
+                      return count === 0 ? (
+                        <span className="text-muted-foreground">0</span>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          aria-haspopup="dialog"
+                          aria-label={t("countLabel", {
+                            count,
+                            status: statusT(status),
+                            course:
+                              row.course?.className ?? historyT("allCourses"),
+                          })}
+                          className={cn(
+                            "h-11 min-w-12 text-base font-bold underline decoration-3 underline-offset-6 hover:bg-primary/10",
+                            COUNT_COLORS[status],
+                          )}
+                          onClick={() =>
+                            openHistory({
+                              mode: "verified",
+                              status,
+                              classId: row.course?.classId,
+                            })
+                          }
+                        >
+                          {count}
+                        </Button>
+                      );
+                    },
+                  }),
+                ),
+              ]}
+            />
+          )}
+        </div>
+        {staff && (
+          <AttendanceFollowUp
+            {...staff}
+            courses={courses}
+            orgSlug={orgSlug}
+            onOpenHistory={openHistory}
+          />
+        )}
+      </div>
       <StudentAttendanceHistory
         key={history.id}
         open={history.open}
         onOpenChange={(open) => setHistory((current) => ({ ...current, open }))}
-        mode="verified"
+        mode={history.mode}
         initialFilter={history.status}
         initialClassId={history.classId}
-        showRecordings={false}
+        showRecordings={staff !== undefined}
         courses={inClassroom}
+        studentId={staff?.studentId}
         studentName={studentName}
         orgSlug={orgSlug}
       />

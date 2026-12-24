@@ -59,6 +59,7 @@ import schema from "./schema";
 
 const dashboardScheduleValidator = v.object({
   scheduleId: v.id("classSchedule"),
+  classId: v.id("classes"),
   title: v.string(),
   description: v.optional(v.string()),
   className: v.string(),
@@ -90,6 +91,7 @@ function toDashboardSchedule(
 ) {
   return {
     scheduleId: schedule._id,
+    classId: course._id,
     title: schedule.title || course.name,
     ...(schedule.description !== undefined
       ? { description: schedule.description }
@@ -163,24 +165,18 @@ export const getStudentDashboardSchedule = query({
               ),
             ].map((schedule) => [schedule._id, schedule]),
           ).values(),
-        ]
-          .filter(
-            (schedule) =>
-              schedule.status !== "completed" &&
-              schedule.status !== "cancelled",
-          )
-          .map((schedule) =>
-            toDashboardSchedule(schedule, course, curriculum, timeZone),
-          );
+        ].map((schedule) =>
+          toDashboardSchedule(schedule, course, curriculum, timeZone),
+        );
       }),
     );
     return events.flat().sort((a, b) => a.start - b.start);
   },
 });
 
-/** The first class of each of my courses from a moment on. */
+/** The first class of each course of a student from a moment on. */
 export const listMyNextClasses = query({
-  args: { from: v.number() },
+  args: { ...studentDashboardTargetValidator.fields, from: v.number() },
   returns: v.array(
     v.object({
       classId: v.id("classes"),
@@ -188,8 +184,8 @@ export const listMyNextClasses = query({
       timeZone: v.string(),
     }),
   ),
-  handler: async (ctx, { from }) => {
-    const access = await resolveStudentDashboardAccess(ctx, {});
+  handler: async (ctx, { from, ...target }) => {
+    const access = await resolveStudentDashboardAccess(ctx, target);
     if (!access) return [];
     const courses = await listViewableStudentClasses(ctx, access);
     const next = await Promise.all(
@@ -952,6 +948,74 @@ export const listStudentPendingAttendance = query({
         }),
       ),
     };
+  },
+});
+
+const LATEST_ABSENCES = 3;
+// shortcut: orders the 100 absences confirmed last, index them by class date if
+// a student ever has more in their active courses.
+const ABSENCES_READ = 100;
+
+/** The student profile: the latest absences, with their reason if excused. */
+export const listStudentAbsences = query({
+  args: studentDashboardTargetValidator.fields,
+  returns: v.array(
+    v.object({
+      scheduleId: v.id("classSchedule"),
+      classId: v.id("classes"),
+      start: v.number(),
+      timeZone: v.string(),
+      status: v.union(v.literal("absent"), v.literal("excused")),
+      excuseReason: v.optional(v.string()),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const access = await resolveStudentDashboardAccess(ctx, args);
+    if (!access) return [];
+    const courses = new Map(
+      (await listViewableStudentClasses(ctx, access)).map((course) => [
+        course._id,
+        course,
+      ]),
+    );
+    const absences = await Promise.all(
+      (["absent", "excused"] as const).map(async (status) => {
+        const records = await ctx.db
+          .query("studentAttendanceRecords")
+          .withIndex("by_student_and_status_and_confirmed_at", (q) =>
+            q.eq("studentId", access.student._id).eq("status", status),
+          )
+          .order("desc")
+          .take(ABSENCES_READ);
+        return Promise.all(
+          records.map(async (record) => {
+            const schedule = await ctx.db.get(
+              "classSchedule",
+              record.scheduleId,
+            );
+            const course = schedule && courses.get(schedule.classId);
+            return course && isVerifiedStandardSession(schedule)
+              ? { record, status, schedule, course }
+              : null;
+          }),
+        );
+      }),
+    );
+    return Promise.all(
+      absences
+        .flat()
+        .filter((item) => item !== null)
+        .sort((a, b) => b.schedule.scheduledStart - a.schedule.scheduledStart)
+        .slice(0, LATEST_ABSENCES)
+        .map(async ({ record, status, schedule, course }) => ({
+          scheduleId: schedule._id,
+          classId: course._id,
+          start: schedule.scheduledStart,
+          timeZone: (await getClassTimeZone(ctx, course)) ?? "UTC",
+          status,
+          excuseReason: record.excuseReason,
+        })),
+    );
   },
 });
 
