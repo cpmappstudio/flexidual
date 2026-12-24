@@ -6,7 +6,7 @@ import { ConvexError, v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
 import { mutation, internalMutation } from "./functions";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { getCurrentUserOrThrow } from "./users";
 import { requireTaskManager } from "./model/courseTaskAccess";
 import { isActiveStudentEnrolled } from "./model/enrollments";
@@ -29,6 +29,10 @@ import {
   finalContribution,
 } from "./model/gradebookFinalFields";
 import { getStudentGradebookActivities } from "./model/studentGradebook";
+import {
+  listViewableStudentClasses,
+  resolveStudentDashboardAccess,
+} from "./model/studentDashboardAccess";
 import { getClassTimeZone } from "./model/timeZone";
 import {
   getPublicationContext,
@@ -291,6 +295,24 @@ export const publish = mutation({
   },
 });
 
+async function getStudentFinal(
+  ctx: QueryCtx,
+  classId: Id<"classes">,
+  studentId: Id<"users">,
+) {
+  const final = await latestPublishedFinal(ctx, classId);
+  if (!final) return null;
+  const result = await ctx.db
+    .query("courseGradebookFinalResults")
+    .withIndex("by_finalId_and_studentId", (q) =>
+      q.eq("finalId", final._id).eq("studentId", studentId),
+    )
+    .unique();
+  return result?.total
+    ? { ...final, total: result.total, contributions: result.contributions }
+    : null;
+}
+
 export const getMyGrades = query({
   args: {
     classId: v.id("classes"),
@@ -349,15 +371,7 @@ export const getMyGrades = query({
       null;
     const published = await latestPublished(ctx, classId, groupId);
     const result = await getStudentCutResult(ctx, published, user._id);
-    const final = await latestPublishedFinal(ctx, classId);
-    const finalResult = final
-      ? await ctx.db
-          .query("courseGradebookFinalResults")
-          .withIndex("by_finalId_and_studentId", (q) =>
-            q.eq("finalId", final._id).eq("studentId", user._id),
-          )
-          .unique()
-      : null;
+    const final = await getStudentFinal(ctx, classId, user._id);
     const live = result
       ? {
           activities: [],
@@ -380,25 +394,24 @@ export const getMyGrades = query({
         (await getClassTimeZone(ctx, course)) ??
         "UTC",
       ...live,
-      final:
-        final && finalResult?.total
-          ? {
-              publishedAt: final.publishedAt!,
-              total: finalResult.total,
-              scaleMax: final.context.policy.scaleMax,
-              decimalPlaces: final.context.policy.decimalPlaces,
-              cuts: finalResult.contributions.map((cut) => {
-                const group = final.context.periodGroups?.groups.find(
-                  (group) => group.id === cut.groupId,
-                );
-                return {
-                  ...cut,
-                  name: group?.name ?? final.context.periodName ?? course.name,
-                  weightBps: group?.weightBps ?? 10000,
-                };
-              }),
-            }
-          : null,
+      final: final
+        ? {
+            publishedAt: final.publishedAt!,
+            total: final.total,
+            scaleMax: final.context.policy.scaleMax,
+            decimalPlaces: final.context.policy.decimalPlaces,
+            cuts: final.contributions.map((cut) => {
+              const group = final.context.periodGroups?.groups.find(
+                (group) => group.id === cut.groupId,
+              );
+              return {
+                ...cut,
+                name: group?.name ?? final.context.periodName ?? course.name,
+                weightBps: group?.weightBps ?? 10000,
+              };
+            }),
+          }
+        : null,
       publication:
         published && result
           ? {
@@ -423,6 +436,66 @@ export const getMyGrades = query({
             }
           : null,
     };
+  },
+});
+
+const homeGrade = v.union(
+  v.null(),
+  v.object({
+    grade: v.number(),
+    scaleMax: v.number(),
+    decimalPlaces: v.number(),
+  }),
+);
+
+/** The student home: every published cut and final grade, by course. */
+export const listMyGrades = query({
+  args: {},
+  returns: v.array(
+    v.object({
+      classId: v.id("classes"),
+      cuts: v.array(v.object({ name: v.string(), result: homeGrade })),
+      final: homeGrade,
+    }),
+  ),
+  handler: async (ctx) => {
+    const access = await resolveStudentDashboardAccess(ctx, {});
+    if (!access) return [];
+    const studentId = access.student._id;
+    const readCut = async (course: Doc<"classes">, groupId: string | null) => {
+      const published = await latestPublished(ctx, course._id, groupId);
+      const result = await getStudentCutResult(ctx, published, studentId);
+      if (!published || !result || result.total.grade === null) return null;
+      const { scaleMax, decimalPlaces } = published.context.policy;
+      return { grade: result.total.grade, scaleMax, decimalPlaces };
+    };
+    return Promise.all(
+      (await listViewableStudentClasses(ctx, access)).map(async (course) => {
+        const groups = (await getCoursePeriodGroups(ctx, course))?.groups ?? [];
+        const [cuts, whole, final] = await Promise.all([
+          Promise.all(
+            groups.map(async ({ id, name }) => ({
+              name,
+              result: await readCut(course, id),
+            })),
+          ),
+          // Without cuts, the whole period's grade is the course's final one.
+          groups.length ? null : readCut(course, null),
+          getStudentFinal(ctx, course._id, studentId),
+        ]);
+        return {
+          classId: course._id,
+          cuts,
+          final:
+            whole ??
+            (final && {
+              grade: final.total.grade,
+              scaleMax: final.context.policy.scaleMax,
+              decimalPlaces: final.context.policy.decimalPlaces,
+            }),
+        };
+      }),
+    );
   },
 });
 

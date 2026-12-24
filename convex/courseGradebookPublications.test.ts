@@ -391,6 +391,26 @@ test.each([true, false])(
     expect(await read()).toMatchObject({
       published: { points: 0, source: "no_attempt" },
     });
+    const result = { grade: 3, scaleMax: 5, decimalPlaces: 2 };
+    expect(await student.query(api.courseGradebookPublications.listMyGrades))
+      // A school without cuts only has the course's final grade.
+      .toEqual([
+        grouped
+          ? {
+              classId: f.classId,
+              cuts: [
+                { name: "First", result },
+                { name: "Second", result: null },
+              ],
+              final: null,
+            }
+          : { classId: f.classId, cuts: [], final: result },
+      ]);
+    expect(
+      await f.t
+        .withIdentity({ subject: "outsider" })
+        .query(api.courseGradebookPublications.listMyGrades),
+    ).toEqual([]);
     expect(
       await student.query(api.courseGradebookPublications.getMyGrades, f.args),
     ).toMatchObject({ publication: { total: { grade: 3 } } });

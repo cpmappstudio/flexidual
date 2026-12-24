@@ -138,6 +138,7 @@ test("reports preserve zero, partial and unknown progress without exposing stora
     "lastProgressAt",
     "name",
     "percentage",
+    "scheduleId",
     "scheduledStart",
     "videoId",
   ]);

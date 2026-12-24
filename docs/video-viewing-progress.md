@@ -9,6 +9,7 @@ siguen separados.
 El perfil del estudiante muestra un botón de vídeo solo en los cursos que el usuario
 puede consultar. La capacidad se resuelve en la consulta existente del perfil,
 reutilizando los permisos de curso, sin una suscripción adicional por tarjeta.
+El estudiante ve el mismo progreso en su inicio, dentro de "Grabaciones" de cada curso.
 Abre un informe de pregrabaciones publicadas con fecha de sesión, porcentaje visto y
 último avance guardado. Esa fecha cambia solo al guardar cobertura nueva, no al
 reproducir de nuevo un tramo ya visto. Reutiliza la tabla existente y la presentación de porcentaje

@@ -51,7 +51,7 @@ import {
   EmptyGradeValue,
 } from "./course-gradebook-table";
 
-const gradebookContrast =
+export const gradebookContrast =
   "[--muted-foreground:color-mix(in_oklab,var(--foreground)_82%,var(--card))]";
 
 type Grades = FunctionReturnType<

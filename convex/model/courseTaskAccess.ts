@@ -107,6 +107,22 @@ export async function canSubmitCourseTask(
   );
 }
 
+/** When an activity stops accepting this student's work, if that is set. */
+export async function getTaskClosedAt(
+  ctx: QueryCtx,
+  course: Doc<"classes">,
+  task: Doc<"courseTasks">,
+  recipient: Pick<Doc<"courseTaskRecipients">, "quizAccess">,
+) {
+  const { dueAt } = quizTaskForRecipient(task, recipient);
+  const ends = [
+    task.manuallyClosedAt,
+    task.kind === "quiz" || !task.allowLateSubmissions ? dueAt : undefined,
+    await getCourseEndAt(ctx, course),
+  ].filter((at) => at !== undefined);
+  return ends.length ? Math.min(...ends) : undefined;
+}
+
 export async function getCourseTaskAccess(
   ctx: QueryCtx | MutationCtx,
   task: Doc<"courseTasks">,

@@ -1,4 +1,5 @@
 import { isCourseTeacher } from "./model/courseAssignments";
+import { MAX_TASK_SUBMISSION_FILES } from "../lib/course-task-files";
 import {
   MAX_QUIZ_QUESTIONS,
   quizTaskForRecipient,
@@ -9,12 +10,13 @@ import {
 } from "convex/server";
 import { ConvexError, v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
 import {
   canSubmitCourseTask,
   getCourseTaskAccess,
+  getTaskClosedAt,
   requireOpenCourse,
   requireTaskManager,
 } from "./model/courseTaskAccess";
@@ -37,6 +39,7 @@ import {
 import { isStudentEnrolled } from "./model/enrollments";
 import {
   canViewStudentCourse,
+  listViewableStudentClasses,
   resolveStudentDashboardAccess,
 } from "./model/studentDashboardAccess";
 import { getClassTimeZone } from "./model/timeZone";
@@ -56,6 +59,7 @@ import {
   gradingConfigurationValidator,
   resolveTaskGrading,
 } from "./model/grading";
+import { getPublishedTaskGrade } from "./model/gradebookCutState";
 import {
   gradingCategoryValidator,
   resolveTaskGradingCategory,
@@ -865,13 +869,152 @@ export const getStatus = query({
   },
 });
 
+const pendingArgs = {
+  now: v.number(),
+  classIds: v.array(v.id("classes")),
+  studentId: v.optional(v.string()),
+  orgSlug: v.optional(v.string()),
+};
+
+/** Activities a student has not handed in, in the courses the viewer may see. */
+async function listUnsubmitted(
+  ctx: QueryCtx,
+  {
+    classIds,
+    studentId,
+    orgSlug,
+  }: { classIds: Id<"classes">[]; studentId?: string; orgSlug?: string },
+) {
+  if (classIds.length === 0) return [];
+  if (classIds.length > 100) throw new ConvexError("TOO_MANY_CLASSES");
+  const access = studentId
+    ? await resolveStudentDashboardAccess(ctx, { studentId, orgSlug })
+    : null;
+  const targetStudentId = studentId
+    ? access?.student._id
+    : (await getCurrentUserOrThrow(ctx))._id;
+  if (!targetStudentId) return [];
+  const allowedClassIds = new Set(classIds);
+  const recipientGroups = await Promise.all(
+    [...allowedClassIds].map((classId) =>
+      ctx.db
+        .query("courseTaskRecipients")
+        .withIndex(
+          "by_studentId_and_classId_and_submittedAt_and_releasedAt",
+          (q) =>
+            q
+              .eq("studentId", targetStudentId)
+              .eq("classId", classId)
+              .eq("submittedAt", undefined),
+        )
+        .order("desc")
+        .take(PENDING_RECIPIENTS_PER_CLASS_LIMIT),
+    ),
+  );
+  const legacyRecipients = await ctx.db
+    .query("courseTaskRecipients")
+    .withIndex("by_studentId_and_classId_and_releasedAt", (q) =>
+      q.eq("studentId", targetStudentId).eq("classId", undefined),
+    )
+    .order("desc")
+    .take(PENDING_RECIPIENTS_PER_CLASS_LIMIT);
+  const exceptions = await Promise.all(
+    [...allowedClassIds].map((classId) =>
+      ctx.db
+        .query("courseTaskRecipients")
+        .withIndex(
+          "by_studentId_and_classId_and_quizAccess_state_and_submittedAt",
+          (q) =>
+            q
+              .eq("studentId", targetStudentId)
+              .eq("classId", classId)
+              .eq("quizAccess.state", "open")
+              .eq("submittedAt", undefined),
+        )
+        .take(PENDING_RECIPIENTS_PER_CLASS_LIMIT),
+    ),
+  );
+  const recipients = [
+    ...new Map(
+      [
+        ...recipientGroups.flat(),
+        ...exceptions.flat(),
+        ...legacyRecipients.filter(
+          (recipient) => recipient.submittedAt === undefined,
+        ),
+      ].map((recipient) => [recipient.taskId, recipient]),
+    ).values(),
+  ];
+  const recipientByTask = new Map(
+    recipients.map((recipient) => [recipient.taskId, recipient]),
+  );
+  const tasks = await Promise.all(
+    recipients.map((recipient) => ctx.db.get("courseTasks", recipient.taskId)),
+  );
+  const relevantTasks = tasks.filter(
+    (task): task is Doc<"courseTasks"> =>
+      task !== null && allowedClassIds.has(task.classId),
+  );
+  const courses = await Promise.all(
+    [...new Set(relevantTasks.map((task) => task.classId))].map((id) =>
+      ctx.db.get("classes", id),
+    ),
+  );
+  const accessibleCourses = new Map(
+    (
+      await Promise.all(
+        courses.map(async (course) => {
+          if (
+            !course ||
+            (access && !canViewStudentCourse(access, course)) ||
+            !(await isStudentEnrolled(ctx, course, targetStudentId))
+          )
+            return null;
+          return {
+            course,
+            timeZone: (await getClassTimeZone(ctx, course)) ?? "UTC",
+          };
+        }),
+      )
+    )
+      .filter((item) => item !== null)
+      .map((item) => [item.course._id, item] as const),
+  );
+  return relevantTasks.flatMap((task) => {
+    const entry = accessibleCourses.get(task.classId);
+    return entry
+      ? [{ task, recipient: recipientByTask.get(task._id)!, ...entry }]
+      : [];
+  });
+}
+
+type UnsubmittedTask = Awaited<ReturnType<typeof listUnsubmitted>>[number];
+
+async function filterOpen(
+  ctx: QueryCtx,
+  items: UnsubmittedTask[],
+  now: number,
+) {
+  const open = await Promise.all(
+    items.map(({ course, task, recipient }) =>
+      canSubmitCourseTask(ctx, course, task, now, recipient),
+    ),
+  );
+  return items
+    .filter((_, index) => open[index])
+    .map((item) => ({
+      ...item,
+      dueAt: quizTaskForRecipient(item.task, item.recipient).dueAt,
+    }))
+    .sort(
+      (first, second) =>
+        (first.dueAt ?? Infinity) - (second.dueAt ?? Infinity) ||
+        first.task.title.localeCompare(second.task.title),
+    );
+}
+
 export const listMyPending = query({
-  args: {
-    now: v.number(),
-    classIds: v.array(v.id("classes")),
-    studentId: v.optional(v.string()),
-    orgSlug: v.optional(v.string()),
-  },
+  args: pendingArgs,
   returns: v.array(
     v.object({
       taskId: v.id("courseTasks"),
@@ -883,131 +1026,186 @@ export const listMyPending = query({
       timeZone: v.string(),
     }),
   ),
-  handler: async (ctx, { now, classIds, studentId, orgSlug }) => {
-    if (classIds.length === 0) return [];
-    if (classIds.length > 100) throw new ConvexError("TOO_MANY_CLASSES");
-    const access = studentId
-      ? await resolveStudentDashboardAccess(ctx, { studentId, orgSlug })
-      : null;
-    const targetStudentId = studentId
-      ? access?.student._id
-      : (await getCurrentUserOrThrow(ctx))._id;
-    if (!targetStudentId) return [];
-    const allowedClassIds = new Set(classIds);
-    const recipientGroups = await Promise.all(
-      [...allowedClassIds].map((classId) =>
-        ctx.db
-          .query("courseTaskRecipients")
-          .withIndex(
-            "by_studentId_and_classId_and_submittedAt_and_releasedAt",
-            (q) =>
-              q
-                .eq("studentId", targetStudentId)
-                .eq("classId", classId)
-                .eq("submittedAt", undefined),
-          )
-          .order("desc")
-          .take(PENDING_RECIPIENTS_PER_CLASS_LIMIT),
-      ),
-    );
-    const legacyRecipients = await ctx.db
-      .query("courseTaskRecipients")
-      .withIndex("by_studentId_and_classId_and_releasedAt", (q) =>
-        q.eq("studentId", targetStudentId).eq("classId", undefined),
-      )
-      .order("desc")
-      .take(PENDING_RECIPIENTS_PER_CLASS_LIMIT);
-    const exceptions = await Promise.all(
-      [...allowedClassIds].map((classId) =>
-        ctx.db
-          .query("courseTaskRecipients")
-          .withIndex(
-            "by_studentId_and_classId_and_quizAccess_state_and_submittedAt",
-            (q) =>
-              q
-                .eq("studentId", targetStudentId)
-                .eq("classId", classId)
-                .eq("quizAccess.state", "open")
-                .eq("submittedAt", undefined),
-          )
-          .take(PENDING_RECIPIENTS_PER_CLASS_LIMIT),
-      ),
-    );
-    const recipients = [
-      ...new Map(
-        [
-          ...recipientGroups.flat(),
-          ...exceptions.flat(),
-          ...legacyRecipients.filter(
-            (recipient) => recipient.submittedAt === undefined,
-          ),
-        ].map((recipient) => [recipient.taskId, recipient]),
-      ).values(),
-    ];
-    const recipientByTask = new Map(
-      recipients.map((recipient) => [recipient.taskId, recipient]),
-    );
-    const tasks = await Promise.all(
-      recipients.map((recipient) =>
-        ctx.db.get("courseTasks", recipient.taskId),
-      ),
-    );
-    const relevantTasks = tasks.filter(
-      (task): task is Doc<"courseTasks"> =>
-        task !== null && allowedClassIds.has(task.classId),
-    );
-    const courses = await Promise.all(
-      [...new Set(relevantTasks.map((task) => task.classId))].map((id) =>
-        ctx.db.get("classes", id),
-      ),
-    );
-    const accessibleCourses = new Map(
-      (
-        await Promise.all(
-          courses.map(async (course) => {
-            if (
-              !course ||
-              (access && !canViewStudentCourse(access, course)) ||
-              !(await isStudentEnrolled(ctx, course, targetStudentId))
-            )
-              return null;
-            return {
-              course,
-              timeZone: (await getClassTimeZone(ctx, course)) ?? "UTC",
-            };
-          }),
-        )
-      )
-        .filter((item) => item !== null)
-        .map((item) => [item.course._id, item] as const),
-    );
-    const pending = await Promise.all(
-      relevantTasks.map(async (task) => {
-        const recipient = recipientByTask.get(task._id)!;
-        const entry = accessibleCourses.get(task.classId);
-        if (
-          !entry ||
-          !(await canSubmitCourseTask(ctx, entry.course, task, now, recipient))
-        )
-          return null;
-        return {
-          taskId: task._id,
-          classId: entry.course._id,
-          className: entry.course.name,
-          title: task.title,
-          description: task.description,
-          dueAt: quizTaskForRecipient(task, recipient).dueAt,
-          timeZone: entry.timeZone,
-        };
+  handler: async (ctx, { now, ...args }) =>
+    (await filterOpen(ctx, await listUnsubmitted(ctx, args), now)).map(
+      ({ task, course, dueAt, timeZone }) => ({
+        taskId: task._id,
+        classId: course._id,
+        className: course.name,
+        title: task.title,
+        description: task.description,
+        dueAt,
+        timeZone,
+      }),
+    ),
+});
+
+const HOME_LIST_SIZE = 3;
+const homeTaskFields = {
+  taskId: v.id("courseTasks"),
+  classId: v.id("classes"),
+  title: v.string(),
+};
+
+/** The student home: what can still be handed in, and what closed without it. */
+export const listMyHomeTasks = query({
+  args: { now: v.number(), classIds: v.array(v.id("classes")) },
+  returns: v.object({
+    pending: v.array(
+      v.object({
+        ...homeTaskFields,
+        dueAt: v.optional(v.number()),
+        timeZone: v.string(),
+        quiz: v.boolean(),
+        quizEndsAt: v.optional(v.number()),
+        individualAccess: v.boolean(),
+      }),
+    ),
+    missed: v.array(
+      v.object({
+        ...homeTaskFields,
+        closedAt: v.number(),
+        timeZone: v.string(),
+      }),
+    ),
+  }),
+  handler: async (ctx, { now, classIds }) => {
+    const items = await listUnsubmitted(ctx, { classIds });
+    const pending = (await filterOpen(ctx, items, now)).map(
+      ({ task, recipient, course, dueAt, timeZone }) => ({
+        taskId: task._id,
+        classId: course._id,
+        title: task.title,
+        dueAt,
+        timeZone,
+        quiz: task.kind === "quiz",
+        quizEndsAt:
+          recipient.quizAttempt &&
+          Math.min(recipient.quizAttempt.timeLimitAt, dueAt ?? Infinity),
+        individualAccess: recipient.quizAccess !== undefined,
       }),
     );
-    return pending
+    // Only graded activities count as missed: the others change no grade.
+    const closed = await Promise.all(
+      items
+        .filter(({ task }) => task.grading)
+        .map(async (item) => ({
+          ...item,
+          closedAt: await getTaskClosedAt(
+            ctx,
+            item.course,
+            item.task,
+            item.recipient,
+          ),
+        })),
+    );
+    const missed = [];
+    for (const item of closed
+      .filter(({ closedAt }) => closedAt !== undefined && closedAt <= now)
+      .sort((first, second) => second.closedAt! - first.closedAt!)) {
+      if (missed.length === HOME_LIST_SIZE) break;
+      const { task, recipient, course, timeZone } = item;
+      // Work graded without a submission shows among the reviewed ones.
+      const published = await getPublishedTaskGrade(ctx, task, recipient);
+      if (published && published.source !== "no_attempt") continue;
+      missed.push({
+        taskId: task._id,
+        classId: course._id,
+        title: task.title,
+        closedAt: item.closedAt!,
+        timeZone,
+      });
+    }
+    return { pending, missed };
+  },
+});
+
+// shortcut: looks at each course's 20 newest activities, index reviews by date
+// if students stop finding late reviews of older work here.
+const REVIEWED_RECIPIENTS_PER_CLASS = 20;
+
+/** The student home: the latest grades, comments and corrected files. */
+export const listMyReviewed = query({
+  args: {},
+  returns: v.array(
+    v.object({
+      ...homeTaskFields,
+      reviewedAt: v.number(),
+      timeZone: v.string(),
+      grade: v.optional(v.object({ points: v.number(), max: v.number() })),
+      comment: v.optional(v.string()),
+      correctedFile: v.boolean(),
+    }),
+  ),
+  handler: async (ctx) => {
+    const access = await resolveStudentDashboardAccess(ctx, {});
+    if (!access) return [];
+    const courses = await listViewableStudentClasses(ctx, access);
+    const reviewed = await Promise.all(
+      courses.map(async (course) => {
+        const [recipients, timeZone] = await Promise.all([
+          ctx.db
+            .query("courseTaskRecipients")
+            .withIndex("by_studentId_and_classId_and_releasedAt", (q) =>
+              q.eq("studentId", access.student._id).eq("classId", course._id),
+            )
+            .order("desc")
+            .take(REVIEWED_RECIPIENTS_PER_CLASS),
+          getClassTimeZone(ctx, course),
+        ]);
+        return Promise.all(
+          recipients.map(async (recipient) => {
+            const task = await ctx.db.get("courseTasks", recipient.taskId);
+            if (!task || task.releasedAt === undefined) return null;
+            const [published, files] = await Promise.all([
+              getPublishedTaskGrade(ctx, task, recipient),
+              recipient.submittedAt === undefined || task.kind === "quiz"
+                ? []
+                : ctx.db
+                    .query("courseTaskFiles")
+                    .withIndex("by_recipientId_and_state", (q) =>
+                      q.eq("recipientId", recipient._id).eq("state", "active"),
+                    )
+                    .take(MAX_TASK_SUBMISSION_FILES),
+            ]);
+            const grade = published?.source === "no_attempt" ? null : published;
+            const correctedAt = Math.max(
+              0,
+              ...files.map((file) => file.lastCorrection?.updatedAt ?? 0),
+            );
+            const reviewedAt = Math.max(
+              correctedAt,
+              grade?.updatedAt ?? 0,
+              recipient.feedback?.updatedAt ?? 0,
+            );
+            if (!reviewedAt) return null;
+            return {
+              taskId: task._id,
+              classId: course._id,
+              title: task.title,
+              reviewedAt,
+              timeZone: timeZone ?? "UTC",
+              grade: grade
+                ? {
+                    points: grade.institutionalPoints ?? grade.points,
+                    max:
+                      grade.institutionalPoints === undefined
+                        ? task.grading!.maxPoints
+                        : task.grading!.scaleMax,
+                  }
+                : undefined,
+              comment: recipient.feedback?.text ?? grade?.comment,
+              correctedFile: correctedAt > 0,
+            };
+          }),
+        );
+      }),
+    );
+    return reviewed
+      .flat()
       .filter((item) => item !== null)
-      .sort(
-        (first, second) =>
-          (first.dueAt ?? Infinity) - (second.dueAt ?? Infinity) ||
-          first.title.localeCompare(second.title),
-      );
+      .sort((first, second) => second.reviewedAt - first.reviewedAt)
+      .slice(0, HOME_LIST_SIZE);
   },
 });
 

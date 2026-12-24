@@ -131,6 +131,7 @@ function AttendanceHistoryRow({
   item,
   isEditing,
   isLoadingRecording,
+  showRecordings,
   studentName,
   orgSlug,
   onToggleEditor,
@@ -139,6 +140,7 @@ function AttendanceHistoryRow({
   item: AttendanceHistoryItem;
   isEditing: boolean;
   isLoadingRecording: boolean;
+  showRecordings: boolean;
   studentName: string;
   orgSlug: string;
   onToggleEditor: () => void;
@@ -147,12 +149,13 @@ function AttendanceHistoryRow({
   const t = useTranslations("student.attendanceHistory");
   const attendanceT = useTranslations("attendance.status");
   const sessionT = useTranslations("sessionRecord");
-  const { lessonPreview, hasMoreLessons, recordingCount } = item.contentSummary;
+  const { lessonPreview, hasMoreLessons } = item.contentSummary;
+  const hasRecording = showRecordings && item.contentSummary.recordingCount > 0;
   const showLessonPreview =
     lessonPreview &&
     lessonPreview.title.trim().toLocaleLowerCase() !==
       item.sessionTitle?.trim().toLocaleLowerCase();
-  const showSupplementaryContent = showLessonPreview || recordingCount > 0;
+  const showSupplementaryContent = showLessonPreview || hasRecording;
 
   return (
     <article className="w-full min-w-0 max-w-full overflow-hidden rounded-2xl border bg-card p-4 shadow-sm">
@@ -245,7 +248,7 @@ function AttendanceHistoryRow({
               )}
             </div>
           )}
-          {recordingCount > 0 && (
+          {hasRecording && (
             <Button
               type="button"
               size="sm"
@@ -354,38 +357,44 @@ function EmptyHistory({ mode }: { mode: HistoryMode }) {
   );
 }
 
-export function StudentAttendanceSummary({
-  counts,
-  verifiedSessions,
-  pendingVerification,
+/**
+ * The classes behind the attendance counts. A new `key` starts it again from
+ * its initial filters.
+ */
+export function StudentAttendanceHistory({
+  open,
+  onOpenChange,
+  mode,
+  initialFilter = "all",
+  initialClassId,
   pendingSessions = [],
   loadPendingOnDemand = false,
-  courses = [],
+  showRecordings = true,
+  courses,
   studentId,
   studentName,
   orgSlug,
-  hasProfileAction = false,
-  compact = false,
 }: {
-  counts: AttendanceCounts;
-  verifiedSessions: number;
-  pendingVerification: number;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  mode: HistoryMode;
+  initialFilter?: AttendanceFilter;
+  initialClassId?: Id<"classes">;
   pendingSessions?: PendingAttendanceSession[];
   loadPendingOnDemand?: boolean;
-  courses?: CourseOption[];
+  showRecordings?: boolean;
+  courses: CourseOption[];
   studentId?: string;
   studentName: string;
   orgSlug: string;
-  hasProfileAction?: boolean;
-  compact?: boolean;
 }) {
   const t = useTranslations();
   const historyT = useTranslations("student.attendanceHistory");
   const attendanceT = useTranslations("attendance.status");
-  const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState<HistoryMode>("verified");
-  const [filter, setFilter] = useState<AttendanceFilter>("all");
-  const [courseFilter, setCourseFilter] = useState(ALL_COURSES);
+  const [filter, setFilter] = useState(initialFilter);
+  const [courseFilter, setCourseFilter] = useState<string>(
+    initialClassId ?? ALL_COURSES,
+  );
   const [targetCount, setTargetCount] = useState(INITIAL_HISTORY_SIZE);
   const [editingScheduleId, setEditingScheduleId] =
     useState<Id<"classSchedule">>();
@@ -496,24 +505,8 @@ export function StudentAttendanceSummary({
     setRecordingScheduleId(undefined);
   };
 
-  const openHistory = (nextFilter: AttendanceFilter) => {
-    setMode("verified");
-    setFilter(nextFilter);
-    setCourseFilter(ALL_COURSES);
-    resetHistory();
-    setOpen(true);
-  };
-
-  const openPendingHistory = () => {
-    setMode("pending");
-    setFilter("all");
-    setCourseFilter(ALL_COURSES);
-    resetHistory();
-    setOpen(true);
-  };
-
   const closeHistory = () => {
-    setOpen(false);
+    onOpenChange(false);
     resetHistory();
   };
 
@@ -543,6 +536,211 @@ export function StudentAttendanceSummary({
     (mode === "verified" || loadPendingOnDemand);
   const hasItems =
     mode === "pending" ? visiblePendingSessions.length > 0 : results.length > 0;
+
+  return (
+    <>
+      <StudentHistorySurface
+        open={surfaceOpen}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && !recordingOpen) closeHistory();
+        }}
+        title={historyT(mode === "pending" ? "pendingTitle" : "title")}
+        description={historyT(
+          mode === "pending" ? "pendingDialogDescription" : "description",
+          { student: studentName },
+        )}
+      >
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="shrink-0 border-b px-4 py-3 sm:px-6">
+            <div
+              className={cn(
+                "grid gap-3",
+                mode === "verified" && "sm:grid-cols-2",
+              )}
+            >
+              {mode === "verified" && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="attendance-status-filter">
+                    {historyT("statusFilter")}
+                  </Label>
+                  <Select
+                    value={filter}
+                    onValueChange={(value) =>
+                      changeFilter(value as AttendanceFilter)
+                    }
+                  >
+                    <SelectTrigger id="attendance-status-filter">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">{historyT("all")}</SelectItem>
+                      {ATTENDANCE_STATUSES.map((status) => (
+                        <SelectItem key={status} value={status}>
+                          {attendanceT(status)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+              <div className="space-y-1.5">
+                <Label>{historyT("courseFilter")}</Label>
+                <Combobox
+                  options={courseOptions}
+                  value={courseFilter}
+                  onValueChange={changeCourse}
+                  placeholder={historyT("allCourses")}
+                  searchPlaceholder={historyT("searchCourses")}
+                  emptyText={historyT("noCourses")}
+                  ariaLabel={historyT("courseFilter")}
+                  className="h-9 bg-sidebar font-normal"
+                />
+              </div>
+            </div>
+          </div>
+
+          <ScrollArea className="min-h-0 min-w-0 flex-1 touch-pan-y overscroll-contain">
+            {isLoading ? (
+              <div className="min-w-0 space-y-3 p-4 sm:p-6">
+                <Skeleton className="h-52 rounded-2xl" />
+                <Skeleton className="h-52 rounded-2xl" />
+              </div>
+            ) : !hasItems ? (
+              <EmptyHistory mode={mode} />
+            ) : (
+              <div className="min-w-0 space-y-3 p-4 sm:p-6">
+                {mode === "pending"
+                  ? visiblePendingSessions.map((item) => (
+                      <PendingAttendanceRow
+                        key={item.scheduleId}
+                        item={item}
+                        orgSlug={orgSlug}
+                        onCompleteReport={() => setPendingCloseoutSession(item)}
+                      />
+                    ))
+                  : results.map((item) => (
+                      <AttendanceHistoryRow
+                        key={item.scheduleId}
+                        item={item}
+                        isEditing={editingScheduleId === item.scheduleId}
+                        isLoadingRecording={
+                          recordingScheduleId === item.scheduleId &&
+                          sessionRecord === undefined
+                        }
+                        showRecordings={showRecordings}
+                        studentName={studentName}
+                        orgSlug={orgSlug}
+                        onToggleEditor={() => toggleEditor(item.scheduleId)}
+                        onWatchRecording={() => {
+                          setEditingScheduleId(undefined);
+                          setRecordingScheduleId(item.scheduleId);
+                        }}
+                      />
+                    ))}
+                {(mode === "verified" || loadPendingOnDemand) &&
+                  (activeQueryStatus === "CanLoadMore" ||
+                    activeQueryStatus === "LoadingMore") && (
+                    <div className="flex justify-center pt-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={activeQueryStatus === "LoadingMore"}
+                        onClick={() =>
+                          mode === "pending"
+                            ? loadPendingPage(INITIAL_HISTORY_SIZE)
+                            : setTargetCount(
+                                results.length + INITIAL_HISTORY_SIZE,
+                              )
+                        }
+                      >
+                        {activeQueryStatus === "LoadingMore" && (
+                          <LoaderCircle
+                            className="animate-spin"
+                            aria-hidden="true"
+                          />
+                        )}
+                        {historyT("loadMore")}
+                      </Button>
+                    </div>
+                  )}
+              </div>
+            )}
+          </ScrollArea>
+        </div>
+      </StudentHistorySurface>
+
+      {selectedRecordingItem && recordings.length > 0 && (
+        <RecordingPlayerModal
+          scheduleId={selectedRecordingItem.scheduleId}
+          title={selectedTitle}
+          secondaryLabel={selectedRecordingItem.className}
+          scheduledStart={selectedRecordingItem.start}
+          scheduledEnd={selectedRecordingItem.end}
+          timeZone={selectedRecordingItem.timeZone}
+          open={recordingOpen}
+          onOpenChange={(nextOpen) => {
+            setRecordingOpen(nextOpen);
+            if (!nextOpen) setRecordingScheduleId(undefined);
+          }}
+          recordings={recordings}
+          variant={studentId ? "default" : "student"}
+        />
+      )}
+      {pendingCloseoutSession && (
+        <SessionCloseoutDialog
+          open
+          roomName={pendingCloseoutSession.roomName}
+          sessionNow={pendingCloseoutSession.end}
+          alreadyEnded
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setPendingCloseoutSession(undefined);
+          }}
+          onComplete={() => {
+            setPendingCloseoutSession(undefined);
+            toast.success(t("classroom.closeout.recoverySaved"));
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+export function StudentAttendanceSummary({
+  counts,
+  verifiedSessions,
+  pendingVerification,
+  pendingSessions,
+  loadPendingOnDemand,
+  courses = [],
+  studentId,
+  studentName,
+  orgSlug,
+  hasProfileAction = false,
+  compact = false,
+}: {
+  counts: AttendanceCounts;
+  verifiedSessions: number;
+  pendingVerification: number;
+  pendingSessions?: PendingAttendanceSession[];
+  loadPendingOnDemand?: boolean;
+  courses?: CourseOption[];
+  studentId?: string;
+  studentName: string;
+  orgSlug: string;
+  hasProfileAction?: boolean;
+  compact?: boolean;
+}) {
+  const t = useTranslations();
+  const historyT = useTranslations("student.attendanceHistory");
+  const attendanceT = useTranslations("attendance.status");
+  const [history, setHistory] = useState<{
+    id: number;
+    open: boolean;
+    mode: HistoryMode;
+    filter: AttendanceFilter;
+  }>({ id: 0, open: false, mode: "verified", filter: "all" });
+  const openHistory = (mode: HistoryMode, filter: AttendanceFilter = "all") =>
+    setHistory(({ id }) => ({ id: id + 1, open: true, mode, filter }));
   const attendanceStatusButtons = ATTENDANCE_STATUSES.map((status) => {
     const appearance = ATTENDANCE_STATUS_APPEARANCE[status];
     const Icon = appearance.icon;
@@ -553,7 +751,7 @@ export function StudentAttendanceSummary({
       disabled: count === 0,
       "aria-haspopup": "dialog" as const,
       "aria-label": historyT("openStatusDetails", { count, label }),
-      onClick: () => openHistory(status),
+      onClick: () => openHistory("verified", status),
     };
 
     if (compact) {
@@ -674,7 +872,7 @@ export function StudentAttendanceSummary({
               "flex w-full items-center justify-between gap-3 rounded-xl border border-warning/30 bg-warning/5 text-left text-xs text-warning-foreground transition-colors hover:bg-warning/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
               compact ? "mt-2 px-2 py-1.5" : "mt-3 px-3 py-2",
             )}
-            onClick={openPendingHistory}
+            onClick={() => openHistory("pending")}
           >
             <span className="inline-flex items-center gap-2">
               <ClipboardClock className="size-4 shrink-0" aria-hidden="true" />
@@ -687,167 +885,19 @@ export function StudentAttendanceSummary({
         )}
       </div>
 
-      <StudentHistorySurface
-        open={surfaceOpen}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen && !recordingOpen) closeHistory();
-        }}
-        title={historyT(mode === "pending" ? "pendingTitle" : "title")}
-        description={historyT(
-          mode === "pending" ? "pendingDialogDescription" : "description",
-          { student: studentName },
-        )}
-      >
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="shrink-0 border-b px-4 py-3 sm:px-6">
-            <div
-              className={cn(
-                "grid gap-3",
-                mode === "verified" && "sm:grid-cols-2",
-              )}
-            >
-              {mode === "verified" && (
-                <div className="space-y-1.5">
-                  <Label htmlFor="attendance-status-filter">
-                    {historyT("statusFilter")}
-                  </Label>
-                  <Select
-                    value={filter}
-                    onValueChange={(value) =>
-                      changeFilter(value as AttendanceFilter)
-                    }
-                  >
-                    <SelectTrigger id="attendance-status-filter">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">{historyT("all")}</SelectItem>
-                      {ATTENDANCE_STATUSES.map((status) => (
-                        <SelectItem key={status} value={status}>
-                          {attendanceT(status)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-              <div className="space-y-1.5">
-                <Label>{historyT("courseFilter")}</Label>
-                <Combobox
-                  options={courseOptions}
-                  value={courseFilter}
-                  onValueChange={changeCourse}
-                  placeholder={historyT("allCourses")}
-                  searchPlaceholder={historyT("searchCourses")}
-                  emptyText={historyT("noCourses")}
-                  ariaLabel={historyT("courseFilter")}
-                  className="h-9 bg-sidebar font-normal"
-                />
-              </div>
-            </div>
-          </div>
-
-          <ScrollArea className="min-h-0 min-w-0 flex-1 touch-pan-y overscroll-contain">
-            {isLoading ? (
-              <div className="min-w-0 space-y-3 p-4 sm:p-6">
-                <Skeleton className="h-52 rounded-2xl" />
-                <Skeleton className="h-52 rounded-2xl" />
-              </div>
-            ) : !hasItems ? (
-              <EmptyHistory mode={mode} />
-            ) : (
-              <div className="min-w-0 space-y-3 p-4 sm:p-6">
-                {mode === "pending"
-                  ? visiblePendingSessions.map((item) => (
-                      <PendingAttendanceRow
-                        key={item.scheduleId}
-                        item={item}
-                        orgSlug={orgSlug}
-                        onCompleteReport={() => setPendingCloseoutSession(item)}
-                      />
-                    ))
-                  : results.map((item) => (
-                      <AttendanceHistoryRow
-                        key={item.scheduleId}
-                        item={item}
-                        isEditing={editingScheduleId === item.scheduleId}
-                        isLoadingRecording={
-                          recordingScheduleId === item.scheduleId &&
-                          sessionRecord === undefined
-                        }
-                        studentName={studentName}
-                        orgSlug={orgSlug}
-                        onToggleEditor={() => toggleEditor(item.scheduleId)}
-                        onWatchRecording={() => {
-                          setEditingScheduleId(undefined);
-                          setRecordingScheduleId(item.scheduleId);
-                        }}
-                      />
-                    ))}
-                {(mode === "verified" || loadPendingOnDemand) &&
-                  (activeQueryStatus === "CanLoadMore" ||
-                    activeQueryStatus === "LoadingMore") && (
-                    <div className="flex justify-center pt-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={activeQueryStatus === "LoadingMore"}
-                        onClick={() =>
-                          mode === "pending"
-                            ? loadPendingPage(INITIAL_HISTORY_SIZE)
-                            : setTargetCount(
-                                results.length + INITIAL_HISTORY_SIZE,
-                              )
-                        }
-                      >
-                        {activeQueryStatus === "LoadingMore" && (
-                          <LoaderCircle
-                            className="animate-spin"
-                            aria-hidden="true"
-                          />
-                        )}
-                        {historyT("loadMore")}
-                      </Button>
-                    </div>
-                  )}
-              </div>
-            )}
-          </ScrollArea>
-        </div>
-      </StudentHistorySurface>
-
-      {selectedRecordingItem && recordings.length > 0 && (
-        <RecordingPlayerModal
-          scheduleId={selectedRecordingItem.scheduleId}
-          title={selectedTitle}
-          secondaryLabel={selectedRecordingItem.className}
-          scheduledStart={selectedRecordingItem.start}
-          scheduledEnd={selectedRecordingItem.end}
-          timeZone={selectedRecordingItem.timeZone}
-          open={recordingOpen}
-          onOpenChange={(nextOpen) => {
-            setRecordingOpen(nextOpen);
-            if (!nextOpen) setRecordingScheduleId(undefined);
-          }}
-          recordings={recordings}
-          variant={studentId ? "default" : "student"}
-        />
-      )}
-      {pendingCloseoutSession && (
-        <SessionCloseoutDialog
-          open
-          roomName={pendingCloseoutSession.roomName}
-          sessionNow={pendingCloseoutSession.end}
-          alreadyEnded
-          onOpenChange={(nextOpen) => {
-            if (!nextOpen) setPendingCloseoutSession(undefined);
-          }}
-          onComplete={() => {
-            setPendingCloseoutSession(undefined);
-            toast.success(t("classroom.closeout.recoverySaved"));
-          }}
-        />
-      )}
+      <StudentAttendanceHistory
+        key={history.id}
+        open={history.open}
+        onOpenChange={(open) => setHistory((current) => ({ ...current, open }))}
+        mode={history.mode}
+        initialFilter={history.filter}
+        pendingSessions={pendingSessions}
+        loadPendingOnDemand={loadPendingOnDemand}
+        courses={courses}
+        studentId={studentId}
+        studentName={studentName}
+        orgSlug={orgSlug}
+      />
     </>
   );
 }

@@ -37,6 +37,10 @@ import {
   Users,
 } from "lucide-react";
 
+import {
+  pageTabClassName,
+  pageTabsListClassName,
+} from "@/components/underlined-tabs";
 import { StudentManager } from "@/components/teaching/classes/student-manager";
 import { Button } from "@/components/ui/button";
 import { useParams, useSearchParams } from "next/navigation";
@@ -72,9 +76,6 @@ import {
 } from "@/components/classroom/session-prerecorded-control";
 
 const ITEMS_PER_PAGE = 10;
-
-const classTabTriggerClassName =
-  "relative mr-3 flex-none shrink-0 gap-1.5 rounded-lg text-sm font-medium text-muted-foreground shadow-none hover:bg-muted/60 hover:text-foreground data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none after:pointer-events-none after:absolute after:inset-x-2 after:-bottom-[11px] after:h-0.5 after:rounded-full after:bg-transparent data-[state=active]:after:bg-secondary md:text-base";
 
 export default function ClassDetailPage() {
   const t = useTranslations();
@@ -146,12 +147,17 @@ export default function ClassDetailPage() {
   );
   const lessons = curriculumProgress?.lessons ?? [];
 
-  const gradebookLink =
-    showGradebook && searchParams.get("tab") === "gradebook";
-  const [previousGradebookLink, setPreviousGradebookLink] = useState(false);
-  if (gradebookLink !== previousGradebookLink) {
-    setPreviousGradebookLink(gradebookLink);
-    if (gradebookLink) setActiveTab("gradebook");
+  const tabParam = searchParams.get("tab");
+  const linkedTab =
+    tabParam === "notebook" || (showGradebook && tabParam === "gradebook")
+      ? tabParam
+      : null;
+  const [previousLinkedTab, setPreviousLinkedTab] = useState<string | null>(
+    null,
+  );
+  if (linkedTab !== previousLinkedTab) {
+    setPreviousLinkedTab(linkedTab);
+    if (linkedTab) setActiveTab(linkedTab);
   }
 
   const taskId = searchParams.get("task");
@@ -178,7 +184,7 @@ export default function ClassDetailPage() {
       return;
     setActiveTab(value);
     const url = new URL(window.location.href);
-    if (value !== "gradebook") {
+    if (value !== url.searchParams.get("tab")) {
       url.searchParams.delete("tab");
       url.searchParams.delete("group");
     }
@@ -432,22 +438,16 @@ export default function ClassDetailPage() {
             className="w-full"
           >
             <div data-course-overview className="mb-2 overflow-x-auto">
-              <TabsList className="relative z-10 mb-0 flex h-auto min-h-9 w-full justify-start rounded-none border-b border-border/70 bg-transparent p-0 pb-2.5 text-foreground">
-                <TabsTrigger
-                  value="schedule"
-                  className={classTabTriggerClassName}
-                >
+              <TabsList className={pageTabsListClassName}>
+                <TabsTrigger value="schedule" className={pageTabClassName}>
                   <CalendarIcon className="size-4" aria-hidden="true" />
                   {t("schedule.sessions")} ({classSchedule?.length || 0})
                 </TabsTrigger>
-                <TabsTrigger
-                  value="notebook"
-                  className={classTabTriggerClassName}
-                >
+                <TabsTrigger value="notebook" className={pageTabClassName}>
                   <BookOpen className="size-4" aria-hidden="true" />
                   {t("courseNotebook.tab")}
                 </TabsTrigger>
-                <TabsTrigger value="tasks" className={classTabTriggerClassName}>
+                <TabsTrigger value="tasks" className={pageTabClassName}>
                   <LayoutList className="size-4" aria-hidden="true" />
                   {t("courseTasks.tab")}
                   {pendingTasks && pendingTasks.length > 0 && (
@@ -463,25 +463,16 @@ export default function ClassDetailPage() {
                   )}
                 </TabsTrigger>
                 {showGradebook && (
-                  <TabsTrigger
-                    value="gradebook"
-                    className={classTabTriggerClassName}
-                  >
+                  <TabsTrigger value="gradebook" className={pageTabClassName}>
                     <ClipboardCheck className="size-4" aria-hidden="true" />
                     {t("gradebook.tab")}
                   </TabsTrigger>
                 )}
-                <TabsTrigger
-                  value="curriculum"
-                  className={classTabTriggerClassName}
-                >
+                <TabsTrigger value="curriculum" className={pageTabClassName}>
                   <BookOpen className="size-4" aria-hidden="true" />
                   {t("navigation.curriculum")}
                 </TabsTrigger>
-                <TabsTrigger
-                  value="students"
-                  className={classTabTriggerClassName}
-                >
+                <TabsTrigger value="students" className={pageTabClassName}>
                   <Users className="size-4" aria-hidden="true" />
                   {t("navigation.students")} ({classData.students.length})
                 </TabsTrigger>

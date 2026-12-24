@@ -1,6 +1,8 @@
 import { ConvexError } from "convex/values";
 import type { Id, Doc } from "../_generated/dataModel";
 import type { QueryCtx, MutationCtx } from "../_generated/server";
+import { quizTaskForRecipient } from "../../lib/course-quizzes";
+import { findTaskGrade, projectGradeEditorState } from "./grading";
 
 export async function activePublication(ctx: QueryCtx, classId: Id<"classes">) {
   for (const status of ["preparing", "ready"] as const) {
@@ -74,6 +76,27 @@ export async function getTaskCutGrade(
     (c) => c.activityId === task._id && c.assigned,
   );
   return { cell, publishedBy: cut.publishedBy!, publishedAt: cut.publishedAt! };
+}
+
+/** The grade the student sees for an activity, unless it is for older work. */
+export async function getPublishedTaskGrade(
+  ctx: QueryCtx,
+  task: Doc<"courseTasks">,
+  recipient: Doc<"courseTaskRecipients">,
+) {
+  if (!task.grading) return null;
+  const [grade, cut] = await Promise.all([
+    findTaskGrade(ctx, task._id, recipient.studentId),
+    getTaskCutGrade(ctx, task, recipient.studentId),
+  ]);
+  const { published, needsReview } = projectGradeEditorState(
+    quizTaskForRecipient(task, recipient),
+    grade,
+    recipient.submissionRevision,
+    false,
+    cut,
+  );
+  return needsReview ? null : published;
 }
 
 export function getCutState(

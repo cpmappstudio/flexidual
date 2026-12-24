@@ -46,6 +46,7 @@ const limiter = new RateLimiter(components.rateLimiter, {
 
 const reportRow = v.object({
   videoId: v.id("classSessionVideos"),
+  scheduleId: v.id("classSchedule"),
   scheduledStart: v.number(),
   name: v.string(),
   percentage: v.union(v.number(), v.null()),
@@ -103,6 +104,7 @@ export const courseReport = query({
         const watchedMs = progress?.watchedMs ?? 0;
         return {
           videoId: video._id,
+          scheduleId: schedule._id,
           scheduledStart: schedule.scheduledStart,
           name: video.name,
           percentage:

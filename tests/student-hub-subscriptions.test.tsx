@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps } from "react";
 import {
   act,
   cleanup,
@@ -6,7 +6,7 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
 import { getFunctionName } from "convex/server";
 import StudentHubPage from "@/components/dashboards/student-hub-page";
@@ -53,9 +53,6 @@ vi.mock("@/i18n/navigation", () => ({
   Link: (props: ComponentProps<"a">) => <a {...props} />,
   useRouter: () => ({ push: vi.fn() }),
 }));
-vi.mock("@clerk/nextjs", () => ({
-  useUser: () => ({ isLoaded: true, user: { firstName: "Student" } }),
-}));
 vi.mock("next/image", () => ({ default: () => null }));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
 vi.mock("@/components/dashboards/student-attendance-summary", () => ({
@@ -69,17 +66,8 @@ vi.mock("@/components/presence/user-presence", () => ({
 }));
 vi.mock("@/components/schedule/next-class-panel", () => ({
   NextClassPreview: () => null,
-  NextClassPanel: ({
-    nextClass,
-    action,
-  }: {
-    nextClass?: { title: string } | null;
-    action?: ReactNode;
-  }) => (
-    <>
-      <p>{nextClass?.title ?? "No next class"}</p>
-      {action}
-    </>
+  NextClassPanel: ({ nextClass }: { nextClass?: { title: string } | null }) => (
+    <p>{nextClass?.title ?? "No next class"}</p>
   ),
 }));
 vi.mock("convex/react", () => ({
@@ -100,12 +88,7 @@ vi.mock("convex/react", () => ({
         pendingAttendanceSessions: [],
         upcomingLessons: [],
       };
-    if (
-      name === "schedule:getMySchedule" ||
-      name === "student:getStudentDashboardSchedule"
-    )
-      return state.events;
-    if (name === "schedule:listAccessibleLiveClasses") return [];
+    if (name === "student:getStudentDashboardSchedule") return state.events;
     return null;
   },
   usePaginatedQuery: (
@@ -125,13 +108,9 @@ vi.mock("convex/react", () => ({
     };
   },
 }));
-beforeEach(() => {
-  vi.stubGlobal("localStorage", { getItem: () => null });
-});
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
-  vi.unstubAllGlobals();
   state.requests = [];
   state.events = [];
   state.eventOccurrences = [];
@@ -235,7 +214,7 @@ test("a class wins an overlapping event, while an event alone gets the focus", (
   ];
   const view = () => (
     <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
-      <StudentHubPage />
+      <StudentHubPage studentId="learner" />
     </NextIntlClientProvider>
   );
   const { rerender } = render(view());
@@ -251,9 +230,6 @@ test("a class wins an overlapping event, while an event alone gets the focus", (
   state.events = [];
   rerender(view());
   expect(screen.getByText("Assembly")).toBeDefined();
-  expect(
-    screen.getByRole("link", { name: "View event" }).getAttribute("href"),
-  ).toBe("/campus/calendar?eventId=event-1");
 });
 
 test("the earliest eligible event wins across school and campus pages", () => {
@@ -296,7 +272,7 @@ test("the earliest eligible event wins across school and campus pages", () => {
   ];
   render(
     <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
-      <StudentHubPage />
+      <StudentHubPage studentId="learner" />
     </NextIntlClientProvider>,
   );
   expect(screen.getByText("Campus assembly")).toBeDefined();
@@ -321,7 +297,7 @@ test("loads another page when the current event has already ended", () => {
   ];
   const view = () => (
     <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
-      <StudentHubPage />
+      <StudentHubPage studentId="learner" />
     </NextIntlClientProvider>
   );
   const { rerender } = render(view());
@@ -345,62 +321,57 @@ test("loads another page when the current event has already ended", () => {
   expect(screen.getByText("Afternoon event")).toBeDefined();
 });
 
-test.each([undefined, "student-id"])(
-  "hub statistics and day subscriptions stay stable across minutes (profile=%s)",
-  async (studentId) => {
-    vi.useFakeTimers();
-    const initial = new Date(2026, 9, 14, 12, 0).getTime();
-    vi.setSystemTime(initial);
-    state.events = [
-      {
-        scheduleId: "scheduled",
-        className: "Math",
-        title: "Math",
-        start: initial,
-        end: initial + 60_000,
-        status: "scheduled",
-        sessionType: "live",
-        isLive: false,
-      },
-    ];
-    const view = () => (
-      <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
-        <StudentHubPage studentId={studentId} />
-      </NextIntlClientProvider>
-    );
-    const { rerender } = render(view());
-    expect(screen.getByText("Math")).toBeDefined();
-    const scheduleName = studentId
-      ? "student:getStudentDashboardSchedule"
-      : "schedule:getMySchedule";
-    const keys = (name: string) => [
-      ...new Set(
-        state.requests
-          .filter((row) => row.name === name && row.args !== "skip")
-          .map((row) => JSON.stringify(row.args)),
-      ),
-    ];
-    const initialStats = keys("student:getStudentDashboardStats");
-    const initialDay = keys(scheduleName);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2 * 60_000);
-    });
-    expect(screen.getByText("No next class")).toBeDefined();
-    expect(keys("student:getStudentDashboardStats")).toEqual(initialStats);
-    expect(keys(scheduleName)).toEqual(initialDay);
-    expect(initialStats[0]).not.toContain('"now"');
-    state.events = [{ ...state.events[0], status: "active", isLive: true }];
-    rerender(view());
-    expect(screen.getByText("Math")).toBeDefined();
-    state.events = [{ ...state.events[0], status: "completed", isLive: false }];
-    rerender(view());
-    expect(screen.getByText("No next class")).toBeDefined();
-    expect(keys(scheduleName)).toEqual(initialDay);
-    await act(async () => {
-      vi.setSystemTime(new Date(2026, 9, 15, 0, 0));
-      await vi.advanceTimersByTimeAsync(60_000);
-    });
-    expect(keys(scheduleName)).toHaveLength(2);
-    expect(keys("student:getStudentDashboardStats")).toEqual(initialStats);
-  },
-);
+test("hub statistics and day subscriptions stay stable across minutes", async () => {
+  vi.useFakeTimers();
+  const initial = new Date(2026, 9, 14, 12, 0).getTime();
+  vi.setSystemTime(initial);
+  state.events = [
+    {
+      scheduleId: "scheduled",
+      className: "Math",
+      title: "Math",
+      start: initial,
+      end: initial + 60_000,
+      status: "scheduled",
+      sessionType: "live",
+      isLive: false,
+    },
+  ];
+  const view = () => (
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+      <StudentHubPage studentId="learner" />
+    </NextIntlClientProvider>
+  );
+  const { rerender } = render(view());
+  expect(screen.getByText("Math")).toBeDefined();
+  const scheduleName = "student:getStudentDashboardSchedule";
+  const keys = (name: string) => [
+    ...new Set(
+      state.requests
+        .filter((row) => row.name === name && row.args !== "skip")
+        .map((row) => JSON.stringify(row.args)),
+    ),
+  ];
+  const initialStats = keys("student:getStudentDashboardStats");
+  const initialDay = keys(scheduleName);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+  });
+  expect(screen.getByText("No next class")).toBeDefined();
+  expect(keys("student:getStudentDashboardStats")).toEqual(initialStats);
+  expect(keys(scheduleName)).toEqual(initialDay);
+  expect(initialStats[0]).not.toContain('"now"');
+  state.events = [{ ...state.events[0], status: "active", isLive: true }];
+  rerender(view());
+  expect(screen.getByText("Math")).toBeDefined();
+  state.events = [{ ...state.events[0], status: "completed", isLive: false }];
+  rerender(view());
+  expect(screen.getByText("No next class")).toBeDefined();
+  expect(keys(scheduleName)).toEqual(initialDay);
+  await act(async () => {
+    vi.setSystemTime(new Date(2026, 9, 15, 0, 0));
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  expect(keys(scheduleName)).toHaveLength(2);
+  expect(keys("student:getStudentDashboardStats")).toEqual(initialStats);
+});

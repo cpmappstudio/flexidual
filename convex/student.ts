@@ -178,6 +178,42 @@ export const getStudentDashboardSchedule = query({
   },
 });
 
+/** The first class of each of my courses from a moment on. */
+export const listMyNextClasses = query({
+  args: { from: v.number() },
+  returns: v.array(
+    v.object({
+      classId: v.id("classes"),
+      start: v.number(),
+      timeZone: v.string(),
+    }),
+  ),
+  handler: async (ctx, { from }) => {
+    const access = await resolveStudentDashboardAccess(ctx, {});
+    if (!access) return [];
+    const courses = await listViewableStudentClasses(ctx, access);
+    const next = await Promise.all(
+      courses.map(async (course) => {
+        const schedule = await ctx.db
+          .query("classSchedule")
+          .withIndex("by_class", (q) =>
+            q.eq("classId", course._id).gte("scheduledStart", from),
+          )
+          .filter((q) => q.neq(q.field("status"), "cancelled"))
+          .first();
+        return (
+          schedule && {
+            classId: course._id,
+            start: schedule.scheduledStart,
+            timeZone: (await getClassTimeZone(ctx, course)) ?? "UTC",
+          }
+        );
+      }),
+    );
+    return next.filter((item) => item !== null);
+  },
+});
+
 export const getStudentDashboardEvents = query({
   args: {
     ...studentDashboardTargetValidator.fields,
@@ -463,6 +499,9 @@ export const getStudentDashboardStats = query({
         v.object({
           classId: v.id("classes"),
           className: v.string(),
+          externalType: v.optional(
+            v.union(v.literal("ignitia"), v.literal("abeka")),
+          ),
           canViewPrerecordedProgress: v.boolean(),
           abekaProgress: v.union(
             v.null(),
@@ -695,6 +734,10 @@ export const getStudentDashboardStats = query({
           stats: {
             classId: classData._id,
             className: classData.name,
+            externalType:
+              classData.classType === "standard"
+                ? undefined
+                : classData.classType,
             canViewPrerecordedProgress,
             abekaProgress: abekaProgress.get(classData._id) ?? null,
             courseProgress: {
