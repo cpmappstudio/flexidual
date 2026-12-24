@@ -1,6 +1,9 @@
+import type { Doc } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { getCurrentUserFromAuth } from "../users";
-import { canViewStudentProfile } from "../permissions";
+import { canManageCampusPeople, canViewStudentProfile } from "../permissions";
+import { isCourseTeacher } from "./courseAssignments";
+import { listActiveStudentClasses } from "./enrollments";
 import { getSoleStudentCampusId } from "./membership";
 import { v } from "convex/values";
 
@@ -24,7 +27,7 @@ export async function resolveStudentDashboardAccess(
   const student = await ctx.db.get("users", requestedStudentId);
   if (!student) return null;
 
-  const viewingOwnProfile = student._id === viewer._id;
+  let viewsAllCourses = student._id === viewer._id;
   let campus =
     args.studentId && args.orgSlug
       ? await ctx.db
@@ -49,8 +52,14 @@ export async function resolveStudentDashboardAccess(
       )
       .collect();
     if (!studentMembership.some(({ role }) => role === "student")) return null;
+    viewsAllCourses ||= await canManageCampusPeople(
+      ctx,
+      viewer._id,
+      campus._id,
+      campus.schoolId,
+    );
     if (
-      !viewingOwnProfile &&
+      !viewsAllCourses &&
       !(await canViewStudentProfile(
         ctx,
         viewer._id,
@@ -62,5 +71,32 @@ export async function resolveStudentDashboardAccess(
       return null;
   }
 
-  return { viewer, student, campus };
+  return { viewer, student, campus, viewsAllCourses };
+}
+
+type StudentDashboardAccess = NonNullable<
+  Awaited<ReturnType<typeof resolveStudentDashboardAccess>>
+>;
+
+/** Teachers see only the courses they teach; enrollment is checked separately. */
+export function canViewStudentCourse(
+  { viewer, campus, viewsAllCourses }: StudentDashboardAccess,
+  course: Doc<"classes">,
+) {
+  return (
+    (!campus || course.campusId === campus._id) &&
+    (viewsAllCourses || isCourseTeacher(course, viewer._id))
+  );
+}
+
+export async function listViewableStudentClasses(
+  ctx: QueryCtx,
+  access: StudentDashboardAccess,
+) {
+  const courses = await listActiveStudentClasses(
+    ctx,
+    access.student._id,
+    access.campus?._id,
+  );
+  return courses.filter((course) => canViewStudentCourse(access, course));
 }

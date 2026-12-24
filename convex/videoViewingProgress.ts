@@ -16,6 +16,7 @@ import {
 import { isStudentEnrolled } from "./model/enrollments";
 import { canAccessClass } from "./permissions";
 import {
+  canViewStudentCourse,
   resolveStudentDashboardAccess,
   studentDashboardTargetValidator,
 } from "./model/studentDashboardAccess";
@@ -71,7 +72,7 @@ export const courseReport = query({
       !access?.viewer.isActive ||
       !access.student.isActive ||
       !course?.isActive ||
-      (access.campus && course.campusId !== access.campus._id) ||
+      !canViewStudentCourse(access, course) ||
       !(await isStudentEnrolled(ctx, course, access.student._id)) ||
       !(await canAccessClass(ctx, access.viewer._id, course))
     )

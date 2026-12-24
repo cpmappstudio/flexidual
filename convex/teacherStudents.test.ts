@@ -178,7 +178,9 @@ async function setup(migrated = true) {
       outsideStudentId,
       campusId,
       otherCampusId,
+      schoolId,
       classId,
+      otherClassId,
       scheduleId,
       otherScheduleId,
     };
@@ -220,23 +222,19 @@ test.each([false, true])(
     );
     expect(profile?.student._id).toBe(data.studentId);
     expect(profile?.canEdit).toBe(false);
-    expect(profile?.classes).toHaveLength(2);
+    expect(profile?.classes.map(({ classId }) => classId)).toEqual([
+      data.classId,
+    ]);
     const history = await teacher.query(
       api.student.listStudentAttendanceHistory,
       { ...target, paginationOpts: { numItems: 10, cursor: null } },
     );
-    expect(history.page).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          scheduleId: data.scheduleId,
-          canEditAttendance: true,
-        }),
-        expect.objectContaining({
-          scheduleId: data.otherScheduleId,
-          canEditAttendance: false,
-        }),
-      ]),
-    );
+    expect(history.page).toEqual([
+      expect.objectContaining({
+        scheduleId: data.scheduleId,
+        canEditAttendance: true,
+      }),
+    ]);
     await teacher.mutation(api.schedule.updateAttendance, {
       scheduleId: data.scheduleId,
       studentId: data.studentId,
@@ -308,6 +306,183 @@ test.each([false, true])(
     });
   },
 );
+
+test("a student profile shows teachers only the courses they teach", async () => {
+  const { t, data } = await setup();
+  const now = Date.now();
+  await t.run(async (ctx) => {
+    const base = { createdAt: now, createdBy: data.adminId };
+    const principalId = await ctx.db.insert("users", {
+      clerkId: "principal",
+      firstName: "Principal",
+      lastName: "Test",
+      fullName: "Principal Test",
+      isActive: true,
+      createdAt: now,
+    });
+    // This principal also teaches one of the courses.
+    await ctx.db.patch("classes", data.otherClassId, {
+      gradeAssignments: [{ gradeCode: "05", teacherId: principalId }],
+    });
+    for (const role of ["principal", "teacher"] as const)
+      await ctx.db.insert("roleAssignments", {
+        userId: principalId,
+        orgType: "campus",
+        orgId: data.campusId,
+        schoolId: data.schoolId,
+        role,
+        assignedAt: now,
+        assignedBy: data.adminId,
+      });
+    for (const classId of [data.classId, data.otherClassId]) {
+      await ctx.db.patch("classes", classId, { endDate: now + 86_400_000 });
+      await ctx.db.insert("classSchedule", {
+        ...base,
+        classId,
+        scheduledStart: now + 60_000,
+        scheduledEnd: now + 120_000,
+        roomName: `next-${classId}`,
+        status: "scheduled",
+      });
+      await ctx.db.insert("classSchedule", {
+        ...base,
+        classId,
+        scheduledStart: now - 7_200_000,
+        scheduledEnd: now - 3_600_000,
+        roomName: `unverified-${classId}`,
+        status: "completed",
+        sessionClosureStatus: "pending",
+      });
+      const taskId = await ctx.db.insert("courseTasks", {
+        classId,
+        createdBy: data.adminId,
+        title: "Task",
+        releasedAt: now - 1,
+        allowLateSubmissions: true,
+        updatedAt: now,
+      });
+      await ctx.db.insert("courseTaskRecipients", {
+        taskId,
+        classId,
+        studentId: data.studentId,
+        releasedAt: now - 1,
+        assignedAt: now - 1,
+        submissionRevision: 0,
+      });
+    }
+    const eventId = await ctx.db.insert("events", {
+      ...base,
+      schoolId: data.schoolId,
+      title: "Assembly",
+      responsibleId: data.adminId,
+      teacherIds: [],
+      timeZone: "America/Bogota",
+    });
+    await ctx.db.insert("eventOccurrences", {
+      ...base,
+      eventId,
+      schoolId: data.schoolId,
+      scheduledStart: now + 60_000,
+      scheduledEnd: now + 120_000,
+      status: "scheduled",
+      roomName: "assembly",
+    });
+  });
+  const courses = [data.classId, data.otherClassId];
+  const view = async (subject: string) => {
+    const client = t.withIdentity({ subject });
+    const target = { studentId: data.studentId, orgSlug: "campus" };
+    const paginationOpts = { numItems: 10, cursor: null };
+    const range = { from: now - 1, to: now + 3_600_000 };
+    const stats = await client.query(api.student.getStudentDashboardStats, {
+      ...target,
+      now,
+    });
+    const [schedule, unverified, history, pendingTasks, events] =
+      await Promise.all([
+        client.query(api.student.getStudentDashboardSchedule, {
+          ...target,
+          ...range,
+        }),
+        client.query(api.student.listStudentPendingAttendance, {
+          ...target,
+          paginationOpts,
+        }),
+        client.query(api.student.listStudentAttendanceHistory, {
+          ...target,
+          paginationOpts,
+        }),
+        client.query(api.courseTasks.listMyPending, {
+          ...target,
+          now,
+          // The browser sends this list, so it must not widen the access.
+          classIds: courses,
+        }),
+        client.query(api.student.getStudentDashboardEvents, {
+          ...target,
+          ...range,
+          scope: "school",
+          paginationOpts,
+        }),
+      ]);
+    const taskHistory = await Promise.all(
+      courses.map((classId) =>
+        client
+          .query(api.courseTasks.listStudentTasksForClass, {
+            ...target,
+            classId,
+            now,
+            paginationOpts,
+          })
+          .then(
+            ({ page }) => page.length,
+            (error: Error) => {
+              expect(error.message).toContain("PERMISSION_DENIED");
+              return 0;
+            },
+          ),
+      ),
+    );
+    const ids = (rows: { classId: string }[]) =>
+      courses.filter((id) => rows.some(({ classId }) => classId === id));
+    return {
+      courses: ids(stats!.classes),
+      upcoming: stats!.upcomingLessons.length,
+      unverifiedCount: stats!.overall.pendingVerification,
+      attended: stats!.overall.attendanceCounts.present,
+      schedule: courses.filter((id) =>
+        schedule!.some(({ roomName }) => roomName === `next-${id}`),
+      ),
+      unverified: ids(unverified.page),
+      history: ids(history.page),
+      pendingTasks: ids(pendingTasks),
+      taskHistory: courses.filter((_, index) => taskHistory[index] === 1),
+      events: events.page.length,
+    };
+  };
+  const expected = (visible: typeof courses, events: number) => ({
+    courses: visible,
+    upcoming: visible.length,
+    unverifiedCount: visible.length,
+    attended: visible.length,
+    schedule: visible,
+    unverified: visible,
+    history: visible,
+    pendingTasks: visible,
+    taskHistory: visible,
+    events,
+  });
+  expect(await view("teacher")).toEqual(expected([data.classId], 0));
+  expect(await view("grade-teacher")).toEqual(expected([data.classId], 0));
+  expect(await view("other-teacher")).toEqual(expected([data.otherClassId], 0));
+  for (const subject of ["principal", "admin", "student"])
+    expect(await view(subject)).toEqual(expected(courses, 1));
+  // A teacher of both courses sees both, and nothing beyond courses.
+  await t.run((ctx) =>
+    ctx.db.patch("classes", data.otherClassId, { teacherId: data.teacherId }),
+  );
+  expect(await view("teacher")).toEqual(expected(courses, 0));
+});
 
 test("teacher listing fails closed for other scopes, mixed roles and removed assignments", async () => {
   const { t, data, teacher } = await setup();

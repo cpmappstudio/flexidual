@@ -386,6 +386,7 @@ export function StudentAttendanceSummary({
   const [mode, setMode] = useState<HistoryMode>("verified");
   const [filter, setFilter] = useState<AttendanceFilter>("all");
   const [courseFilter, setCourseFilter] = useState(ALL_COURSES);
+  const [targetCount, setTargetCount] = useState(INITIAL_HISTORY_SIZE);
   const [editingScheduleId, setEditingScheduleId] =
     useState<Id<"classSchedule">>();
   const [recordingScheduleId, setRecordingScheduleId] =
@@ -439,7 +440,6 @@ export function StudentAttendanceSummary({
       ? pendingSessions.filter((item) => item.classId === selectedClassId)
       : pendingSessions;
   const activeQueryStatus = mode === "pending" ? pendingStatus : queryStatus;
-  const loadActivePage = mode === "pending" ? loadPendingPage : loadMore;
   useEffect(() => {
     if (
       loadPendingOnDemand &&
@@ -473,12 +473,12 @@ export function StudentAttendanceSummary({
     if (
       open &&
       mode === "verified" &&
-      results.length === 0 &&
+      results.length < targetCount &&
       queryStatus === "CanLoadMore"
     ) {
       loadMore(INITIAL_HISTORY_SIZE);
     }
-  }, [loadMore, mode, open, queryStatus, results.length]);
+  }, [loadMore, mode, open, queryStatus, results.length, targetCount]);
 
   useEffect(() => {
     if (!recordingScheduleId || sessionRecord === undefined) return;
@@ -490,7 +490,8 @@ export function StudentAttendanceSummary({
     }
   }, [historyT, recordingScheduleId, recordings.length, sessionRecord]);
 
-  const clearRowState = () => {
+  const resetHistory = () => {
+    setTargetCount(INITIAL_HISTORY_SIZE);
     setEditingScheduleId(undefined);
     setRecordingScheduleId(undefined);
   };
@@ -499,7 +500,7 @@ export function StudentAttendanceSummary({
     setMode("verified");
     setFilter(nextFilter);
     setCourseFilter(ALL_COURSES);
-    clearRowState();
+    resetHistory();
     setOpen(true);
   };
 
@@ -507,23 +508,23 @@ export function StudentAttendanceSummary({
     setMode("pending");
     setFilter("all");
     setCourseFilter(ALL_COURSES);
-    clearRowState();
+    resetHistory();
     setOpen(true);
   };
 
   const closeHistory = () => {
     setOpen(false);
-    clearRowState();
+    resetHistory();
   };
 
   const changeFilter = (value: AttendanceFilter) => {
     setFilter(value);
-    clearRowState();
+    resetHistory();
   };
 
   const changeCourse = (value: string) => {
     setCourseFilter(value || ALL_COURSES);
-    clearRowState();
+    resetHistory();
   };
 
   const toggleEditor = (scheduleId: Id<"classSchedule">) => {
@@ -791,7 +792,13 @@ export function StudentAttendanceSummary({
                         type="button"
                         variant="outline"
                         disabled={activeQueryStatus === "LoadingMore"}
-                        onClick={() => loadActivePage(INITIAL_HISTORY_SIZE)}
+                        onClick={() =>
+                          mode === "pending"
+                            ? loadPendingPage(INITIAL_HISTORY_SIZE)
+                            : setTargetCount(
+                                results.length + INITIAL_HISTORY_SIZE,
+                              )
+                        }
                       >
                         {activeQueryStatus === "LoadingMore" && (
                           <LoaderCircle

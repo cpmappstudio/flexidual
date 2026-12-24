@@ -35,7 +35,10 @@ import {
   courseQuizQuestionEditValidator,
 } from "./model/courseQuizValidators";
 import { isStudentEnrolled } from "./model/enrollments";
-import { resolveStudentDashboardAccess } from "./model/studentDashboardAccess";
+import {
+  canViewStudentCourse,
+  resolveStudentDashboardAccess,
+} from "./model/studentDashboardAccess";
 import { getClassTimeZone } from "./model/timeZone";
 import {
   assignCurrentStudentsToTask,
@@ -883,9 +886,11 @@ export const listMyPending = query({
   handler: async (ctx, { now, classIds, studentId, orgSlug }) => {
     if (classIds.length === 0) return [];
     if (classIds.length > 100) throw new ConvexError("TOO_MANY_CLASSES");
+    const access = studentId
+      ? await resolveStudentDashboardAccess(ctx, { studentId, orgSlug })
+      : null;
     const targetStudentId = studentId
-      ? (await resolveStudentDashboardAccess(ctx, { studentId, orgSlug }))
-          ?.student._id
+      ? access?.student._id
       : (await getCurrentUserOrThrow(ctx))._id;
     if (!targetStudentId) return [];
     const allowedClassIds = new Set(classIds);
@@ -962,6 +967,7 @@ export const listMyPending = query({
           courses.map(async (course) => {
             if (
               !course ||
+              (access && !canViewStudentCourse(access, course)) ||
               !(await isStudentEnrolled(ctx, course, targetStudentId))
             )
               return null;
@@ -1073,7 +1079,7 @@ export const listStudentTasksForClass = query({
     const course = await ctx.db.get("classes", args.classId);
     if (
       !course?.isActive ||
-      (access.campus && course.campusId !== access.campus._id) ||
+      !canViewStudentCourse(access, course) ||
       !(await isStudentEnrolled(ctx, course, access.student._id))
     ) {
       throw new ConvexError("PERMISSION_DENIED");

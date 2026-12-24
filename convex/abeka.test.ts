@@ -2605,6 +2605,24 @@ test.each(["legacy", "curriculum"])(
         .withIdentity({ subject: "teacher" })
         .query(api.student.getAbekaCourseReport, detailArgs),
     ).toEqual(expectedReport);
+    // Still teaching the student elsewhere opens the profile, not this course.
+    await t.run(async (ctx) => {
+      const course = (await ctx.db.get(fixture.classId))!;
+      await ctx.db.patch(fixture.unlinkedClass, {
+        teacherId: course.teacherId,
+        students: [student],
+      });
+      await ctx.db.patch(fixture.classId, { teacherId: undefined });
+    });
+    const asTeacher = t.withIdentity({ subject: "teacher" });
+    expect(
+      (
+        await asTeacher.query(api.student.getStudentDashboardStats, args)
+      )?.classes.map(({ classId }) => classId),
+    ).toEqual([fixture.unlinkedClass]);
+    expect(
+      await asTeacher.query(api.student.getAbekaCourseReport, detailArgs),
+    ).toBeNull();
     await t.run((ctx) => ctx.db.delete(teacherRole));
     expect(
       await t

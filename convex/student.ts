@@ -14,14 +14,13 @@ import { ConvexError, v } from "convex/values";
 import { getInstitutionGrades } from "./model/grades";
 import { getStudentGradeCode } from "./model/membership";
 import {
+  canViewStudentCourse,
+  listViewableStudentClasses,
   resolveStudentDashboardAccess,
   studentDashboardTargetValidator,
 } from "./model/studentDashboardAccess";
 import { canAccessEvent } from "./model/eventAccess";
-import {
-  isStudentEnrolled,
-  listActiveStudentClasses,
-} from "./model/enrollments";
+import { isStudentEnrolled } from "./model/enrollments";
 import {
   canAccessClass,
   canManageCampusPeople,
@@ -130,11 +129,7 @@ export const getStudentDashboardSchedule = query({
       throw new ConvexError("INVALID_DATE_RANGE");
     const access = await resolveStudentDashboardAccess(ctx, args);
     if (!access) return null;
-    const courses = await listActiveStudentClasses(
-      ctx,
-      access.student._id,
-      access.campus?._id,
-    );
+    const courses = await listViewableStudentClasses(ctx, access);
     const events = await Promise.all(
       courses.map(async (course) => {
         const [day, active, curriculum, timeZone] = await Promise.all([
@@ -211,7 +206,9 @@ export const getStudentDashboardEvents = query({
     )
       throw new ConvexError("INVALID_DATE_RANGE");
     const access = await resolveStudentDashboardAccess(ctx, args);
-    if (!access?.campus) return { page: [], continueCursor: "", isDone: true };
+    // Events belong to no course, so a teacher does not see them here.
+    if (!access?.campus || !access.viewsAllCourses)
+      return { page: [], continueCursor: "", isDone: true };
     const { campus } = access;
 
     const rows = await ctx.db
@@ -288,7 +285,7 @@ export const getAbekaCourseReport = query({
     const course = await ctx.db.get("classes", args.classId);
     if (
       !course?.isActive ||
-      (access.campus && course.campusId !== access.campus._id) ||
+      !canViewStudentCourse(access, course) ||
       !(await isStudentEnrolled(ctx, course, access.student._id))
     )
       return null;
@@ -520,11 +517,7 @@ export const getStudentDashboardStats = query({
         )
       : false;
 
-    const myClasses = await listActiveStudentClasses(
-      ctx,
-      user._id,
-      campus?._id,
-    );
+    const myClasses = await listViewableStudentClasses(ctx, access);
     let schoolId = campus?.schoolId;
     let gradeCampusId = campus?._id;
     if (!schoolId && myClasses.length > 0) {
@@ -840,11 +833,7 @@ export const listStudentPendingAttendance = query({
   handler: async (ctx, args) => {
     const access = await resolveStudentDashboardAccess(ctx, args);
     if (!access) throw new ConvexError("PERMISSION_DENIED");
-    const courses = await listActiveStudentClasses(
-      ctx,
-      access.student._id,
-      access.campus?._id,
-    );
+    const courses = await listViewableStudentClasses(ctx, access);
     const selected = courses.filter(
       (course) => !args.classId || course._id === args.classId,
     );
@@ -934,12 +923,8 @@ export const listStudentAttendanceHistory = query({
   handler: async (ctx, args) => {
     const access = await resolveStudentDashboardAccess(ctx, args);
     if (!access) throw new ConvexError("PERMISSION_DENIED");
-    const { viewer, student, campus } = access;
-    const classes = await listActiveStudentClasses(
-      ctx,
-      student._id,
-      campus?._id,
-    );
+    const { viewer, student } = access;
+    const classes = await listViewableStudentClasses(ctx, access);
     const classesById = new Map(classes.map((item) => [item._id, item]));
     if (args.classId) {
       const result = await ctx.db

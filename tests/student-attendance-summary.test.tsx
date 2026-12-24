@@ -19,6 +19,8 @@ const state = vi.hoisted(() => ({
     typeof TypedApi.student.listStudentPendingAttendance
   >["page"],
   loadPending: vi.fn(),
+  historyStatus: "Exhausted",
+  loadHistory: vi.fn(),
   pendingArgs: [] as unknown[],
 }));
 
@@ -97,8 +99,8 @@ vi.mock("convex/react", () => ({
                 (!args.status || item.status === args.status) &&
                 (!args.classId || item.classId === args.classId),
             ),
-      status: "Exhausted",
-      loadMore: vi.fn(),
+      status: state.historyStatus,
+      loadMore: state.loadHistory,
     };
   },
 }));
@@ -160,6 +162,8 @@ beforeEach(() => {
   state.pendingResults = [];
   state.pendingArgs = [];
   state.loadPending.mockClear();
+  state.historyStatus = "Exhausted";
+  state.loadHistory.mockClear();
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -346,6 +350,26 @@ test("mobile history owns its scroll and stacks attendance actions", () => {
   expect(
     screen.getByText("Geography 9").closest("article")?.className,
   ).toContain("max-w-full");
+});
+
+test("history keeps loading until a page is full, since rows of other courses are left out", () => {
+  state.historyStatus = "CanLoadMore";
+  const { rerender } = render(<StudentAttendanceSummary {...props} />);
+  expect(state.loadHistory).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: /absent/i }));
+  expect(screen.getByText("Geography 9")).toBeTruthy();
+  expect(state.loadHistory).toHaveBeenCalledTimes(1);
+  expect(state.loadHistory).toHaveBeenCalledWith(12);
+
+  state.historyStatus = "LoadingMore";
+  rerender(<StudentAttendanceSummary {...props} />);
+  state.historyStatus = "CanLoadMore";
+  rerender(<StudentAttendanceSummary {...props} />);
+  expect(state.loadHistory).toHaveBeenCalledTimes(2);
+
+  state.historyStatus = "Exhausted";
+  rerender(<StudentAttendanceSummary {...props} />);
+  expect(state.loadHistory).toHaveBeenCalledTimes(2);
 });
 
 test("on-demand pending history advances an empty filtered page to reach older pending sessions", () => {
