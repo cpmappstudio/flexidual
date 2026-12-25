@@ -2,7 +2,7 @@ import type { Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 
 export async function getInstitutionGrades(
-  ctx: QueryCtx | MutationCtx,
+  ctx: Pick<QueryCtx | MutationCtx, "db">,
   schoolId: Id<"schools">,
 ) {
   return await ctx.db

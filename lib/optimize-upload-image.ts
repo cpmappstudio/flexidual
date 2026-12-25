@@ -1,6 +1,6 @@
 export async function optimizeUploadImage(
   file: File,
-  { maxDimension = 1920, quality = 0.85 } = {},
+  { maxDimension = 1920, quality = 0.85, type = "image/webp" } = {},
 ): Promise<File> {
   if (
     !file.type.startsWith("image/") ||
@@ -21,18 +21,18 @@ export async function optimizeUploadImage(
       if (!context) return file;
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, "image/webp", quality),
+        canvas.toBlob(resolve, type, quality),
       );
       if (
         !blob ||
-        blob.type !== "image/webp" ||
+        blob.type !== type ||
         blob.size === 0 ||
         blob.size >= file.size
       )
         return file;
       return new File(
         [blob],
-        `${file.name.replace(/\.[^.]+$/, "").slice(0, 175)}.webp`,
+        `${file.name.replace(/\.[^.]+$/, "").slice(0, 175)}.${type.slice("image/".length)}`,
         { type: blob.type },
       );
     } finally {

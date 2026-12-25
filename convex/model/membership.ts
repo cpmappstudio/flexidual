@@ -1,5 +1,6 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { getInstitutionGrades } from "./grades";
 
 type DbCtx = Pick<QueryCtx | MutationCtx, "db">;
 type OrganizationType = "system" | "school" | "campus";
@@ -87,10 +88,23 @@ export async function getStudentGradeCode(
   return (await ctx.db.get(userId))?.grade;
 }
 
-export async function getStudentSchoolIds(
+/** The student's grade and its name in the institution. */
+export async function getStudentGrade(
   ctx: DbCtx,
   userId: Id<"users">,
+  schoolId: Id<"schools">,
+  campusId?: Id<"campuses">,
 ) {
+  const code = await getStudentGradeCode(ctx, userId, schoolId, campusId);
+  const name =
+    code &&
+    (await getInstitutionGrades(ctx, schoolId)).find(
+      (grade) => grade.code === code,
+    )?.name;
+  return { code, name: name || undefined };
+}
+
+export async function getStudentSchoolIds(ctx: DbCtx, userId: Id<"users">) {
   const assignments = await ctx.db
     .query("roleAssignments")
     .withIndex("by_user", (q) => q.eq("userId", userId))
@@ -110,10 +124,7 @@ export async function getStudentSchoolIds(
   return schoolIds;
 }
 
-export async function getSoleStudentCampusId(
-  ctx: DbCtx,
-  userId: Id<"users">,
-) {
+export async function getSoleStudentCampusId(ctx: DbCtx, userId: Id<"users">) {
   const assignments = await ctx.db
     .query("roleAssignments")
     .withIndex("by_user", (q) => q.eq("userId", userId))

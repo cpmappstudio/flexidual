@@ -2,7 +2,7 @@ import { convexTest } from "convex-test";
 import type { FunctionReturnType } from "convex/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { canSubmitCourseTask } from "./model/courseTaskAccess";
 import { assignOpenCourseTasksToStudent } from "./model/courseTaskPublication";
 import schema from "./schema";
@@ -452,6 +452,235 @@ test("student pending assignments follow delivery access, deadlines, and submiss
   expect((await pending()).every((task) => task.className === "Math 5")).toBe(
     true,
   );
+});
+
+test("the student home separates open work, missed graded work and reviewed work", async () => {
+  const s = await setup();
+  const grading = { maxPoints: 20, scaleMax: 100, decimalPlaces: 0 };
+  const add = (
+    title: string,
+    task: Partial<Doc<"courseTasks">>,
+    recipient: Partial<Doc<"courseTaskRecipients">> = {},
+    grade?: Partial<Doc<"courseTaskGrades">["published"]> & { points: number },
+  ) =>
+    s.t.run(async (ctx) => {
+      const taskId = await ctx.db.insert("courseTasks", {
+        classId: s.classId,
+        createdBy: s.users.teacher,
+        title,
+        grading,
+        releasedAt: NOW - 5 * DAY,
+        allowLateSubmissions: false,
+        updatedAt: NOW,
+        ...task,
+      });
+      const recipientId = await ctx.db.insert("courseTaskRecipients", {
+        taskId,
+        studentId: s.users.student,
+        classId: s.classId,
+        releasedAt: NOW - 5 * DAY,
+        assignedAt: NOW - 5 * DAY,
+        submissionRevision: recipient.submittedAt === undefined ? 0 : 1,
+        ...recipient,
+      });
+      if (grade)
+        await ctx.db.insert("courseTaskGrades", {
+          taskId,
+          classId: s.classId,
+          studentId: s.users.student,
+          recipientId,
+          version: 1,
+          published: {
+            submissionRevision: recipient.submittedAt === undefined ? 0 : 1,
+            updatedAt: NOW - HOUR,
+            authorId: s.users.teacher,
+            ...grade,
+          } as Doc<"courseTaskGrades">["published"],
+          lastOperationId: title,
+          lastOperationBy: s.users.teacher,
+          lastOperationKind: "publish",
+        });
+      return { taskId, recipientId };
+    });
+  const quiz = { durationMinutes: 30 };
+  const feedback = (updatedAt: number) => ({
+    text: "Well done",
+    authorId: s.users.teacher,
+    createdAt: updatedAt,
+    updatedAt,
+    forRevision: 1,
+  });
+  await add("Late", { dueAt: NOW - HOUR, allowLateSubmissions: true });
+  await add(
+    "Quiz in progress",
+    { kind: "quiz", quiz, dueAt: NOW + 10 * 60_000 },
+    { quizAttempt: { startedAt: NOW, timeLimitAt: NOW + 30 * 60_000 } },
+  );
+  await add("Missed", { dueAt: NOW - DAY });
+  await add("Closed by teacher", { manuallyClosedAt: NOW - HOUR });
+  await add("Missed without grading", { dueAt: NOW - 2, grading: undefined });
+  await add(
+    "Missed quiz with a zero",
+    { kind: "quiz", quiz: { ...quiz, closedAt: NOW - 2 }, dueAt: NOW - 2 },
+    {},
+    { points: 0, source: "no_attempt" } as { points: number },
+  );
+  await add("Graded on paper", { dueAt: NOW - 3 }, {}, { points: 18 });
+  await add(
+    "Commented",
+    {},
+    { submittedAt: NOW - DAY, feedback: feedback(NOW - 2 * HOUR) },
+  );
+  await add(
+    "Resubmitted after its grade",
+    {},
+    { submittedAt: NOW, submissionRevision: 2 },
+    { points: 5 },
+  );
+  await add("Waiting for review", {}, { submittedAt: NOW });
+  const corrected = await add("Corrected", {}, { submittedAt: NOW - DAY });
+  await s.t.run((ctx) =>
+    ctx.db.insert("courseTaskFiles", {
+      taskId: corrected.taskId,
+      recipientId: corrected.recipientId,
+      kind: "submission",
+      uploadedBy: s.users.student,
+      name: "work.pdf",
+      contentType: "application/pdf",
+      size: 1,
+      state: "active",
+      lastCorrection: {
+        authorId: s.users.teacher,
+        updatedAt: NOW - 3 * HOUR,
+        saveId: "one",
+      },
+    }),
+  );
+
+  const home = await s.student.query(api.courseTasks.listMyHomeTasks, {
+    classIds: [s.classId],
+    now: NOW,
+  });
+  expect(home.pending).toMatchObject([
+    { title: "Late", quiz: false },
+    {
+      title: "Quiz in progress",
+      quiz: true,
+      quizEndsAt: NOW + 10 * 60_000,
+      individualAccess: false,
+    },
+  ]);
+  expect(home.missed.map((task) => [task.title, task.closedAt])).toEqual([
+    ["Missed quiz with a zero", NOW - 2],
+    ["Closed by teacher", NOW - HOUR],
+    ["Missed", NOW - DAY],
+  ]);
+  expect(
+    (await s.student.query(api.courseTasks.listMyReviewed, {})).map(
+      ({ title, grade, comment, correctedFile }) => ({
+        title,
+        grade,
+        comment,
+        correctedFile,
+      }),
+    ),
+  ).toEqual([
+    {
+      title: "Graded on paper",
+      grade: { points: 18, max: 20 },
+      comment: undefined,
+      correctedFile: false,
+    },
+    {
+      title: "Commented",
+      grade: undefined,
+      comment: "Well done",
+      correctedFile: false,
+    },
+    {
+      title: "Corrected",
+      grade: undefined,
+      comment: undefined,
+      correctedFile: true,
+    },
+  ]);
+  // For the staff: no grade yet, or handed in again after its grade.
+  await add("Graded", {}, { submittedAt: NOW }, { points: 9 });
+  const drafted = await add("Draft saved", {}, { submittedAt: NOW });
+  await s.t.run((ctx) =>
+    ctx.db.insert("courseTaskGrades", {
+      taskId: drafted.taskId,
+      classId: s.classId,
+      studentId: s.users.student,
+      recipientId: drafted.recipientId,
+      version: 1,
+      draft: {
+        points: 7,
+        submissionRevision: 1,
+        updatedAt: NOW,
+        authorId: s.users.teacher,
+      },
+      lastOperationId: "draft",
+      lastOperationBy: s.users.teacher,
+      lastOperationKind: "draft",
+    }),
+  );
+  await add("Not graded work", { grading: undefined }, { submittedAt: NOW });
+  await add("Older quiz", { kind: "quiz", quiz }, { submittedAt: NOW - 9 });
+  const campus = await s.t.run((ctx) => ctx.db.get("campuses", s.campusId));
+  const target = { studentId: s.users.student, orgSlug: campus!.slug };
+  expect(
+    (await s.admin.query(api.courseTasks.listStudentToGrade, target))
+      .map(({ title, quiz }) => [title, quiz] as const)
+      .sort(([first], [second]) => first.localeCompare(second)),
+  ).toEqual([
+    ["Commented", false],
+    ["Corrected", false],
+    ["Older quiz", true],
+    ["Resubmitted after its grade", false],
+    ["Waiting for review", false],
+  ]);
+  expect(
+    await s.student.query(api.courseTasks.listStudentToGrade, target),
+  ).toEqual([]);
+  expect(
+    await s.outsider.query(api.courseTasks.listMyHomeTasks, {
+      classIds: [s.classId],
+      now: NOW,
+    }),
+  ).toEqual({ pending: [], missed: [] });
+  expect(await s.outsider.query(api.courseTasks.listMyReviewed, {})).toEqual(
+    [],
+  );
+});
+
+test("the next class of each course skips cancelled ones", async () => {
+  const s = await setup();
+  await s.t.run(async (ctx) => {
+    for (const [hours, status] of [
+      [-2, "completed"],
+      [1, "cancelled"],
+      [26, "scheduled"],
+      [50, "scheduled"],
+    ] as const)
+      await ctx.db.insert("classSchedule", {
+        classId: s.classId,
+        scheduledStart: NOW + hours * HOUR,
+        scheduledEnd: NOW + (hours + 1) * HOUR,
+        roomName: `room-${hours}`,
+        status,
+        isLive: false,
+        isRecurring: false,
+        createdAt: NOW,
+        createdBy: s.users.teacher,
+      });
+  });
+  expect(
+    await s.student.query(api.student.listMyNextClasses, { from: NOW }),
+  ).toEqual([{ classId: s.classId, start: NOW + 26 * HOUR, timeZone: "UTC" }]);
+  expect(
+    await s.outsider.query(api.student.listMyNextClasses, { from: NOW }),
+  ).toEqual([]);
 });
 
 test("profile visitors see only the selected student's pending assignments", async () => {

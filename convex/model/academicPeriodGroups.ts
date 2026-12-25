@@ -2,6 +2,7 @@ import { ConvexError, v, type Infer } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { isValidTimeZone, toCivilDate } from "../../lib/time-zone";
+import { acceptsFinalGrade, FINAL_GRADE_CATEGORY } from "../../lib/gradebook";
 import { getCourseGradingSchool } from "./grading";
 import { getClassTimeZone } from "./timeZone";
 
@@ -43,16 +44,25 @@ export type TaskAcademicPeriodGroupSelection = Infer<
   typeof taskAcademicPeriodGroupSelectionValidator
 >;
 
+/** The course's academic period, or null when it is not its institution's. */
+export async function getCoursePeriod(
+  ctx: QueryCtx | MutationCtx,
+  course: Doc<"classes">,
+) {
+  if (!course.academicPeriodId) return null;
+  const period = await ctx.db.get("academicPeriods", course.academicPeriodId);
+  const schoolId =
+    course.schoolId ?? (await getCourseGradingSchool(ctx, course))._id;
+  return period?.schoolId === schoolId ? period : null;
+}
+
 export async function getCoursePeriodGroups(
   ctx: QueryCtx | MutationCtx,
   course: Doc<"classes">,
 ): Promise<CoursePeriodGroups | undefined> {
   if (!course.academicPeriodId) return undefined;
-  const period = await ctx.db.get("academicPeriods", course.academicPeriodId);
-  const schoolId =
-    course.schoolId ?? (await getCourseGradingSchool(ctx, course))._id;
-  if (!period || period.schoolId !== schoolId)
-    throw new ConvexError("INVALID_ACADEMIC_PERIOD");
+  const period = await getCoursePeriod(ctx, course);
+  if (!period) throw new ConvexError("INVALID_ACADEMIC_PERIOD");
   if (!period.groups) return undefined;
   const timeZone = await getClassTimeZone(ctx, course);
   if (!timeZone || !isValidTimeZone(timeZone))
@@ -100,8 +110,22 @@ export async function resolveTaskAcademicPeriodGroup(
     ("version" in requested && requested.version !== configuration.version)
   )
     throw new ConvexError("ACADEMIC_PERIOD_GROUPS_CHANGED");
-  if (!configuration.groups.some((group) => group.id === requested.groupId))
-    throw new ConvexError("INVALID_TASK_PERIOD_GROUP");
+  const group = configuration.groups.find(({ id }) => id === requested.groupId);
+  if (!group) throw new ConvexError("INVALID_TASK_PERIOD_GROUP");
+  if (acceptsFinalGrade(group)) throw new ConvexError("CUT_HAS_FINAL_GRADE");
+  // The cut may have been extended after its final grades were saved.
+  const finals = await ctx.db
+    .query("courseGradebookColumns")
+    .withIndex("by_classId_and_category", (q) =>
+      q.eq("classId", course._id).eq("category", FINAL_GRADE_CATEGORY),
+    )
+    .collect();
+  if (
+    finals.some(
+      (column) => column.academicPeriodGroup?.groupId === requested.groupId,
+    )
+  )
+    throw new ConvexError("CUT_HAS_FINAL_GRADE");
   return {
     periodId: configuration.periodId,
     groupId: requested.groupId,

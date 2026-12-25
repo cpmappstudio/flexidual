@@ -57,6 +57,13 @@ test.each([
   },
 );
 
+test("keeps the requested format", async () => {
+  const f = fixture();
+  const result = await optimizeUploadImage(f.file, { type: "image/png" });
+  expect([result.name, result.type]).toEqual(["question.png", "image/png"]);
+  expect(result.size).toBeLessThan(f.file.size);
+});
+
 test.each(["null", "empty", "unsupported", "larger", "throw"])(
   "retains the original if encoding returns %s",
   async (failure) => {

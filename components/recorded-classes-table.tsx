@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQueries } from "convex/react";
 import type {
@@ -73,10 +73,16 @@ export function useRecordingText() {
 /** The player keeps its own copy of the class: paging must not close it. */
 export function useRecordingPlayer() {
   const [selected, setSelected] = useState<
-    RecordedRow & { timeZone: string }
+    Pick<RecordedRow, "scheduleId" | "className" | "start"> & {
+      end?: number;
+      timeZone: string;
+    }
   >();
-  const watch: WatchRecording = (row, timeZone) =>
-    setSelected({ ...row, timeZone });
+  const watch = useCallback(
+    (row: Omit<NonNullable<typeof selected>, "timeZone">, timeZone: string) =>
+      setSelected({ ...row, timeZone }),
+    [],
+  );
   const player = selected && (
     <RecordingPlayerModal
       scheduleId={selected.scheduleId}

@@ -159,7 +159,7 @@ flexidual
 │  ├─ convex-client-provider.tsx
 │  ├─ dashboards
 │  │  ├─ admin-dashboard.tsx
-│  │  ├─ student-hub-page.tsx
+│  │  ├─ student-home
 │  │  └─ teaching-dashboard.tsx
 │  ├─ dynamic-breadcrumb.tsx
 │  ├─ flexidual-header.tsx

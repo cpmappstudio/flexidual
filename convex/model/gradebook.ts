@@ -70,6 +70,9 @@ export const gradebookResponseValidator = v.object({
   ungroupedAvailable: v.boolean(),
   timeZone: v.string(),
   closed: v.optional(v.boolean()),
+  // The cut takes final grades: neither activities nor columns.
+  finalGradeOnly: v.optional(v.boolean()),
+  finalGradeAvailable: v.optional(v.boolean()),
   policy: gradingPolicyValidator,
   weights: v.union(gradingWeightsValidator, v.null()),
   cellBatches: v.array(v.array(gradebookCellRequest)),

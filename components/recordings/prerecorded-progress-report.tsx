@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, type ReactElement } from "react";
 import { usePaginatedQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Video } from "lucide-react";
+import { PlayCircle } from "lucide-react";
 import { useFormatter, useTranslations } from "next-intl";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -27,9 +27,16 @@ type Row = FunctionReturnType<
 type Props = { course: Course; studentId?: string; orgSlug: string };
 const PAGE_SIZE = 10;
 
-function Report({ course, studentId, orgSlug }: Props) {
+/** How much of each prerecorded class a student watched. */
+export function PrerecordedProgressTable({
+  course,
+  studentId,
+  orgSlug,
+  onWatch,
+}: Props & { onWatch?: (row: Row) => void }) {
   const t = useTranslations("recordings");
   const common = useTranslations("common");
+  const watchLabel = useTranslations("recordedClasses")("watch");
   const format = useFormatter();
   const { results, status, loadMore } = usePaginatedQuery(
     api.videoViewingProgress.courseReport,
@@ -62,6 +69,25 @@ function Report({ course, studentId, orgSlug }: Props) {
           </div>
         ),
       },
+      ...(onWatch
+        ? [
+            {
+              id: "watch",
+              header: () => <span className="sr-only">{watchLabel}</span>,
+              cell: ({ row }) => (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label={`${watchLabel}: ${row.original.name}`}
+                  onClick={() => onWatch(row.original)}
+                >
+                  <PlayCircle aria-hidden />
+                  {watchLabel}
+                </Button>
+              ),
+            } satisfies ColumnDef<Row>,
+          ]
+        : []),
       {
         accessorKey: "percentage",
         header: t("watched"),
@@ -97,7 +123,7 @@ function Report({ course, studentId, orgSlug }: Props) {
           ),
       },
     ],
-    [course.timeZone, format, t],
+    [course.timeZone, format, onWatch, t, watchLabel],
   );
   if (results.length === 0 && status !== "Exhausted")
     return <Spinner aria-label={common("loading")} />;
@@ -123,26 +149,21 @@ function Report({ course, studentId, orgSlug }: Props) {
   );
 }
 
-export function PrerecordedProgressReport(props: Props) {
+/** Opens the progress of a course from the button it receives. */
+export function PrerecordedProgressReport({
+  children,
+  ...props
+}: Props & { children: ReactElement }) {
   const t = useTranslations("recordings");
   return (
     <Dialog>
-      <DialogTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={`${t("viewingProgress")} · ${props.course.className}`}
-          title={t("viewingProgress")}
-        >
-          <Video aria-hidden="true" />
-        </Button>
-      </DialogTrigger>
+      <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent className="sm:max-w-2xl max-h-[85dvh] overflow-y-auto">
         <DialogTitle>
           {t("viewingProgress")} · {props.course.className}
         </DialogTitle>
         <DialogDescription>{t("viewingProgressHint")}</DialogDescription>
-        <Report {...props} />
+        <PrerecordedProgressTable {...props} />
       </DialogContent>
     </Dialog>
   );

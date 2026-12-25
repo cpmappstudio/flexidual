@@ -138,6 +138,7 @@ test("reports preserve zero, partial and unknown progress without exposing stora
     "lastProgressAt",
     "name",
     "percentage",
+    "scheduleId",
     "scheduledStart",
     "videoId",
   ]);
@@ -192,7 +193,7 @@ test("replaying covered video preserves the saved-progress date and does not rew
 
 test("dashboard report capabilities follow course permissions and revocation", async () => {
   const s = await setup();
-  const otherCourse = await s.t.run(async (ctx) => {
+  await s.t.run(async (ctx) => {
     const course = (await ctx.db.get(s.classId))!;
     const id = await ctx.db.insert("classes", {
       schoolId: s.schoolId,
@@ -211,7 +212,6 @@ test("dashboard report capabilities follow course permissions and revocation", a
       enrolledAt: NOW,
       enrolledBy: s.users.admin,
     });
-    return id;
   });
   const target = { studentId: s.users.student, orgSlug: "reports" };
   for (const client of [s.teacher, s.multigrade]) {
@@ -220,13 +220,11 @@ test("dashboard report capabilities follow course permissions and revocation", a
       target,
     );
     expect(
-      dashboard?.classes.find((course) => course.classId === s.classId)
-        ?.canViewPrerecordedProgress,
-    ).toBe(true);
-    expect(
-      dashboard?.classes.find((course) => course.classId === otherCourse)
-        ?.canViewPrerecordedProgress,
-    ).toBe(false);
+      dashboard?.classes.map((course) => [
+        course.classId,
+        course.canViewPrerecordedProgress,
+      ]),
+    ).toEqual([[s.classId, true]]);
   }
   for (const [client, args] of [
     [s.admin, target],

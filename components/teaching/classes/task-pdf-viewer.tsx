@@ -23,6 +23,7 @@ import {
   type HistoryPlugin,
   type PDFViewerConfig,
   type PluginRegistry,
+  type PrintPlugin,
 } from "@embedpdf/react-pdf-viewer";
 
 const inkBehavior: AnnotationTool<PdfInkAnnoObject>["behavior"] = {
@@ -65,7 +66,10 @@ function applyReadOnly(registry: PluginRegistry, readOnly: boolean) {
     .setDisabledCategories(categories);
 }
 
-export type TaskPdfViewerHandle = { exportPdf: () => Promise<Blob> };
+export type TaskPdfViewerHandle = {
+  exportPdf: () => Promise<Blob>;
+  print: () => Promise<void>;
+};
 
 export default function TaskPdfViewer({
   src,
@@ -115,6 +119,13 @@ export default function TaskPdfViewer({
         return new Blob([await exporter.saveAsCopy().toPromise()], {
           type: "application/pdf",
         });
+      },
+      async print() {
+        const printer = registry.current
+          ?.getPlugin<PrintPlugin>("print")
+          ?.provides();
+        if (!printer) throw new Error("PDF_NOT_READY");
+        await printer.print().toPromise();
       },
     }),
     [],

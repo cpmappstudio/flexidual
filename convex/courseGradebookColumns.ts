@@ -12,19 +12,26 @@ import {
 } from "./model/courseTaskAccess";
 import { isActiveStudentEnrolled } from "./model/enrollments";
 import {
+  getCourseGradingPolicy,
   getCourseGradingSchool,
   gradingConfigurationValidator,
   resolveTaskGrading,
 } from "./model/grading";
 import { getCourseGradingWeights } from "./model/gradingWeights";
 import {
+  getCoursePeriodGroups,
   resolveTaskAcademicPeriodGroup,
   taskAcademicPeriodGroupSelectionValidator,
 } from "./model/academicPeriodGroups";
 import { getGradebookEntries } from "./model/gradebookColumns";
 import { getGradingCategories } from "../lib/grading-weights";
 import { isValidPoints, sameGradingConfiguration } from "../lib/grading";
-import { MAX_GRADEBOOK_ACTIVITIES } from "../lib/gradebook";
+import {
+  acceptsFinalGrade,
+  FINAL_GRADE_CATEGORY,
+  GRADEBOOK_CELL_BUDGET,
+  MAX_GRADEBOOK_ACTIVITIES,
+} from "../lib/gradebook";
 
 const definition = {
   title: v.string(),
@@ -191,6 +198,84 @@ export const create = mutation({
       createdBy: user._id,
       createdAt: Date.now(),
     });
+  },
+});
+
+// Records the grade of a whole cut in one step, without activities or categories.
+export const saveFinalGrades = mutation({
+  args: {
+    classId: v.id("classes"),
+    groupId: v.string(),
+    title: v.string(),
+    grades: v.array(v.object({ studentId: v.id("users"), points: v.number() })),
+  },
+  returns: v.null(),
+  handler: async (ctx, { classId, groupId, title: name, grades }) => {
+    const user = await getCurrentUserOrThrow(ctx);
+    const course = await requireTaskManager(ctx, classId, user._id);
+    await requireOpenCourse(ctx, course, Date.now());
+    const title = name.trim();
+    if (!title || title.length > 160)
+      throw new ConvexError("INVALID_GRADEBOOK_TITLE");
+    const configuration = await getCoursePeriodGroups(ctx, course);
+    if (
+      !configuration?.groups.some(
+        (group) => group.id === groupId && acceptsFinalGrade(group),
+      )
+    )
+      throw new ConvexError("INVALID_TASK_PERIOD_GROUP");
+    const { tasks, columns } = await getGradebookEntries(
+      ctx,
+      classId,
+      groupId,
+      1,
+    );
+    if (tasks.length || columns.length)
+      throw new ConvexError("GRADEBOOK_CHANGED");
+    if (
+      !grades.length ||
+      grades.length > GRADEBOOK_CELL_BUDGET ||
+      new Set(grades.map(({ studentId }) => studentId)).size !== grades.length
+    )
+      throw new ConvexError("INVALID_GRADEBOOK_REQUEST");
+    const [policy, school] = await Promise.all([
+      getCourseGradingPolicy(ctx, course),
+      getCourseGradingSchool(ctx, course),
+    ]);
+    const grading = (await resolveTaskGrading(ctx, course, {
+      maxPoints: policy.scaleMax,
+    }))!;
+    const operationId = `final:${groupId}`;
+    const now = Date.now();
+    const columnId = await ctx.db.insert("courseGradebookColumns", {
+      classId,
+      schoolId: school._id,
+      title,
+      category: FINAL_GRADE_CATEGORY,
+      grading,
+      academicPeriodGroup: { periodId: configuration.periodId, groupId },
+      version: 0,
+      operationId,
+      createdBy: user._id,
+      createdAt: now,
+    });
+    for (const { studentId, points } of grades) {
+      if (!(await isActiveStudentEnrolled(ctx, course, studentId)))
+        throw new ConvexError("INVALID_STUDENT");
+      if (!isValidPoints(points, grading.maxPoints, grading.decimalPlaces))
+        throw new ConvexError("INVALID_TASK_GRADE");
+      await ctx.db.insert("courseGradebookGrades", {
+        columnId,
+        classId,
+        studentId,
+        points,
+        version: 1,
+        operationId,
+        updatedBy: user._id,
+        updatedAt: now,
+      });
+    }
+    return null;
   },
 });
 

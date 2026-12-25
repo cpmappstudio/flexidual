@@ -16,6 +16,7 @@ import {
 import { isStudentEnrolled } from "./model/enrollments";
 import { canAccessClass } from "./permissions";
 import {
+  canViewStudentCourse,
   resolveStudentDashboardAccess,
   studentDashboardTargetValidator,
 } from "./model/studentDashboardAccess";
@@ -45,6 +46,7 @@ const limiter = new RateLimiter(components.rateLimiter, {
 
 const reportRow = v.object({
   videoId: v.id("classSessionVideos"),
+  scheduleId: v.id("classSchedule"),
   scheduledStart: v.number(),
   name: v.string(),
   percentage: v.union(v.number(), v.null()),
@@ -71,7 +73,7 @@ export const courseReport = query({
       !access?.viewer.isActive ||
       !access.student.isActive ||
       !course?.isActive ||
-      (access.campus && course.campusId !== access.campus._id) ||
+      !canViewStudentCourse(access, course) ||
       !(await isStudentEnrolled(ctx, course, access.student._id)) ||
       !(await canAccessClass(ctx, access.viewer._id, course))
     )
@@ -102,6 +104,7 @@ export const courseReport = query({
         const watchedMs = progress?.watchedMs ?? 0;
         return {
           videoId: video._id,
+          scheduleId: schedule._id,
           scheduledStart: schedule.scheduledStart,
           name: video.name,
           percentage:

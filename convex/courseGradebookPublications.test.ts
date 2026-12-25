@@ -391,6 +391,28 @@ test.each([true, false])(
     expect(await read()).toMatchObject({
       published: { points: 0, source: "no_attempt" },
     });
+    const result = { grade: 3, scaleMax: 5, decimalPlaces: 2 };
+    expect(
+      await student.query(api.courseGradebookPublications.listMyGrades, {}),
+    )
+      // A school without cuts only has the course's final grade.
+      .toEqual([
+        grouped
+          ? {
+              classId: f.classId,
+              cuts: [
+                { name: "First", result },
+                { name: "Second", result: null },
+              ],
+              final: null,
+            }
+          : { classId: f.classId, cuts: [], final: result },
+      ]);
+    expect(
+      await f.t
+        .withIdentity({ subject: "outsider" })
+        .query(api.courseGradebookPublications.listMyGrades, {}),
+    ).toEqual([]);
     expect(
       await student.query(api.courseGradebookPublications.getMyGrades, f.args),
     ).toMatchObject({ publication: { total: { grade: 3 } } });
@@ -3090,5 +3112,143 @@ test("a cut with no active students cannot be published", async () => {
   expect((await state(f)).latest).toMatchObject({
     status: "blocked",
     processedStudents: 0,
+  });
+});
+
+async function closedCutCourse() {
+  const f = await setup({ columns: 0 });
+  vi.setSystemTime(Date.UTC(2027, 0, 5));
+  await f.t.run(async ({ db }) => {
+    await db.patch("academicPeriods", f.periodId, {
+      startDate: "2026-08-19",
+      endDate: "2027-05-28",
+      groups: [
+        { id: "first", name: "Q1", endDate: "2026-10-16", weightBps: 5000 },
+        { id: "second", name: "Q3", endDate: "2027-05-28", weightBps: 5000 },
+      ],
+    });
+    // Every weighted category stays empty in the closed cut.
+    await db.patch("schools", f.schoolId, {
+      gradingWeights: [
+        { category: "assignment", weightBps: 4000 },
+        { category: "quiz", weightBps: 6000 },
+      ],
+    });
+  });
+  return f;
+}
+
+test("a closed cut takes one final grade per student and publishes it without activities or categories", async () => {
+  const f = await closedCutCourse();
+  const read = () =>
+    f.teacher.query(api.courseGradebook.get, {
+      ...f.args,
+      studentIds: f.studentIds,
+      pageIndex: 0,
+      now: Date.now(),
+    });
+  expect(await read()).toMatchObject({
+    finalGradeOnly: true,
+    finalGradeAvailable: true,
+  });
+  const [first, second, third] = f.studentIds;
+  await f.teacher.mutation(api.courseGradebookColumns.saveFinalGrades, {
+    ...f.args,
+    groupId: "first",
+    title: "Final grade",
+    grades: [
+      { studentId: first, points: 4.4 },
+      { studentId: second, points: 0 },
+    ],
+  });
+  const report = await read();
+  expect(report).toMatchObject({
+    finalGradeOnly: true,
+    finalGradeAvailable: false,
+  });
+  expect(
+    completeGradebookReport(report, []).rows.map(({ total }) => total.grade),
+  ).toEqual([4.4, 0, null]);
+  const readiness = () =>
+    readReadiness(f, { ...f.args, studentIds: f.studentIds });
+  expect((await readiness()).map((row) => row.canPublish)).toEqual([
+    true,
+    true,
+    false,
+  ]);
+  await f.teacher.mutation(api.courseGradebookColumns.saveGrade, {
+    columnId: report.activities[0].id as (typeof f.columnIds)[number],
+    studentId: third,
+    points: 3,
+    comment: "",
+    expectedVersion: 0,
+    expectedColumnVersion: 0,
+    operationId: "third",
+  });
+  const publicationId = await prepare(f);
+  await f.teacher.mutation(api.courseGradebookPublications.publish, {
+    publicationId,
+  });
+  expect(
+    await f.t
+      .withIdentity({ subject: "student-0" })
+      .query(api.courseGradebookPublications.getMyGrades, f.args),
+  ).toMatchObject({
+    publication: {
+      total: { grade: 4.4, provisional: false },
+      activities: [{ title: "Final grade" }],
+    },
+  });
+});
+
+test("final grades are limited to empty closed cuts, staff of the course and valid enrolled grades", async () => {
+  const f = await closedCutCourse();
+  const [studentId] = f.studentIds;
+  const args = {
+    classId: f.classId,
+    groupId: "first",
+    title: "Final grade",
+    grades: [{ studentId, points: 4 }],
+  };
+  const save = api.courseGradebookColumns.saveFinalGrades;
+  await expect(
+    f.teacher.mutation(save, { ...args, groupId: "second" }),
+  ).rejects.toThrow("INVALID_TASK_PERIOD_GROUP");
+  await expect(
+    f.t.withIdentity({ subject: "outsider" }).mutation(save, args),
+  ).rejects.toThrow("PERMISSION_DENIED");
+  await expect(
+    f.teacher.mutation(save, { ...args, grades: [{ studentId, points: 6 }] }),
+  ).rejects.toThrow("INVALID_TASK_GRADE");
+  await expect(
+    f.teacher.mutation(save, {
+      ...args,
+      grades: [{ studentId: f.outsiderId, points: 4 }],
+    }),
+  ).rejects.toThrow("INVALID_STUDENT");
+  const task = {
+    classId: f.classId,
+    title: "Essay",
+    grading: { maxPoints: 5 },
+    gradingCategory: "assignment",
+  };
+  const group = (groupId: string) => ({
+    academicPeriodGroup: { periodId: f.periodId, groupId, version: 0 },
+  });
+  // Activities are refused even before the cut has its final grade.
+  await expect(
+    f.teacher.mutation(api.courseTasks.create, { ...task, ...group("first") }),
+  ).rejects.toThrow("CUT_HAS_FINAL_GRADE");
+  // A rejected list leaves nothing behind.
+  expect(
+    await f.t.run(({ db }) => db.query("courseGradebookColumns").collect()),
+  ).toEqual([]);
+  await f.teacher.mutation(save, args);
+  await expect(f.teacher.mutation(save, args)).rejects.toThrow(
+    "GRADEBOOK_CHANGED",
+  );
+  await f.teacher.mutation(api.courseTasks.create, {
+    ...task,
+    ...group("second"),
   });
 });

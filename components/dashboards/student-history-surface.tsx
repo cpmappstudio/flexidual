@@ -17,6 +17,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { useOpenerFocus } from "@/hooks/use-opener-focus";
 
 export function StudentHistorySurface({
   open,
@@ -32,11 +33,13 @@ export function StudentHistorySurface({
   children: ReactNode;
 }) {
   const isMobile = useIsMobile();
+  const focusProps = useOpenerFocus();
 
   if (isMobile) {
     return (
       <Sheet open={open} onOpenChange={onOpenChange}>
         <SheetContent
+          {...focusProps}
           side="bottom"
           className="h-[92dvh] max-h-[92dvh] gap-0 overflow-hidden overscroll-contain rounded-t-[2rem] p-0 pb-[env(safe-area-inset-bottom)]"
         >
@@ -58,7 +61,10 @@ export function StudentHistorySurface({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="grid max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-4xl">
+      <DialogContent
+        {...focusProps}
+        className="grid max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-4xl"
+      >
         <DialogHeader className="border-b px-6 py-5">
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="sr-only">

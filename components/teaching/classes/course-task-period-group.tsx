@@ -10,6 +10,7 @@ import {
   academicPeriodGroupForDate,
   academicPeriodGroupRanges,
 } from "@/lib/academic-period-groups";
+import { acceptsFinalGrade } from "@/lib/gradebook";
 import { dateInTimeZone, localDateTimeToUtc } from "@/lib/time-zone";
 import { Label } from "@/components/ui/label";
 import {
@@ -57,7 +58,14 @@ export function useTaskPeriodGroup({
       // Date fields validate incomplete or invalid input before saving.
     }
   }
-  const value = stale ? "" : (manual?.groupId ?? automatic ?? "");
+  const options = configuration
+    ? academicPeriodGroupRanges(
+        configuration.startDate,
+        configuration.groups,
+      ).filter((group) => !acceptsFinalGrade(group))
+    : [];
+  const suggested = options.find((group) => group.id === automatic)?.id;
+  const value = stale ? "" : (manual?.groupId ?? suggested ?? "");
   const selection: TaskAcademicPeriodGroupSelection | undefined =
     active && configuration && value
       ? {
@@ -80,6 +88,7 @@ export function useTaskPeriodGroup({
     value,
     selection,
     error,
+    options,
     choose(groupId: string) {
       if (configuration)
         setManual({
@@ -139,10 +148,7 @@ export function TaskPeriodGroupField({
             </SelectValue>
           </SelectTrigger>
           <SelectContent>
-            {academicPeriodGroupRanges(
-              state.configuration.startDate,
-              state.configuration.groups,
-            ).map((group) => (
+            {state.options.map((group) => (
               <SelectItem key={group.id} value={group.id} className="min-h-11">
                 {t("option", {
                   name: group.name,
@@ -170,6 +176,7 @@ export function TaskPeriodGroupField({
 export function taskPeriodGroupErrorKey(code: string) {
   if (code.includes("TASK_PERIOD_GROUP_REQUIRED")) return "required";
   if (code.includes("INVALID_TASK_PERIOD_GROUP")) return "invalid";
+  if (code.includes("CUT_HAS_FINAL_GRADE")) return "finalGrade";
   if (
     code.includes("ACADEMIC_PERIOD_GROUPS_CHANGED") ||
     code.includes("TASK_PERIOD_GROUP_CHANGED")

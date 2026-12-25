@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   stop: vi.fn(),
   commit: vi.fn(),
   saveAsCopy: vi.fn(),
+  print: vi.fn(),
   setLocked: vi.fn(),
   setActiveTool: vi.fn(),
   setDisabledCategories: vi.fn(),
@@ -48,6 +49,7 @@ vi.mock("@embedpdf/react-pdf-viewer", () => ({
             onHistoryChange: () => state.stop,
             commit: () => ({ toPromise: state.commit }),
             saveAsCopy: () => ({ toPromise: state.saveAsCopy }),
+            print: () => ({ toPromise: state.print }),
           }),
         }),
       });
@@ -135,6 +137,16 @@ test("failed annotation commits reject export instead of producing an incomplete
   render(<TaskPdfViewer src="blob:pdf" name="work.pdf" viewerRef={viewer} />);
   await expect(viewer.current!.exportPdf()).rejects.toThrow("COMMIT_FAILED");
   expect(state.saveAsCopy).not.toHaveBeenCalled();
+});
+
+test("printing says when the document could not be printed", async () => {
+  state.print.mockResolvedValueOnce(undefined);
+  const viewer = createRef<TaskPdfViewerHandle>();
+  render(<TaskPdfViewer src="blob:pdf" name="report.pdf" viewerRef={viewer} />);
+  await viewer.current!.print();
+  expect(state.print).toHaveBeenCalledOnce();
+  state.print.mockRejectedValueOnce(new Error("PRINT_FAILED"));
+  await expect(viewer.current!.print()).rejects.toThrow("PRINT_FAILED");
 });
 
 test("switching from preview to correction unlocks the same viewer without reloading its document", () => {

@@ -73,10 +73,11 @@ export async function getCourseEndAt(
   return getUtcDayRange(endDate, timeZone).to - 1;
 }
 
-export async function canSubmitCourseTask(
-  ctx: QueryCtx | MutationCtx,
+/** Whether an activity accepts work, in a course that ends at `endAt`. */
+export function isTaskOpen(
   course: Doc<"classes">,
   task: Doc<"courseTasks">,
+  endAt: number | undefined,
   now: number,
   recipient?: Pick<Doc<"courseTaskRecipients">, "quizAccess">,
 ) {
@@ -87,7 +88,6 @@ export async function canSubmitCourseTask(
     task.manuallyClosedAt !== undefined
   )
     return false;
-  const endAt = await getCourseEndAt(ctx, course);
   if (endAt === undefined || now > endAt) return false;
   if (task.kind === "quiz") {
     const access = recipient?.quizAccess;
@@ -105,6 +105,32 @@ export async function canSubmitCourseTask(
   return (
     task.dueAt === undefined || now <= task.dueAt || task.allowLateSubmissions
   );
+}
+
+export async function canSubmitCourseTask(
+  ctx: QueryCtx | MutationCtx,
+  course: Doc<"classes">,
+  task: Doc<"courseTasks">,
+  now: number,
+  recipient?: Pick<Doc<"courseTaskRecipients">, "quizAccess">,
+) {
+  const endAt = await getCourseEndAt(ctx, course);
+  return isTaskOpen(course, task, endAt, now, recipient);
+}
+
+/** When an activity stops accepting this student's work, if that is set. */
+export function getTaskClosedAt(
+  task: Doc<"courseTasks">,
+  endAt: number | undefined,
+  recipient: Pick<Doc<"courseTaskRecipients">, "quizAccess">,
+) {
+  const { dueAt } = quizTaskForRecipient(task, recipient);
+  const ends = [
+    task.manuallyClosedAt,
+    task.kind === "quiz" || !task.allowLateSubmissions ? dueAt : undefined,
+    endAt,
+  ].filter((at) => at !== undefined);
+  return ends.length ? Math.min(...ends) : undefined;
 }
 
 export async function getCourseTaskAccess(

@@ -1,10 +1,4 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { FunctionReturnType } from "convex/server";
 import type { api as TypedApi } from "@/convex/_generated/api";
@@ -19,6 +13,8 @@ const state = vi.hoisted(() => ({
     typeof TypedApi.student.listStudentPendingAttendance
   >["page"],
   loadPending: vi.fn(),
+  historyStatus: "Exhausted",
+  loadHistory: vi.fn(),
   pendingArgs: [] as unknown[],
 }));
 
@@ -26,7 +22,6 @@ vi.mock("@/convex/_generated/api", () => ({
   api: {
     student: {
       listStudentAttendanceHistory: "attendance-history",
-      getStudentDashboardStats: "student-dashboard",
       listStudentPendingAttendance: "pending-attendance",
     },
   },
@@ -97,8 +92,8 @@ vi.mock("convex/react", () => ({
                 (!args.status || item.status === args.status) &&
                 (!args.classId || item.classId === args.classId),
             ),
-      status: "Exhausted",
-      loadMore: vi.fn(),
+      status: state.historyStatus,
+      loadMore: state.loadHistory,
     };
   },
 }));
@@ -139,18 +134,11 @@ vi.mock("@/i18n/navigation", () => ({
 }));
 vi.mock("next-intl", () => ({
   useLocale: () => "en",
-  useTranslations:
-    (namespace?: string) =>
-    (key: string, values?: { count?: number; label?: string }) => {
-      if (namespace === "attendance.status") return key;
-      if (key === "openStatusDetails") {
-        return `${values?.count} ${values?.label}`;
-      }
-      return `${namespace ?? "root"}.${key}`;
-    },
+  useTranslations: (namespace?: string) => (key: string) =>
+    namespace === "attendance.status" ? key : `${namespace ?? "root"}.${key}`,
 }));
 
-import { StudentAttendanceSummary } from "@/components/dashboards/student-attendance-summary";
+import { StudentAttendanceHistory } from "@/components/dashboards/student-attendance-history";
 
 beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
@@ -160,6 +148,8 @@ beforeEach(() => {
   state.pendingResults = [];
   state.pendingArgs = [];
   state.loadPending.mockClear();
+  state.historyStatus = "Exhausted";
+  state.loadHistory.mockClear();
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -176,9 +166,10 @@ afterEach(() => {
 });
 
 const props = {
-  counts: { present: 0, partial: 1, absent: 1, excused: 0 },
-  verifiedSessions: 2,
-  pendingVerification: 0,
+  open: true,
+  onOpenChange: vi.fn(),
+  mode: "verified" as const,
+  initialFilter: "absent" as const,
   studentId: "student-1",
   studentName: "Sam Student",
   orgSlug: "leadership-campus",
@@ -186,33 +177,11 @@ const props = {
     { classId: "class-1" as never, className: "Geography 9" },
     { classId: "class-2" as never, className: "Algebra 1" },
   ],
-  pendingSessions: [],
 };
 
-test("compact attendance keeps four grouped counts and opens the same status detail", () => {
-  render(<StudentAttendanceSummary {...props} compact />);
-  const group = screen.getByRole("group", {
-    name: "root.student.profile.classAttendance",
-  });
-  const statuses = within(group).getAllByRole("button");
-  expect(statuses).toHaveLength(4);
-  expect(statuses[1].getAttribute("data-size")).toBe("default");
-  expect(statuses[0].hasAttribute("disabled")).toBe(true);
-  expect(statuses[1].textContent).toContain("1");
-  expect(statuses[1].textContent).toContain("partial");
-  expect(group.querySelectorAll("svg")).toHaveLength(6);
-  expect(
-    screen.queryByText("root.student.profile.attendanceVerifiedSummary"),
-  ).toBeNull();
-
-  fireEvent.click(within(group).getByRole("button", { name: /absent/i }));
-  expect(screen.getByText("Geography 9")).toBeTruthy();
-});
-
 test("status and course controls filter one history with class context", () => {
-  render(<StudentAttendanceSummary {...props} />);
+  render(<StudentAttendanceHistory {...props} />);
 
-  fireEvent.click(screen.getByRole("button", { name: /absent/i }));
   expect(screen.getByText("Geography 9")).toBeTruthy();
   expect(screen.getByText("Latitude and longitude")).toBeTruthy();
   expect(screen.queryByText("Algebra 1")).toBeNull();
@@ -233,8 +202,7 @@ test("status and course controls filter one history with class context", () => {
 });
 
 test("content stays supplementary while inline editing remains permission-bound", () => {
-  const view = render(<StudentAttendanceSummary {...props} />);
-  fireEvent.click(screen.getByRole("button", { name: /absent/i }));
+  const view = render(<StudentAttendanceHistory {...props} />);
 
   expect(screen.getByText("1. Map coordinates")).toBeTruthy();
   expect(
@@ -250,8 +218,7 @@ test("content stays supplementary while inline editing remains permission-bound"
 
   view.unmount();
   state.canEditAttendance = true;
-  render(<StudentAttendanceSummary {...props} />);
-  fireEvent.click(screen.getByRole("button", { name: /absent/i }));
+  render(<StudentAttendanceHistory {...props} />);
   fireEvent.click(
     screen.getByRole("button", {
       name: "student.attendanceHistory.editAttendance",
@@ -269,8 +236,7 @@ test("content stays supplementary while inline editing remains permission-bound"
 });
 
 test("moves course navigation to the course title", () => {
-  render(<StudentAttendanceSummary {...props} />);
-  fireEvent.click(screen.getByRole("button", { name: /absent/i }));
+  render(<StudentAttendanceHistory {...props} />);
 
   const courseLink = screen.getByRole("link", { name: "Geography 9" });
   expect(courseLink.getAttribute("href")).toBe(
@@ -281,32 +247,21 @@ test("moves course navigation to the course title", () => {
 });
 
 test("pending verification identifies the exact class and session", () => {
-  render(
-    <StudentAttendanceSummary
-      {...props}
-      pendingVerification={1}
-      pendingSessions={[
-        {
-          scheduleId: "pending-schedule" as never,
-          classId: "class-2" as never,
-          className: "Algebra 1",
-          curriculumIconKey: "books",
-          sessionTitle: "Quadratic equations",
-          start: Date.UTC(2026, 8, 9, 14, 20),
-          end: Date.UTC(2026, 8, 9, 15),
-          timeZone: "America/Bogota",
-          roomName: "quadratic-room",
-          canCompleteReport: true,
-        },
-      ]}
-    />,
-  );
-
-  fireEvent.click(
-    screen.getByRole("button", {
-      name: /student.profile.pendingVerificationSummary/,
-    }),
-  );
+  state.pendingResults = [
+    {
+      scheduleId: "pending-schedule" as never,
+      classId: "class-2" as never,
+      className: "Algebra 1",
+      curriculumIconKey: "books",
+      sessionTitle: "Quadratic equations",
+      start: Date.UTC(2026, 8, 9, 14, 20),
+      end: Date.UTC(2026, 8, 9, 15),
+      timeZone: "America/Bogota",
+      roomName: "quadratic-room",
+      canCompleteReport: true,
+    },
+  ];
+  render(<StudentAttendanceHistory {...props} mode="pending" />);
   expect(screen.getByText("Algebra 1")).toBeTruthy();
   expect(screen.getByText("Quadratic equations")).toBeTruthy();
   expect(
@@ -328,9 +283,7 @@ test("pending verification identifies the exact class and session", () => {
 test("mobile history owns its scroll and stacks attendance actions", () => {
   state.canEditAttendance = true;
   state.isMobile = true;
-  render(<StudentAttendanceSummary {...props} />);
-
-  fireEvent.click(screen.getByRole("button", { name: /absent/i }));
+  render(<StudentAttendanceHistory {...props} />);
 
   expect(
     document.querySelector('[data-slot="sheet-content"]')?.className,
@@ -348,24 +301,38 @@ test("mobile history owns its scroll and stacks attendance actions", () => {
   ).toContain("max-w-full");
 });
 
+test("history keeps loading until a page is full, since rows of other courses are left out", () => {
+  state.historyStatus = "CanLoadMore";
+  const { rerender } = render(
+    <StudentAttendanceHistory {...props} open={false} />,
+  );
+  expect(state.loadHistory).not.toHaveBeenCalled();
+  rerender(<StudentAttendanceHistory {...props} />);
+  expect(screen.getByText("Geography 9")).toBeTruthy();
+  expect(state.loadHistory).toHaveBeenCalledTimes(1);
+  expect(state.loadHistory).toHaveBeenCalledWith(12);
+
+  state.historyStatus = "LoadingMore";
+  rerender(<StudentAttendanceHistory {...props} />);
+  state.historyStatus = "CanLoadMore";
+  rerender(<StudentAttendanceHistory {...props} />);
+  expect(state.loadHistory).toHaveBeenCalledTimes(2);
+
+  state.historyStatus = "Exhausted";
+  rerender(<StudentAttendanceHistory {...props} />);
+  expect(state.loadHistory).toHaveBeenCalledTimes(2);
+});
+
 test("on-demand pending history advances an empty filtered page to reach older pending sessions", () => {
   state.pendingStatus = "CanLoadMore";
-  const element = () => (
-    <StudentAttendanceSummary
-      {...props}
-      pendingVerification={1}
-      loadPendingOnDemand
-    />
+  const element = (open = true) => (
+    <StudentAttendanceHistory {...props} mode="pending" open={open} />
   );
-  const { rerender } = render(element());
+  const { rerender } = render(element(false));
   expect(state.pendingArgs.at(-1)).toBe("skip");
   expect(state.loadPending).not.toHaveBeenCalled();
 
-  fireEvent.click(
-    screen.getByRole("button", {
-      name: /student.profile.pendingVerificationSummary/,
-    }),
-  );
+  rerender(element());
   expect(state.pendingArgs.at(-1)).toEqual({
     studentId: "student-1",
     orgSlug: "leadership-campus",

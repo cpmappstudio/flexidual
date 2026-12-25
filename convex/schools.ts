@@ -1,14 +1,17 @@
 import { ConvexError, v } from "convex/values";
 import { pick } from "convex-helpers";
 import { query } from "./_generated/server";
-import { mutation } from "./functions";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { internalMutation, mutation } from "./functions";
 import { internal } from "./_generated/api";
 import { getCurrentUserOrThrow } from "./users";
 import { canAccessSchool, hasOrgRole, hasSystemRole } from "./permissions";
 import { isValidTimeZone } from "../lib/time-zone";
 import { rescheduleAbekaForSchool } from "./model/abekaScheduling";
+import { taskFileLimiter } from "./model/courseTaskFiles";
 import { DEFAULT_INSTITUTION_GRADES } from "../lib/grades";
-import type { Doc } from "./_generated/dataModel";
+import { isValidSchoolLogo } from "../lib/school-logo";
+import type { Doc, Id } from "./_generated/dataModel";
 
 const schoolValidator = v.object({
   _id: v.id("schools"),
@@ -24,9 +27,9 @@ const schoolValidator = v.object({
   createdBy: v.id("users"),
 });
 
-const schoolFields = Object.keys(schoolValidator.fields) as (
-  keyof typeof schoolValidator.fields
-)[];
+const schoolFields = Object.keys(
+  schoolValidator.fields,
+) as (keyof typeof schoolValidator.fields)[];
 
 function toSchoolView(school: Doc<"schools">) {
   return pick(school, schoolFields);
@@ -210,6 +213,71 @@ export const update = mutation({
   },
 });
 
+async function requireInstitutionAdmin(ctx: MutationCtx, id: Id<"schools">) {
+  const user = await getCurrentUserOrThrow(ctx);
+  const school = await ctx.db.get(id);
+  if (!school) {
+    throw new ConvexError({ code: "NOT_FOUND", message: "School not found" });
+  }
+
+  const canManage =
+    (await hasSystemRole(ctx, user._id, ["superadmin"])) ||
+    (await hasOrgRole(ctx, user._id, school._id, "school", ["admin"]));
+
+  if (!canManage) {
+    throw new ConvexError({
+      code: "FORBIDDEN",
+      message: "Only institution administrators can update these settings.",
+    });
+  }
+  return { user, school };
+}
+
+export async function getSchoolLogoUrl(ctx: QueryCtx, id: Id<"schools">) {
+  const school = await ctx.db.get("schools", id);
+  return school?.logoStorageId
+    ? await ctx.storage.getUrl(school.logoStorageId)
+    : null;
+}
+
+export const getLogoUrl = query({
+  args: { id: v.id("schools") },
+  returns: v.union(v.string(), v.null()),
+  handler: async (ctx, { id }) => {
+    const user = await getCurrentUserOrThrow(ctx);
+    if (!(await canAccessSchool(ctx, user._id, id)))
+      throw new ConvexError("PERMISSION_DENIED");
+    return getSchoolLogoUrl(ctx, id);
+  },
+});
+
+export const authorizeLogoUpload = internalMutation({
+  args: { id: v.id("schools"), size: v.number(), contentType: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { id, size, contentType }) => {
+    const { user } = await requireInstitutionAdmin(ctx, id);
+    if (!isValidSchoolLogo({ type: contentType, size }))
+      throw new ConvexError("INVALID_SCHOOL_LOGO");
+    await taskFileLimiter.limit(ctx, "taskUploads", {
+      key: user._id,
+      throws: true,
+    });
+    return null;
+  },
+});
+
+// Only the authenticated HTTP action passes the ID it just stored, never the browser.
+export const setLogo = internalMutation({
+  args: { id: v.id("schools"), storageId: v.id("_storage") },
+  returns: v.null(),
+  handler: async (ctx, { id, storageId }) => {
+    const { school } = await requireInstitutionAdmin(ctx, id);
+    await ctx.db.patch("schools", id, { logoStorageId: storageId });
+    if (school.logoStorageId) await ctx.storage.delete(school.logoStorageId);
+    return null;
+  },
+});
+
 export const updateInstitutionSettings = mutation({
   args: {
     id: v.id("schools"),
@@ -218,22 +286,7 @@ export const updateInstitutionSettings = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const user = await getCurrentUserOrThrow(ctx);
-    const school = await ctx.db.get(args.id);
-    if (!school) {
-      throw new ConvexError({ code: "NOT_FOUND", message: "School not found" });
-    }
-
-    const canManage =
-      (await hasSystemRole(ctx, user._id, ["superadmin"])) ||
-      (await hasOrgRole(ctx, user._id, school._id, "school", ["admin"]));
-
-    if (!canManage) {
-      throw new ConvexError({
-        code: "FORBIDDEN",
-        message: "Only institution administrators can update these settings.",
-      });
-    }
+    const { school } = await requireInstitutionAdmin(ctx, args.id);
 
     const name = normalizeSchoolName(args.name);
     if (!isValidTimeZone(args.timeZone)) {

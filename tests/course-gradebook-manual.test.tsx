@@ -43,7 +43,7 @@ const policy = {
   defaultMaxPoints: 20,
   periodGroups: {
     periodId,
-    startDate: "2026-11-01",
+    startDate: "2027-01-01",
     endDate: "2027-01-31",
     version: 1,
     timeZone: "America/Bogota",
@@ -51,7 +51,7 @@ const policy = {
       {
         id: "first",
         name: "First term",
-        endDate: "2026-11-30",
+        endDate: "2027-01-15",
         weightBps: 3000,
       },
       {

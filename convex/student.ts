@@ -11,17 +11,15 @@ import { mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getCurrentUserFromAuth } from "./users";
 import { ConvexError, v } from "convex/values";
-import { getInstitutionGrades } from "./model/grades";
-import { getStudentGradeCode } from "./model/membership";
+import { getStudentGrade } from "./model/membership";
 import {
+  canViewStudentCourse,
+  listViewableStudentClasses,
   resolveStudentDashboardAccess,
   studentDashboardTargetValidator,
 } from "./model/studentDashboardAccess";
 import { canAccessEvent } from "./model/eventAccess";
-import {
-  isStudentEnrolled,
-  listActiveStudentClasses,
-} from "./model/enrollments";
+import { isStudentEnrolled } from "./model/enrollments";
 import {
   canAccessClass,
   canManageCampusPeople,
@@ -60,6 +58,7 @@ import schema from "./schema";
 
 const dashboardScheduleValidator = v.object({
   scheduleId: v.id("classSchedule"),
+  classId: v.id("classes"),
   title: v.string(),
   description: v.optional(v.string()),
   className: v.string(),
@@ -91,6 +90,7 @@ function toDashboardSchedule(
 ) {
   return {
     scheduleId: schedule._id,
+    classId: course._id,
     title: schedule.title || course.name,
     ...(schedule.description !== undefined
       ? { description: schedule.description }
@@ -130,11 +130,7 @@ export const getStudentDashboardSchedule = query({
       throw new ConvexError("INVALID_DATE_RANGE");
     const access = await resolveStudentDashboardAccess(ctx, args);
     if (!access) return null;
-    const courses = await listActiveStudentClasses(
-      ctx,
-      access.student._id,
-      access.campus?._id,
-    );
+    const courses = await listViewableStudentClasses(ctx, access);
     const events = await Promise.all(
       courses.map(async (course) => {
         const [day, active, curriculum, timeZone] = await Promise.all([
@@ -168,18 +164,48 @@ export const getStudentDashboardSchedule = query({
               ),
             ].map((schedule) => [schedule._id, schedule]),
           ).values(),
-        ]
-          .filter(
-            (schedule) =>
-              schedule.status !== "completed" &&
-              schedule.status !== "cancelled",
-          )
-          .map((schedule) =>
-            toDashboardSchedule(schedule, course, curriculum, timeZone),
-          );
+        ].map((schedule) =>
+          toDashboardSchedule(schedule, course, curriculum, timeZone),
+        );
       }),
     );
     return events.flat().sort((a, b) => a.start - b.start);
+  },
+});
+
+/** The first class of each course of a student from a moment on. */
+export const listMyNextClasses = query({
+  args: { ...studentDashboardTargetValidator.fields, from: v.number() },
+  returns: v.array(
+    v.object({
+      classId: v.id("classes"),
+      start: v.number(),
+      timeZone: v.string(),
+    }),
+  ),
+  handler: async (ctx, { from, ...target }) => {
+    const access = await resolveStudentDashboardAccess(ctx, target);
+    if (!access) return [];
+    const courses = await listViewableStudentClasses(ctx, access);
+    const next = await Promise.all(
+      courses.map(async (course) => {
+        const schedule = await ctx.db
+          .query("classSchedule")
+          .withIndex("by_class", (q) =>
+            q.eq("classId", course._id).gte("scheduledStart", from),
+          )
+          .filter((q) => q.neq(q.field("status"), "cancelled"))
+          .first();
+        return (
+          schedule && {
+            classId: course._id,
+            start: schedule.scheduledStart,
+            timeZone: (await getClassTimeZone(ctx, course)) ?? "UTC",
+          }
+        );
+      }),
+    );
+    return next.filter((item) => item !== null);
   },
 });
 
@@ -211,7 +237,9 @@ export const getStudentDashboardEvents = query({
     )
       throw new ConvexError("INVALID_DATE_RANGE");
     const access = await resolveStudentDashboardAccess(ctx, args);
-    if (!access?.campus) return { page: [], continueCursor: "", isDone: true };
+    // Events belong to no course, so a teacher does not see them here.
+    if (!access?.campus || !access.viewsAllCourses)
+      return { page: [], continueCursor: "", isDone: true };
     const { campus } = access;
 
     const rows = await ctx.db
@@ -288,7 +316,7 @@ export const getAbekaCourseReport = query({
     const course = await ctx.db.get("classes", args.classId);
     if (
       !course?.isActive ||
-      (access.campus && course.campusId !== access.campus._id) ||
+      !canViewStudentCourse(access, course) ||
       !(await isStudentEnrolled(ctx, course, access.student._id))
     )
       return null;
@@ -466,6 +494,9 @@ export const getStudentDashboardStats = query({
         v.object({
           classId: v.id("classes"),
           className: v.string(),
+          externalType: v.optional(
+            v.union(v.literal("ignitia"), v.literal("abeka")),
+          ),
           canViewPrerecordedProgress: v.boolean(),
           abekaProgress: v.union(
             v.null(),
@@ -520,11 +551,7 @@ export const getStudentDashboardStats = query({
         )
       : false;
 
-    const myClasses = await listActiveStudentClasses(
-      ctx,
-      user._id,
-      campus?._id,
-    );
+    const myClasses = await listViewableStudentClasses(ctx, access);
     let schoolId = campus?.schoolId;
     let gradeCampusId = campus?._id;
     if (!schoolId && myClasses.length > 0) {
@@ -536,15 +563,9 @@ export const getStudentDashboardStats = query({
       schoolId = firstCampus?.schoolId ?? firstCurriculum?.schoolId;
       gradeCampusId = firstClass.campusId;
     }
-    const gradeCode = schoolId
-      ? await getStudentGradeCode(ctx, user._id, schoolId, gradeCampusId)
-      : user.grade;
-    const gradeName =
-      gradeCode && schoolId
-        ? (await getInstitutionGrades(ctx, schoolId)).find(
-            (grade) => grade.code === gradeCode,
-          )?.name
-        : undefined;
+    const { code: gradeCode, name: gradeName } = schoolId
+      ? await getStudentGrade(ctx, user._id, schoolId, gradeCampusId)
+      : { code: user.grade, name: undefined };
     const studentProfile = {
       _id: user._id,
       firstName: user.firstName,
@@ -702,6 +723,10 @@ export const getStudentDashboardStats = query({
           stats: {
             classId: classData._id,
             className: classData.name,
+            externalType:
+              classData.classType === "standard"
+                ? undefined
+                : classData.classType,
             canViewPrerecordedProgress,
             abekaProgress: abekaProgress.get(classData._id) ?? null,
             courseProgress: {
@@ -840,11 +865,7 @@ export const listStudentPendingAttendance = query({
   handler: async (ctx, args) => {
     const access = await resolveStudentDashboardAccess(ctx, args);
     if (!access) throw new ConvexError("PERMISSION_DENIED");
-    const courses = await listActiveStudentClasses(
-      ctx,
-      access.student._id,
-      access.campus?._id,
-    );
+    const courses = await listViewableStudentClasses(ctx, access);
     const selected = courses.filter(
       (course) => !args.classId || course._id === args.classId,
     );
@@ -923,6 +944,74 @@ export const listStudentPendingAttendance = query({
   },
 });
 
+const LATEST_ABSENCES = 3;
+// shortcut: orders the 100 absences confirmed last, index them by class date if
+// a student ever has more in their active courses.
+const ABSENCES_READ = 100;
+
+/** The student profile: the latest absences, with their reason if excused. */
+export const listStudentAbsences = query({
+  args: studentDashboardTargetValidator.fields,
+  returns: v.array(
+    v.object({
+      scheduleId: v.id("classSchedule"),
+      classId: v.id("classes"),
+      start: v.number(),
+      timeZone: v.string(),
+      status: v.union(v.literal("absent"), v.literal("excused")),
+      excuseReason: v.optional(v.string()),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const access = await resolveStudentDashboardAccess(ctx, args);
+    if (!access) return [];
+    const courses = new Map(
+      (await listViewableStudentClasses(ctx, access)).map((course) => [
+        course._id,
+        course,
+      ]),
+    );
+    const absences = await Promise.all(
+      (["absent", "excused"] as const).map(async (status) => {
+        const records = await ctx.db
+          .query("studentAttendanceRecords")
+          .withIndex("by_student_and_status_and_confirmed_at", (q) =>
+            q.eq("studentId", access.student._id).eq("status", status),
+          )
+          .order("desc")
+          .take(ABSENCES_READ);
+        return Promise.all(
+          records.map(async (record) => {
+            const schedule = await ctx.db.get(
+              "classSchedule",
+              record.scheduleId,
+            );
+            const course = schedule && courses.get(schedule.classId);
+            return course && isVerifiedStandardSession(schedule)
+              ? { record, status, schedule, course }
+              : null;
+          }),
+        );
+      }),
+    );
+    return Promise.all(
+      absences
+        .flat()
+        .filter((item) => item !== null)
+        .sort((a, b) => b.schedule.scheduledStart - a.schedule.scheduledStart)
+        .slice(0, LATEST_ABSENCES)
+        .map(async ({ record, status, schedule, course }) => ({
+          scheduleId: schedule._id,
+          classId: course._id,
+          start: schedule.scheduledStart,
+          timeZone: (await getClassTimeZone(ctx, course)) ?? "UTC",
+          status,
+          excuseReason: record.excuseReason,
+        })),
+    );
+  },
+});
+
 export const listStudentAttendanceHistory = query({
   args: {
     status: v.optional(studentAttendanceStatusValidator),
@@ -934,12 +1023,8 @@ export const listStudentAttendanceHistory = query({
   handler: async (ctx, args) => {
     const access = await resolveStudentDashboardAccess(ctx, args);
     if (!access) throw new ConvexError("PERMISSION_DENIED");
-    const { viewer, student, campus } = access;
-    const classes = await listActiveStudentClasses(
-      ctx,
-      student._id,
-      campus?._id,
-    );
+    const { viewer, student } = access;
+    const classes = await listViewableStudentClasses(ctx, access);
     const classesById = new Map(classes.map((item) => [item._id, item]));
     if (args.classId) {
       const result = await ctx.db

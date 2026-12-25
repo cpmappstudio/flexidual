@@ -49,6 +49,7 @@ import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { useOpenerFocus } from "@/hooks/use-opener-focus";
 import { getSessionCloseoutSubmission } from "@/lib/session-closeout-policy";
 
 interface SessionCloseoutDialogProps {
@@ -97,6 +98,7 @@ export function SessionCloseoutDialog({
   const classroomT = useTranslations("classroom");
   const attendanceT = useTranslations("attendance");
   const common = useTranslations("common");
+  const focusProps = useOpenerFocus();
   const sessionNowRef = useRef(sessionNow);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const bulkCheckboxRef = useRef<HTMLButtonElement>(null);
@@ -325,6 +327,7 @@ export function SessionCloseoutDialog({
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
+        {...focusProps}
         showCloseButton={!required}
         className="grid max-h-[min(90dvh,56rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-4xl"
       >
