@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import {
   ClipboardCheck,
   MessagesSquare,
@@ -26,6 +26,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { Link } from "@/i18n/navigation";
 import { cn } from "@/lib/utils";
 import { homeHeader } from "./home-section";
@@ -47,7 +48,8 @@ const COLUMNS_WITH_ABEKA =
 const shortcut =
   "h-11 gap-1.5 px-2 font-medium text-foreground hover:bg-primary/10 has-[>svg]:px-2 max-md:has-[>svg]:px-1.5 [&>svg]:text-primary";
 
-function CourseRecordings({
+// The page renders every minute: a new table would take the focus away.
+const CourseRecordings = memo(function CourseRecordings({
   course,
   orgSlug,
 }: {
@@ -58,6 +60,15 @@ function CourseRecordings({
   const progressT = useTranslations("recordings");
   const { watch, player } = useRecordingPlayer();
   const args = useMemo(() => ({ classId: course.classId }), [course.classId]);
+  const { className, timeZone } = course;
+  const watchPrerecorded = useCallback(
+    (row: { scheduleId: Id<"classSchedule">; scheduledStart: number }) =>
+      watch(
+        { scheduleId: row.scheduleId, className, start: row.scheduledStart },
+        timeZone,
+      ),
+    [watch, className, timeZone],
+  );
   return (
     <div className="grid min-w-0 gap-6">
       <RecordedClassesTable
@@ -73,23 +84,14 @@ function CourseRecordings({
           <PrerecordedProgressTable
             course={course}
             orgSlug={orgSlug}
-            onWatch={(row) =>
-              watch(
-                {
-                  scheduleId: row.scheduleId,
-                  className: course.className,
-                  start: row.scheduledStart,
-                },
-                course.timeZone,
-              )
-            }
+            onWatch={watchPrerecorded}
           />
         </section>
       )}
       {player}
     </div>
   );
-}
+});
 
 function RecordingsButton(props: { course: HomeCourse; orgSlug: string }) {
   const t = useTranslations("studentHome");

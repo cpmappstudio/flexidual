@@ -4,6 +4,7 @@ import * as chatFiles from "./courseChatAttachmentHttp";
 import * as eventChatFiles from "./eventChatAttachmentHttp";
 import * as quizImages from "./courseQuizImageHttp";
 import * as taskFiles from "./courseTaskFileHttp";
+import * as schoolLogo from "./schoolLogoHttp";
 import * as whiteboardFiles from "./whiteboardFileHttp";
 import { verifyWebhook, type WebhookEvent } from "@clerk/backend/webhooks";
 import { httpAction } from "./_generated/server";
@@ -115,6 +116,16 @@ http.route({
   path: "/course-quiz-images",
   method: "OPTIONS",
   handler: quizImages.options,
+});
+http.route({
+  path: "/school-logo",
+  method: "POST",
+  handler: schoolLogo.upload,
+});
+http.route({
+  path: "/school-logo",
+  method: "OPTIONS",
+  handler: schoolLogo.options,
 });
 
 /**

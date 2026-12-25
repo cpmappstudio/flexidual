@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import {
   Dialog,
@@ -17,6 +17,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { useOpenerFocus } from "@/hooks/use-opener-focus";
 
 export function StudentHistorySurface({
   open,
@@ -32,17 +33,7 @@ export function StudentHistorySurface({
   children: ReactNode;
 }) {
   const isMobile = useIsMobile();
-  // Opened from state, it has no trigger of its own to give the focus back to.
-  const opener = useRef<Element | null>(null);
-  const focusProps = {
-    onOpenAutoFocus: () => {
-      opener.current = document.activeElement;
-    },
-    onCloseAutoFocus: (event: Event) => {
-      event.preventDefault();
-      if (opener.current instanceof HTMLElement) opener.current.focus();
-    },
-  };
+  const focusProps = useOpenerFocus();
 
   if (isMobile) {
     return (

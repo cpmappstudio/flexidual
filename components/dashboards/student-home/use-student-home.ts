@@ -63,6 +63,7 @@ export function useStudentHome(studentId?: string) {
     scope,
   );
   const grades = useQuery(api.courseGradebookPublications.listMyGrades, target);
+  const reports = useQuery(api.gradeReports.list, target);
   const reviewed = useQuery(api.courseTasks.listMyReviewed, target);
   const classIds = classes?.map((course) => course.classId);
   const tasks = useRetainedQueryResult(
@@ -86,6 +87,7 @@ export function useStudentHome(studentId?: string) {
     courses,
     later,
     grades,
+    reports,
     reviewed,
     tasks,
     events: [...schoolEvents, ...campusEvents],

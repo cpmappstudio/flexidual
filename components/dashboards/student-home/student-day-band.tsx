@@ -43,6 +43,7 @@ export function StudentDayBand({
   quiz,
   nextClass,
   yearDone,
+  onOpenFinalReport,
   orgSlug,
 }: {
   name: string;
@@ -55,6 +56,8 @@ export function StudentDayBand({
   /** The first class after today. */
   nextClass?: { classId: string; start: number };
   yearDone: boolean;
+  /** Once administration has generated it. */
+  onOpenFinalReport?: () => void;
   orgSlug: string;
 }) {
   const t = useTranslations("studentHome");
@@ -147,6 +150,16 @@ export function StudentDayBand({
         astronaut: "takeoff",
         title: t("yearDone"),
         detail: t("yearDoneDetail", { count: courses.length }),
+        action: onOpenFinalReport && (
+          <Button
+            type="button"
+            className={mainButton}
+            aria-haspopup="dialog"
+            onClick={onOpenFinalReport}
+          >
+            {t("reports.viewFinal")}
+          </Button>
+        ),
       };
     const course = courseOf(nextClass?.classId)?.className;
     return {

@@ -1,3 +1,4 @@
+import { withoutSystemFields } from "convex-helpers";
 import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import { api } from "./_generated/api";
@@ -426,7 +427,10 @@ test("backfill cursor updates do not change the readiness document observed by d
         createdBy: ids.teacher,
       }),
     );
-  const canonical = await student.query(api.student.getStudentDashboardStats, {});
+  const canonical = await student.query(
+    api.student.getStudentDashboardStats,
+    {},
+  );
   await t.mutation(internal.dashboardSummaries.backfill, {});
   const readState = () =>
     t.run((ctx) => ctx.db.query("dashboardSummaryState").unique());
@@ -449,7 +453,10 @@ test("backfill cursor updates do not change the readiness document observed by d
 test("backfill resumes an earlier backend cursor without resetting sources or repeating a completed initialization", async () => {
   const { t, student } = await setup();
   aggregate.register(t, "dashboardAggregate");
-  const canonical = await student.query(api.student.getStudentDashboardStats, {});
+  const canonical = await student.query(
+    api.student.getStudentDashboardStats,
+    {},
+  );
   await t.mutation(internal.dashboardSummaries.backfill, {});
   const legacyState = await t.run(async (ctx) => {
     const state = (await ctx.db.query("dashboardSummaryState").unique())!;
@@ -474,11 +481,15 @@ test("backfill resumes an earlier backend cursor without resetting sources or re
     result = await t.mutation(internal.dashboardSummaries.backfill, {});
   expect(result.done).toBe(true);
   expect(
-    (await student.query(api.student.getStudentDashboardStats, { summaryOnly: true }))!
-      .overall,
+    (await student.query(api.student.getStudentDashboardStats, {
+      summaryOnly: true,
+    }))!.overall,
   ).toEqual(canonical!.overall);
   const repeated = await t.mutation(async (ctx) => {
-    const final = await ctx.runMutation(internal.dashboardSummaries.backfill, {});
+    const final = await ctx.runMutation(
+      internal.dashboardSummaries.backfill,
+      {},
+    );
     return { ...final, metrics: await ctx.meta.getTransactionMetrics() };
   });
   expect(repeated.done).toBe(true);
@@ -623,4 +634,130 @@ test("transactional summaries follow correction, reopen, cancellation and deleti
     triggers.wrapDB(raw).db.delete("classSchedule", ids.closed),
   );
   await parity();
+});
+
+test("the home opens with a year of missing work, and each cut is read once", async () => {
+  const s = await setup();
+  const classIds = await s.t.run(async (ctx) => {
+    // The end of each course comes from its period, campus and institution.
+    const academicPeriodId = await ctx.db.insert("academicPeriods", {
+      schoolId: s.ids.school,
+      name: "2026",
+      startDate: "2026-08-17",
+      endDate: "2026-12-17",
+      createdAt: FROM,
+      createdBy: s.ids.teacher,
+    });
+    await ctx.db.patch("classes", s.ids.course, {
+      academicPeriodId,
+      timeZone: undefined,
+    });
+    const course = withoutSystemFields(
+      (await ctx.db.get("classes", s.ids.course))!,
+    );
+    const others = await Promise.all(
+      Array.from({ length: 9 }, async (_, index) => {
+        const classId = await ctx.db.insert("classes", {
+          ...course,
+          name: `Course ${index}`,
+        });
+        await ctx.db.insert("classEnrollments", {
+          classId,
+          studentId: s.ids.student,
+          enrolledAt: FROM,
+          enrolledBy: s.ids.teacher,
+        });
+        return classId;
+      }),
+    );
+    return [s.ids.course, ...others];
+  });
+  const grading = { maxPoints: 100, scaleMax: 100, decimalPlaces: 0 };
+  // Each course has 60 activities without a submission, graded in its cut.
+  for (const classId of classIds)
+    await s.t.run(async (ctx) => {
+      const activities = [];
+      for (let index = 0; index < 60; index++) {
+        const title = `Activity ${index}`;
+        const taskId = await ctx.db.insert("courseTasks", {
+          classId,
+          createdBy: s.ids.teacher,
+          title,
+          grading,
+          releasedAt: FROM + index,
+          dueAt: FROM + 1000 + index,
+          allowLateSubmissions: false,
+          updatedAt: FROM,
+        });
+        await ctx.db.insert("courseTaskRecipients", {
+          taskId,
+          studentId: s.ids.student,
+          classId,
+          releasedAt: FROM + index,
+          assignedAt: FROM,
+          submissionRevision: 0,
+        });
+        activities.push({ id: taskId, title, startAt: FROM + index });
+      }
+      const publicationId = await ctx.db.insert("courseGradebookPublications", {
+        classId,
+        schoolId: s.ids.school,
+        groupId: null,
+        context: {
+          className: "Course",
+          periodName: null,
+          groupName: null,
+          policy: { scaleMax: 100, decimalPlaces: 0, defaultMaxPoints: 100 },
+          weights: [{ category: "assignment", weightBps: 10_000 }],
+        },
+        activities: activities.map((activity) => ({
+          ...activity,
+          source: "task" as const,
+          quiz: false,
+          category: "assignment",
+          grading,
+        })),
+        operationId: classId,
+        createdBy: s.ids.teacher,
+        createdAt: FROM,
+        status: "published",
+        batch: 1,
+        legacyOffset: 0,
+        processedStudents: 1,
+        blockedStudents: 0,
+        revision: 1,
+        publishedBy: s.ids.teacher,
+        publishedAt: FROM,
+      });
+      await ctx.db.insert("courseGradebookPublicationResults", {
+        publicationId,
+        studentId: s.ids.student,
+        studentName: "Student",
+        // The first activity has no grade: only that one is missing work.
+        cells: activities.map(({ id }, index) => ({
+          activityId: id,
+          assigned: true,
+          points: index ? 80 : null,
+          version: 1,
+          submissionRevision: 0,
+        })),
+        complete: true,
+        canPublish: true,
+        total: { percentage: 80, grade: 80, provisional: false },
+      });
+    });
+  const home = await s.student.query(api.courseTasks.listMyHomeTasks, {
+    classIds,
+    now: NOW,
+  });
+  expect(home.pending).toEqual([]);
+  expect(home.missed.map(({ title }) => title)).toEqual([
+    "Activity 0",
+    "Activity 0",
+    "Activity 0",
+  ]);
+  const reviewed = await s.student.query(api.courseTasks.listMyReviewed, {});
+  expect(reviewed.map(({ grade }) => grade)).toEqual(
+    Array(3).fill({ points: 80, max: 100 }),
+  );
 });

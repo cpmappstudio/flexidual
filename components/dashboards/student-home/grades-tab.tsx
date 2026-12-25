@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo, type ReactNode } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import type { FunctionReturnType } from "convex/server";
 import { useFormatter, useTranslations } from "next-intl";
@@ -13,7 +14,7 @@ import { cn } from "@/lib/utils";
 import { CourseName, homeCourseColumn, homeTable } from "./home-section";
 import type { HomeCourse } from "./student-day";
 
-export type HomeGrades = FunctionReturnType<
+type HomeGrades = FunctionReturnType<
   typeof api.courseGradebookPublications.listMyGrades
 >;
 
@@ -22,53 +23,49 @@ export function GradesTab({
   courses,
   orgSlug,
   staff = false,
+  children,
 }: {
   grades: HomeGrades;
   courses: HomeCourse[];
   orgSlug: string;
   /** The staff also sees which grades of the published columns are missing. */
   staff?: boolean;
+  /** The reports, beside the table. */
+  children?: ReactNode;
 }) {
   const t = useTranslations("studentHome");
   const staffT = useTranslations("studentHome.staff");
   const gradeT = useTranslations("gradebook.student");
   const format = useFormatter();
-  const gradesByCourse = new Map(grades.map((item) => [item.classId, item]));
-  // Courses can follow different periods: a cut is the same one by its name.
-  const cuts = [
-    ...new Set(grades.flatMap((item) => item.cuts.map((cut) => cut.name))),
-  ];
-  const columns = [
-    ...cuts.map((name) => ({
-      name,
-      // Undefined when the course does not have this cut.
-      result: (classId: HomeCourse["classId"]) =>
-        gradesByCourse.get(classId)?.cuts.find((cut) => cut.name === name)
-          ?.result,
-    })),
-    {
-      name: cuts.length ? t("final") : gradeT("grade"),
-      result: (classId: HomeCourse["classId"]) =>
-        gradesByCourse.get(classId)?.final,
-    },
-  ];
-  // Courses of several periods bring more cuts than fit: the table scrolls.
-  const manyColumns = columns.length > 5;
-  const latest = columns.findLastIndex((column) =>
-    courses.some((course) => column.result(course.classId)),
-  );
-
-  return (
-    <CourseGradebookTable
-      data={courses}
-      paginate={false}
-      scrollLabel={t("grades")}
-      caption={t("grades")}
-      className={cn(
-        homeTable,
-        manyColumns && "[&_table]:min-w-lg @2xl:[&_table]:min-w-4xl",
-      )}
-      columns={[
+  // The page renders every minute: new columns would take the focus away.
+  const { columns, manyColumns } = useMemo(() => {
+    const gradesByCourse = new Map(grades.map((item) => [item.classId, item]));
+    // Courses can follow different periods: a cut is the same one by its name.
+    const cuts = [
+      ...new Set(grades.flatMap((item) => item.cuts.map((cut) => cut.name))),
+    ];
+    const results = [
+      ...cuts.map((name) => ({
+        name,
+        // Undefined when the course does not have this cut.
+        result: (classId: HomeCourse["classId"]) =>
+          gradesByCourse.get(classId)?.cuts.find((cut) => cut.name === name)
+            ?.result,
+      })),
+      {
+        name: cuts.length ? t("final") : gradeT("grade"),
+        result: (classId: HomeCourse["classId"]) =>
+          gradesByCourse.get(classId)?.final,
+      },
+    ];
+    // Courses of several periods bring more cuts than fit: the table scrolls.
+    const manyColumns = results.length > 5;
+    const latest = results.findLastIndex((column) =>
+      courses.some((course) => column.result(course.classId)),
+    );
+    return {
+      manyColumns,
+      columns: [
         {
           id: "course",
           header: t("course"),
@@ -80,7 +77,7 @@ export function GradesTab({
             />
           ),
         },
-        ...columns.map(
+        ...results.map(
           (column, index): ColumnDef<HomeCourse> => ({
             id: `grade:${index}`,
             header: column.name,
@@ -115,7 +112,26 @@ export function GradesTab({
             },
           }),
         ),
-      ]}
-    />
+      ] satisfies ColumnDef<HomeCourse>[],
+    };
+  }, [grades, courses, orgSlug, staff, t, staffT, gradeT, format]);
+
+  return (
+    <div className="grid items-start gap-9 @3xl:gap-10 @3xl:has-[>aside]:grid-cols-[minmax(0,1fr)_19rem]">
+      <div className="@container min-w-0">
+        <CourseGradebookTable
+          data={courses}
+          paginate={false}
+          scrollLabel={t("grades")}
+          caption={t("grades")}
+          className={cn(
+            homeTable,
+            manyColumns && "[&_table]:min-w-lg @2xl:[&_table]:min-w-4xl",
+          )}
+          columns={columns}
+        />
+      </div>
+      {children}
+    </div>
   );
 }

@@ -16,7 +16,9 @@ import { internalMutation, mutation } from "./functions";
 import {
   canSubmitCourseTask,
   getCourseTaskAccess,
+  getCourseEndAt,
   getTaskClosedAt,
+  isTaskOpen,
   requireOpenCourse,
   requireTaskManager,
 } from "./model/courseTaskAccess";
@@ -61,7 +63,7 @@ import {
   gradingConfigurationValidator,
   resolveTaskGrading,
 } from "./model/grading";
-import { getPublishedTaskGrade } from "./model/gradebookCutState";
+import { createPublishedGradeReader } from "./model/gradebookCutState";
 import {
   gradingCategoryValidator,
   resolveTaskGradingCategory,
@@ -975,6 +977,7 @@ async function listUnsubmitted(
           return {
             course,
             timeZone: (await getClassTimeZone(ctx, course)) ?? "UTC",
+            endAt: await getCourseEndAt(ctx, course),
           };
         }),
       )
@@ -992,18 +995,11 @@ async function listUnsubmitted(
 
 type UnsubmittedTask = Awaited<ReturnType<typeof listUnsubmitted>>[number];
 
-async function filterOpen(
-  ctx: QueryCtx,
-  items: UnsubmittedTask[],
-  now: number,
-) {
-  const open = await Promise.all(
-    items.map(({ course, task, recipient }) =>
-      canSubmitCourseTask(ctx, course, task, now, recipient),
-    ),
-  );
+function filterOpen(items: UnsubmittedTask[], now: number) {
   return items
-    .filter((_, index) => open[index])
+    .filter(({ course, task, endAt, recipient }) =>
+      isTaskOpen(course, task, endAt, now, recipient),
+    )
     .map((item) => ({
       ...item,
       dueAt: quizTaskForRecipient(item.task, item.recipient).dueAt,
@@ -1029,7 +1025,7 @@ export const listMyPending = query({
     }),
   ),
   handler: async (ctx, { now, ...args }) =>
-    (await filterOpen(ctx, await listUnsubmitted(ctx, args), now)).map(
+    filterOpen(await listUnsubmitted(ctx, args), now).map(
       ({ task, course, dueAt, timeZone }) => ({
         taskId: task._id,
         classId: course._id,
@@ -1073,7 +1069,7 @@ export const listMyHomeTasks = query({
   }),
   handler: async (ctx, { now, ...args }) => {
     const items = await listUnsubmitted(ctx, args);
-    const pending = (await filterOpen(ctx, items, now)).map(
+    const pending = filterOpen(items, now).map(
       ({ task, recipient, course, dueAt, timeZone }) => ({
         taskId: task._id,
         classId: course._id,
@@ -1088,19 +1084,13 @@ export const listMyHomeTasks = query({
       }),
     );
     // Only graded activities count as missed: the others change no grade.
-    const closed = await Promise.all(
-      items
-        .filter(({ task }) => task.grading)
-        .map(async (item) => ({
-          ...item,
-          closedAt: await getTaskClosedAt(
-            ctx,
-            item.course,
-            item.task,
-            item.recipient,
-          ),
-        })),
-    );
+    const closed = items
+      .filter(({ task }) => task.grading)
+      .map((item) => ({
+        ...item,
+        closedAt: getTaskClosedAt(item.task, item.endAt, item.recipient),
+      }));
+    const getPublishedGrade = createPublishedGradeReader(ctx);
     const missed = [];
     for (const item of closed
       .filter(({ closedAt }) => closedAt !== undefined && closedAt <= now)
@@ -1108,7 +1098,7 @@ export const listMyHomeTasks = query({
       if (missed.length === HOME_LIST_SIZE) break;
       const { task, recipient, course, timeZone } = item;
       // Work graded without a submission shows among the reviewed ones.
-      const published = await getPublishedTaskGrade(ctx, task, recipient);
+      const published = await getPublishedGrade(task, recipient);
       if (published && published.source !== "no_attempt") continue;
       missed.push({
         taskId: task._id,
@@ -1143,6 +1133,7 @@ export const listMyReviewed = query({
     const access = await resolveStudentDashboardAccess(ctx, args);
     if (!access) return [];
     const courses = await listViewableStudentClasses(ctx, access);
+    const getPublishedGrade = createPublishedGradeReader(ctx);
     const reviewed = await Promise.all(
       courses.map(async (course) => {
         const [recipients, timeZone] = await Promise.all([
@@ -1160,7 +1151,7 @@ export const listMyReviewed = query({
             const task = await ctx.db.get("courseTasks", recipient.taskId);
             if (!task || task.releasedAt === undefined) return null;
             const [published, files] = await Promise.all([
-              getPublishedTaskGrade(ctx, task, recipient),
+              getPublishedGrade(task, recipient),
               recipient.submittedAt === undefined || task.kind === "quiz"
                 ? []
                 : ctx.db

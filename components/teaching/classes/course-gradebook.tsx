@@ -814,7 +814,7 @@ export function CourseGradebook({
                 )}
               </Button>
             )}
-            {!data?.closed && !data?.finalGradeAvailable && !hasFinalGrade && (
+            {!data?.closed && !data?.finalGradeOnly && !hasFinalGrade && (
               <Button
                 type="button"
                 variant="outline"

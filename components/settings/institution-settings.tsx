@@ -19,6 +19,7 @@ import { useSettingsContext } from "@/hooks/use-settings-context";
 import { isValidTimeZone } from "@/lib/time-zone";
 import { GradingSettings } from "./grading-settings";
 import { GradingWeightsSettings } from "./grading-weights-settings";
+import { InstitutionLogo } from "./institution-logo";
 
 export function InstitutionSettings() {
   const t = useTranslations("settings.institutionSettings");
@@ -110,6 +111,7 @@ export function InstitutionSettings() {
             disabled={readOnly}
           />
         </div>
+        <InstitutionLogo schoolId={institution._id} readOnly={readOnly} />
         <div className="grid gap-2">
           <Label htmlFor="institution-time-zone">{t("timeZone")}</Label>
           <TimeZoneInput

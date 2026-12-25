@@ -24,6 +24,13 @@ import { cn } from "@/lib/utils";
 import { ActivitiesTab } from "./activities-tab";
 import { AttendanceTab } from "./attendance-tab";
 import { CoursesTab } from "./courses-tab";
+import { GradeReportDialog } from "./grade-report-dialog";
+import {
+  findReport,
+  GradeReports,
+  needsReport,
+  type OpenGradeReport,
+} from "./grade-reports";
 import { GradesTab } from "./grades-tab";
 import {
   bandButton,
@@ -64,12 +71,14 @@ export default function StudentProfilePage({
     courses,
     later,
     grades,
+    reports,
     reviewed,
     tasks,
     events,
   } = useStudentHome(studentId);
   const labels = useDayLabels(now);
   const [tab, setTab] = useState<string>();
+  const [openReport, setOpenReport] = useState<OpenGradeReport>();
   const target = { studentId, orgSlug };
   const schedule = useRetainedQueryResult(
     useQuery(api.student.getStudentDashboardSchedule, {
@@ -101,6 +110,7 @@ export default function StudentProfilePage({
     !schedule ||
     !later ||
     !grades ||
+    !reports ||
     !reviewed ||
     !tasks ||
     !toGrade
@@ -108,6 +118,7 @@ export default function StudentProfilePage({
     return <Skeleton className="h-96 w-full" />;
 
   const { student, overall, canEdit } = dashboard;
+  const openCut = openReport && findReport(reports, openReport);
   // Whoever manages the campus sees every course; a teacher, only their own.
   const isTeacher = !canEdit;
   const avatarUrl = storedAvatarUrl || student.imageUrl;
@@ -136,13 +147,20 @@ export default function StudentProfilePage({
       />
     ),
   };
+  const reportList = reports.length > 0 && (
+    <GradeReports reports={reports} now={now} staff onOpen={setOpenReport} />
+  );
   const gradesTab: HomeTab = {
     value: "grades",
-    label: t("grades"),
+    label: t(reports.length ? "gradesAndReports" : "grades"),
     icon: ClipboardCheck,
+    dot: reports.some((cut) => needsReport(cut, now)) && staffT("reportDot"),
     content: (
-      <GradesTab grades={grades} courses={courses} orgSlug={orgSlug} staff />
+      <GradesTab grades={grades} courses={courses} orgSlug={orgSlug} staff>
+        {reportList}
+      </GradesTab>
     ),
+    withoutCourses: reportList,
   };
   const tabs: HomeTab[] = [
     ...(isTeacher ? [activities, gradesTab] : [gradesTab, activities]),
@@ -156,11 +174,11 @@ export default function StudentProfilePage({
           courses={courses}
           counts={overall.attendanceCounts}
           total={overall.verifiedSessions}
+          pendingVerification={overall.pendingVerification}
           studentName={student.fullName}
           orgSlug={orgSlug}
           staff={{
             studentId,
-            pendingVerification: overall.pendingVerification,
             isTeacher,
             now,
           }}
@@ -265,6 +283,15 @@ export default function StudentProfilePage({
         empty={courses.length === 0 ? staffT("noCourses") : undefined}
         tabs={tabs}
       />
+      {openCut && (
+        <GradeReportDialog
+          cut={openCut}
+          review={openReport.review}
+          target={{ studentId: student._id, orgSlug }}
+          studentName={student.firstName || student.fullName}
+          onClose={() => setOpenReport(undefined)}
+        />
+      )}
     </div>
   );
 }

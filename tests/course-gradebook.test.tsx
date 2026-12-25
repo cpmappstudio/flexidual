@@ -779,10 +779,24 @@ test("a group that takes a final grade offers only that way to grade it", () => 
   state.reports.first = {
     ...state.reports.second!,
     groupId: "first",
+    finalGradeOnly: true,
     finalGradeAvailable: true,
   };
   render(gradebook());
   expect(screen.getByLabelText(/Final grade · Ana/)).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: messages.gradebook.add }),
+  ).toBeNull();
+});
+
+test("a group that only takes final grades never offers a column", () => {
+  // Not available: it already has activities, or the course has no weights.
+  state.reports.first = {
+    ...state.reports.first!,
+    finalGradeOnly: true,
+    finalGradeAvailable: false,
+  };
+  render(gradebook());
   expect(
     screen.queryByRole("button", { name: messages.gradebook.add }),
   ).toBeNull();

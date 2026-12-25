@@ -110,6 +110,9 @@ export async function getCourseGradebookReport(
     course._id,
     groupId ?? undefined,
   );
+  const finalGradeOnly = configuration?.groups.some(
+    (group) => group.id === groupId && acceptsFinalGrade(group),
+  );
   const base = {
     groups,
     groupId,
@@ -119,13 +122,12 @@ export async function getCourseGradebookReport(
     policy,
     weights: weighting.weights,
     closed: openUntil === undefined,
+    finalGradeOnly,
     finalGradeAvailable:
       openUntil !== undefined &&
       weighting.weights !== null &&
       tasks.length + columns.length === 0 &&
-      configuration?.groups.some(
-        (group) => group.id === groupId && acceptsFinalGrade(group),
-      ),
+      finalGradeOnly,
     cellBatches: [],
     cells: [],
   };

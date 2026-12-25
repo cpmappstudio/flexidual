@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQueries } from "convex/react";
 import type {
@@ -78,10 +78,11 @@ export function useRecordingPlayer() {
       timeZone: string;
     }
   >();
-  const watch = (
-    row: Omit<NonNullable<typeof selected>, "timeZone">,
-    timeZone: string,
-  ) => setSelected({ ...row, timeZone });
+  const watch = useCallback(
+    (row: Omit<NonNullable<typeof selected>, "timeZone">, timeZone: string) =>
+      setSelected({ ...row, timeZone }),
+    [],
+  );
   const player = selected && (
     <RecordingPlayerModal
       scheduleId={selected.scheduleId}

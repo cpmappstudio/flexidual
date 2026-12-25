@@ -11,8 +11,7 @@ import { mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getCurrentUserFromAuth } from "./users";
 import { ConvexError, v } from "convex/values";
-import { getInstitutionGrades } from "./model/grades";
-import { getStudentGradeCode } from "./model/membership";
+import { getStudentGrade } from "./model/membership";
 import {
   canViewStudentCourse,
   listViewableStudentClasses,
@@ -564,15 +563,9 @@ export const getStudentDashboardStats = query({
       schoolId = firstCampus?.schoolId ?? firstCurriculum?.schoolId;
       gradeCampusId = firstClass.campusId;
     }
-    const gradeCode = schoolId
-      ? await getStudentGradeCode(ctx, user._id, schoolId, gradeCampusId)
-      : user.grade;
-    const gradeName =
-      gradeCode && schoolId
-        ? (await getInstitutionGrades(ctx, schoolId)).find(
-            (grade) => grade.code === gradeCode,
-          )?.name
-        : undefined;
+    const { code: gradeCode, name: gradeName } = schoolId
+      ? await getStudentGrade(ctx, user._id, schoolId, gradeCampusId)
+      : { code: user.grade, name: undefined };
     const studentProfile = {
       _id: user._id,
       firstName: user.firstName,

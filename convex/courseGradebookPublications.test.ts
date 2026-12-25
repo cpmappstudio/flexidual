@@ -3147,7 +3147,10 @@ test("a closed cut takes one final grade per student and publishes it without ac
       pageIndex: 0,
       now: Date.now(),
     });
-  expect((await read()).finalGradeAvailable).toBe(true);
+  expect(await read()).toMatchObject({
+    finalGradeOnly: true,
+    finalGradeAvailable: true,
+  });
   const [first, second, third] = f.studentIds;
   await f.teacher.mutation(api.courseGradebookColumns.saveFinalGrades, {
     ...f.args,
@@ -3159,7 +3162,10 @@ test("a closed cut takes one final grade per student and publishes it without ac
     ],
   });
   const report = await read();
-  expect(report.finalGradeAvailable).toBe(false);
+  expect(report).toMatchObject({
+    finalGradeOnly: true,
+    finalGradeAvailable: false,
+  });
   expect(
     completeGradebookReport(report, []).rows.map(({ total }) => total.grade),
   ).toEqual([4.4, 0, null]);

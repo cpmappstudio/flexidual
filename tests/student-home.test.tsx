@@ -206,6 +206,7 @@ beforeEach(() => {
     "schedule:listAccessibleLiveClasses": [],
     "student:listMyNextClasses": [],
     "courseGradebookPublications:listMyGrades": [],
+    "gradeReports:list": [],
     "courseTasks:listMyReviewed": [],
     "courseTasks:listMyHomeTasks": { pending: [], missed: [] },
   };
@@ -798,4 +799,163 @@ test("the profile asks only for that student, and says when there is no access",
   view.rerender(profile());
   expect(screen.queryByRole("tab")).toBeNull();
   expect(screen.getByText(messages.errors.permissionDenied)).toBeDefined();
+});
+
+const report = (number: number, extra = {}) => ({
+  periodId: "period",
+  periodName: "2026-2027",
+  groupId: `q${number}`,
+  name: `Quarter ${number}`,
+  isFinal: number === 4,
+  endDate: number === 1 ? "2026-10-09" : "2027-05-28",
+  timeZone,
+  report: null,
+  grades: null,
+  ...extra,
+});
+const generated = { report: { id: "report-4", generatedAt: now } };
+
+test("the reports live beside the grades, only when the school has quarters", () => {
+  const view = render(page());
+  expect(tabNames()).toContain("Grades");
+  state.results["gradeReports:list"] = [report(1)];
+  view.rerender(page());
+  openTab(/Grades and reports/);
+  expect(screen.getByText("When the school generates it")).toBeDefined();
+});
+
+test("at the end of the year the student opens the final report from the top", () => {
+  state.results["courseGradebookPublications:listMyGrades"] = [
+    { classId: "math", cuts: [], final: grade(90) },
+    { classId: "science", cuts: [], final: grade(80) },
+  ];
+  state.results["gradeReports:list"] = [report(4)];
+  const view = render(page());
+  expect(heading()).toBe("You finished the year");
+  expect(
+    screen.queryByRole("button", { name: "View final report" }),
+  ).toBeNull();
+
+  state.results["gradeReports:list"] = [report(4, generated)];
+  view.rerender(page());
+  fireEvent.click(screen.getByRole("button", { name: "View final report" }));
+  expect(
+    screen.getByRole("dialog", { name: "Quarter 4 and final report" }),
+  ).toBeDefined();
+  expect(state.requests).toContainEqual({
+    name: "gradeReports:get",
+    args: { reportId: "report-4" },
+  });
+});
+
+test("administration is told that a report is waiting; a teacher has none", () => {
+  const ready = report(1, {
+    grades: { published: 2, missing: [], changed: [] },
+  });
+  setProfile("administration", { "gradeReports:list": [ready] });
+  const view = render(profile());
+  const tab = () => screen.getByRole("tab", { name: /^Grades/ });
+  expect(tab().textContent).toBe(
+    `Grades and reports${messages.studentHome.staff.reportDot}`,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Generate Quarter 1 report" }),
+  );
+  expect(
+    screen.getByRole("dialog", { name: "Generate Quarter 1 report" }),
+  ).toBeDefined();
+  view.unmount();
+
+  setProfile("teacher", { "gradeReports:list": [] });
+  render(profile());
+  expect(tab().textContent).toBe("Grades");
+});
+
+test("the reports of earlier years stay available without active courses", () => {
+  state.results["gradeReports:list"] = [report(4, generated)];
+  setCourses();
+  const view = render(page());
+  openTab(/Grades and reports/);
+  expect(screen.getByText(messages.student.noClassesEnrolled)).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: /^View Quarter 4/ }));
+  expect(screen.getByRole("dialog")).toBeDefined();
+  view.unmount();
+
+  setProfile("administration", {
+    "gradeReports:list": [report(4, generated)],
+  });
+  Object.assign(state.results["student:getStudentDashboardStats"] as object, {
+    classes: [],
+  });
+  render(profile());
+  expect(screen.getByRole("button", { name: /^View Quarter 4/ })).toBeDefined();
+});
+
+test("the final report of an earlier year is not this year's", () => {
+  state.results["courseGradebookPublications:listMyGrades"] = [
+    { classId: "math", cuts: [], final: grade(90) },
+    { classId: "science", cuts: [], final: grade(80) },
+  ];
+  state.results["gradeReports:list"] = [
+    report(4, { ...generated, periodId: "earlier" }),
+    report(4, { groupId: "next", endDate: "2028-05-28" }),
+  ];
+  render(page());
+  expect(heading()).toBe("You finished the year");
+  expect(
+    screen.queryByRole("button", { name: "View final report" }),
+  ).toBeNull();
+});
+
+test("classes waiting to be verified are not classes that never took place", () => {
+  const { overall } = state.results["student:getStudentDashboardStats"] as {
+    overall: object;
+  };
+  const none = { present: 0, partial: 0, absent: 0, excused: 0 };
+  Object.assign(overall, { attendanceCounts: none, verifiedSessions: 0 });
+  const empty = messages.student.profile.noCompletedClassesYet;
+  const view = render(page());
+  openTab(/Attendance/);
+  expect(screen.getByText(empty)).toBeDefined();
+  view.unmount();
+
+  Object.assign(overall, { pendingVerification: 3 });
+  render(page());
+  openTab(/Attendance/);
+  expect(screen.queryByText(empty)).toBeNull();
+  expect(screen.getByText(/^3 classes pending verification/)).toBeDefined();
+});
+
+test("the focus survives each minute and comes back after a dialog", async () => {
+  const counts = { present: 2, partial: 0, absent: 1, excused: 0 };
+  setCourses(course("math", "Math", { stats: { attendanceCounts: counts } }));
+  state.results["gradeReports:list"] = [report(1, generated)];
+  render(page());
+  const keepsFocus = (find: () => HTMLElement) => {
+    find().focus();
+    act(() => void vi.advanceTimersByTime(MINUTE));
+    expect(document.activeElement).toBe(find());
+  };
+  const close = async () => {
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  };
+  openTab(/Grades/);
+  keepsFocus(() => screen.getByRole("link", { name: "Math" }));
+  const view = screen.getByRole("button", { name: /^View Quarter 1/ });
+  view.focus();
+  fireEvent.click(view);
+  await close();
+  expect(document.activeElement).toBe(view);
+
+  // Without the button that opened it, the focus stays in its tab.
+  fireEvent.click(view);
+  view.remove();
+  await close();
+  expect(document.activeElement).toBe(screen.getByRole("tabpanel"));
+  state.results["gradeReports:list"] = [];
+
+  openTab(/Attendance/);
+  keepsFocus(() => screen.getAllByRole("button", { name: /View classes/ })[0]);
 });

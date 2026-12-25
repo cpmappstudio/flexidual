@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ComponentProps } from "react";
+import { useCallback, useMemo, useState, type ComponentProps } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useFormatter, useTranslations } from "next-intl";
 import {
@@ -21,6 +21,7 @@ import { CourseName, homeCourseColumn, homeTable } from "./home-section";
 import type { HomeCourse } from "./student-day";
 
 type Counts = Record<AttendanceStatus, number>;
+type AttendanceRow = { course?: HomeCourse; counts: Counts };
 
 const STATUS_COLORS: Record<AttendanceStatus, string> = {
   present: "bg-success",
@@ -99,6 +100,7 @@ export function AttendanceTab({
   courses,
   counts,
   total,
+  pendingVerification,
   studentName,
   orgSlug,
   staff,
@@ -106,11 +108,12 @@ export function AttendanceTab({
   courses: HomeCourse[];
   counts: Counts;
   total: number;
+  pendingVerification: number;
   studentName: string;
   orgSlug: string;
   staff?: Pick<
     ComponentProps<typeof AttendanceFollowUp>,
-    "studentId" | "pendingVerification" | "isTeacher" | "now"
+    "studentId" | "isTeacher" | "now"
   >;
 }) {
   const t = useTranslations("studentHome");
@@ -124,14 +127,17 @@ export function AttendanceTab({
     status?: AttendanceStatus;
     classId?: HomeCourse["classId"];
   }>({ id: 0, open: false, mode: "verified" });
-  const openHistory = (filters: {
-    mode: "verified" | "pending";
-    status?: AttendanceStatus;
-    classId?: HomeCourse["classId"];
-  }) => setHistory(({ id }) => ({ ...filters, id: id + 1, open: true }));
+  const openHistory = useCallback(
+    (filters: {
+      mode: "verified" | "pending";
+      status?: AttendanceStatus;
+      classId?: HomeCourse["classId"];
+    }) => setHistory(({ id }) => ({ ...filters, id: id + 1, open: true })),
+    [],
+  );
   const inClassroom = courses.filter((course) => !course.externalType);
 
-  const rows: { course?: HomeCourse; counts: Counts }[] = [
+  const rows: AttendanceRow[] = [
     ...(inClassroom.length > 1 ? [{ counts }] : []),
     ...inClassroom.map((course) => ({
       course,
@@ -139,13 +145,82 @@ export function AttendanceTab({
     })),
   ];
 
+  // The page renders every minute: new columns would take the focus away.
+  const columns = useMemo<ColumnDef<AttendanceRow>[]>(
+    () => [
+      {
+        id: "course",
+        header: t("course"),
+        meta: { className: homeCourseColumn },
+        cell: ({ row: { original: row } }) => (
+          <div className="grid grid-cols-1 items-center gap-x-6 @4xl:grid-cols-2">
+            {row.course ? (
+              <CourseName
+                course={row.course}
+                href={`/${orgSlug}/classes/${row.course.classId}`}
+              />
+            ) : (
+              <p className="flex min-h-11 items-center text-sm font-bold @2xl:text-base">
+                {historyT("allCourses")}
+              </p>
+            )}
+            <AttendanceBar counts={row.counts} />
+          </div>
+        ),
+      },
+      ...ATTENDANCE_STATUSES.map(
+        (status): ColumnDef<(typeof rows)[number]> => ({
+          id: status,
+          header: statusT(status),
+          meta: {
+            className:
+              "w-13.5 p-0 text-center last:w-15 @2xl:w-24 @2xl:last:w-24 @4xl:w-32 @4xl:last:w-32 [thead_&]:px-0!",
+          },
+          cell: ({ row: { original: row } }) => {
+            const count = row.counts[status];
+            return count === 0 ? (
+              <span className="text-muted-foreground">0</span>
+            ) : (
+              <Button
+                type="button"
+                variant="ghost"
+                aria-haspopup="dialog"
+                aria-label={t("countLabel", {
+                  count,
+                  status: statusT(status),
+                  course: row.course?.className ?? historyT("allCourses"),
+                })}
+                className={cn(
+                  "h-11 min-w-12 text-base font-bold underline decoration-3 underline-offset-6 hover:bg-primary/10",
+                  COUNT_COLORS[status],
+                )}
+                onClick={() =>
+                  openHistory({
+                    mode: "verified",
+                    status,
+                    classId: row.course?.classId,
+                  })
+                }
+              >
+                {count}
+              </Button>
+            );
+          },
+        }),
+      ),
+    ],
+    [orgSlug, openHistory, t, historyT, statusT],
+  );
+
   return (
     <>
       <div className="grid items-start gap-9 @3xl:gap-10 @3xl:has-[>aside]:grid-cols-[minmax(0,1fr)_19rem]">
         <div className="@container min-w-0">
-          {total === 0 && !staff?.pendingVerification ? (
+          {total === 0 && !(staff && pendingVerification) ? (
             <p className="text-muted-foreground">
-              {profileT("noCompletedClassesYet")}
+              {pendingVerification
+                ? historyT("pendingNotIncluded", { count: pendingVerification })
+                : profileT("noCompletedClassesYet")}
             </p>
           ) : (
             <CourseGradebookTable
@@ -158,75 +233,14 @@ export function AttendanceTab({
                 inClassroom.length > 1 &&
                   "[&_tbody_tr:first-child]:bg-primary/5 [&_tbody_tr:first-child]:hover:bg-primary/5",
               )}
-              columns={[
-                {
-                  id: "course",
-                  header: t("course"),
-                  meta: { className: homeCourseColumn },
-                  cell: ({ row: { original: row } }) => (
-                    <div className="grid grid-cols-1 items-center gap-x-6 @4xl:grid-cols-2">
-                      {row.course ? (
-                        <CourseName
-                          course={row.course}
-                          href={`/${orgSlug}/classes/${row.course.classId}`}
-                        />
-                      ) : (
-                        <p className="flex min-h-11 items-center text-sm font-bold @2xl:text-base">
-                          {historyT("allCourses")}
-                        </p>
-                      )}
-                      <AttendanceBar counts={row.counts} />
-                    </div>
-                  ),
-                },
-                ...ATTENDANCE_STATUSES.map(
-                  (status): ColumnDef<(typeof rows)[number]> => ({
-                    id: status,
-                    header: statusT(status),
-                    meta: {
-                      className:
-                        "w-13.5 p-0 text-center last:w-15 @2xl:w-24 @2xl:last:w-24 @4xl:w-32 @4xl:last:w-32 [thead_&]:px-0!",
-                    },
-                    cell: ({ row: { original: row } }) => {
-                      const count = row.counts[status];
-                      return count === 0 ? (
-                        <span className="text-muted-foreground">0</span>
-                      ) : (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          aria-haspopup="dialog"
-                          aria-label={t("countLabel", {
-                            count,
-                            status: statusT(status),
-                            course:
-                              row.course?.className ?? historyT("allCourses"),
-                          })}
-                          className={cn(
-                            "h-11 min-w-12 text-base font-bold underline decoration-3 underline-offset-6 hover:bg-primary/10",
-                            COUNT_COLORS[status],
-                          )}
-                          onClick={() =>
-                            openHistory({
-                              mode: "verified",
-                              status,
-                              classId: row.course?.classId,
-                            })
-                          }
-                        >
-                          {count}
-                        </Button>
-                      );
-                    },
-                  }),
-                ),
-              ]}
+              columns={columns}
             />
           )}
         </div>
         {staff && (
           <AttendanceFollowUp
             {...staff}
+            pendingVerification={pendingVerification}
             courses={courses}
             orgSlug={orgSlug}
             onOpenHistory={openHistory}

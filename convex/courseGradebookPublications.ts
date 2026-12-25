@@ -10,15 +10,22 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { getCurrentUserOrThrow } from "./users";
 import { requireTaskManager } from "./model/courseTaskAccess";
 import { isActiveStudentEnrolled } from "./model/enrollments";
-import { getCoursePeriodGroups } from "./model/academicPeriodGroups";
+import {
+  getCoursePeriod,
+  getCoursePeriodGroups,
+} from "./model/academicPeriodGroups";
 import { createSystemNotification } from "./model/systemNotifications";
 import { getClassNotificationContext } from "./model/systemNotificationEvents";
-import { latestPublishedFinal, startFinal } from "./courseGradebookFinals";
+import { startFinal } from "./courseGradebookFinals";
 import {
   activePublication,
   getCutState,
   latestPublished,
+  latestPublishedFinal,
+  getStudentCourseGrades,
+  getStudentCutGrade,
   getStudentCutResult,
+  getStudentFinal,
   ensureCutState,
   rememberPublishedCut,
 } from "./model/gradebookCutState";
@@ -296,24 +303,6 @@ export const publish = mutation({
   },
 });
 
-async function getStudentFinal(
-  ctx: QueryCtx,
-  classId: Id<"classes">,
-  studentId: Id<"users">,
-) {
-  const final = await latestPublishedFinal(ctx, classId);
-  if (!final) return null;
-  const result = await ctx.db
-    .query("courseGradebookFinalResults")
-    .withIndex("by_finalId_and_studentId", (q) =>
-      q.eq("finalId", final._id).eq("studentId", studentId),
-    )
-    .unique();
-  return result?.total
-    ? { ...final, total: result.total, contributions: result.contributions }
-    : null;
-}
-
 export const getMyGrades = query({
   args: {
     classId: v.id("classes"),
@@ -463,37 +452,36 @@ export const listMyGrades = query({
     const access = await resolveStudentDashboardAccess(ctx, args);
     if (!access) return [];
     const studentId = access.student._id;
-    const readCut = async (course: Doc<"classes">, groupId: string | null) => {
-      const published = await latestPublished(ctx, course._id, groupId);
-      const result = await getStudentCutResult(ctx, published, studentId);
-      if (!published || !result || result.total.grade === null) return null;
-      const { scaleMax, decimalPlaces } = published.context.policy;
-      return { grade: result.total.grade, scaleMax, decimalPlaces };
-    };
+    const toGrade = (
+      grade: number,
+      { policy }: Doc<"courseGradebookPublications">["context"],
+    ) => ({
+      grade,
+      scaleMax: policy.scaleMax,
+      decimalPlaces: policy.decimalPlaces,
+    });
     return Promise.all(
       (await listViewableStudentClasses(ctx, access)).map(async (course) => {
-        const groups = (await getCoursePeriodGroups(ctx, course))?.groups ?? [];
-        const [cuts, whole, final] = await Promise.all([
-          Promise.all(
-            groups.map(async ({ id, name }) => ({
-              name,
-              result: await readCut(course, id),
-            })),
-          ),
+        const groups = (await getCoursePeriod(ctx, course))?.groups ?? [];
+        const [{ cuts, final }, whole] = await Promise.all([
+          getStudentCourseGrades(ctx, course._id, groups, studentId),
           // Without cuts, the whole period's grade is the course's final one.
-          groups.length ? null : readCut(course, null),
-          getStudentFinal(ctx, course._id, studentId),
+          groups.length
+            ? null
+            : getStudentCutGrade(ctx, course._id, null, studentId),
         ]);
         return {
           classId: course._id,
-          cuts,
-          final:
-            whole ??
-            (final && {
-              grade: final.total.grade,
-              scaleMax: final.context.policy.scaleMax,
-              decimalPlaces: final.context.policy.decimalPlaces,
-            }),
+          cuts: groups.map(({ name }, index) => {
+            const cut = cuts[index];
+            return {
+              name,
+              result: cut && toGrade(cut.grade, cut.published.context),
+            };
+          }),
+          final: whole
+            ? toGrade(whole.grade, whole.published.context)
+            : final && toGrade(final.total.grade, final.context),
         };
       }),
     );

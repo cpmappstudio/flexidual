@@ -15,6 +15,8 @@ export type HomeTab = {
   /** What the dot on the tab means, when it has one. */
   dot?: string | false;
   content: ReactNode;
+  /** What the tab still shows when there are no courses. */
+  withoutCourses?: ReactNode;
 };
 
 export function HomeTabs({
@@ -26,7 +28,7 @@ export function HomeTabs({
   tabs: HomeTab[];
   value: string;
   onValueChange: (value: string) => void;
-  /** What to say instead of the tabs' content when there are no courses. */
+  /** What to say instead of the courses when there are none. */
   empty?: string;
 }) {
   const t = useTranslations("studentHome");
@@ -62,15 +64,18 @@ export function HomeTabs({
         </TabsList>
       </div>
       <div className="@container mx-auto w-full max-w-6xl px-4 pb-10 pt-6 md:px-10">
-        {empty ? (
-          <p className="text-muted-foreground">{empty}</p>
-        ) : (
-          tabs.map(({ value, content }) => (
-            <TabsContent key={value} value={value}>
-              {content}
-            </TabsContent>
-          ))
-        )}
+        {tabs.map(({ value, content, withoutCourses }) => (
+          <TabsContent key={value} value={value}>
+            {empty ? (
+              <div className="grid max-w-md gap-8">
+                <p className="text-muted-foreground">{empty}</p>
+                {withoutCourses}
+              </div>
+            ) : (
+              content
+            )}
+          </TabsContent>
+        ))}
       </div>
     </Tabs>
   );

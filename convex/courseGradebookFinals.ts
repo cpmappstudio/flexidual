@@ -3,8 +3,8 @@ import {
   paginationOptsValidator,
   paginationResultValidator,
 } from "convex/server";
-import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx, QueryCtx } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
 import { query } from "./_generated/server";
 import { getCurrentUserOrThrow } from "./users";
 import { requireTaskManager } from "./model/courseTaskAccess";
@@ -26,18 +26,11 @@ import { createSystemNotification } from "./model/systemNotifications";
 import { getClassNotificationContext } from "./model/systemNotificationEvents";
 import { isActiveStudentEnrolled } from "./model/enrollments";
 import { getCoursePeriodGroups } from "./model/academicPeriodGroups";
-import { latestPublished } from "./model/gradebookCutState";
+import {
+  latestPublished,
+  latestPublishedFinal,
+} from "./model/gradebookCutState";
 import { nextStudent } from "./model/gradebookPublication";
-
-export function latestPublishedFinal(ctx: QueryCtx, classId: Id<"classes">) {
-  return ctx.db
-    .query("courseGradebookFinals")
-    .withIndex("by_classId_and_status", (q) =>
-      q.eq("classId", classId).eq("status", "published"),
-    )
-    .order("desc")
-    .first();
-}
 
 const gradeSourceId = v.union(
   v.id("courseGradebookFinals"),

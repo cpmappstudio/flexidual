@@ -16,6 +16,7 @@ import {
   gradebookFinalFields,
   gradebookFinalResultFields,
 } from "./model/gradebookFinalFields";
+import { gradeReportFields } from "./model/gradeReportFields";
 import {
   gradebookPublicationFields,
   gradebookPublicationResultFields,
@@ -638,6 +639,11 @@ export default defineSchema({
   courseGradebookFinalResults: defineTable(gradebookFinalResultFields).index(
     "by_finalId_and_studentId",
     ["finalId", "studentId"],
+  ),
+
+  studentGradeReports: defineTable(gradeReportFields).index(
+    "by_studentId_and_periodId_and_groupId",
+    ["studentId", "periodId", "groupId"],
   ),
 
   courseGradebookPublicationResults: defineTable(

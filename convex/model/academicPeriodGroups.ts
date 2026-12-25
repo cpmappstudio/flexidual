@@ -44,16 +44,25 @@ export type TaskAcademicPeriodGroupSelection = Infer<
   typeof taskAcademicPeriodGroupSelectionValidator
 >;
 
+/** The course's academic period, or null when it is not its institution's. */
+export async function getCoursePeriod(
+  ctx: QueryCtx | MutationCtx,
+  course: Doc<"classes">,
+) {
+  if (!course.academicPeriodId) return null;
+  const period = await ctx.db.get("academicPeriods", course.academicPeriodId);
+  const schoolId =
+    course.schoolId ?? (await getCourseGradingSchool(ctx, course))._id;
+  return period?.schoolId === schoolId ? period : null;
+}
+
 export async function getCoursePeriodGroups(
   ctx: QueryCtx | MutationCtx,
   course: Doc<"classes">,
 ): Promise<CoursePeriodGroups | undefined> {
   if (!course.academicPeriodId) return undefined;
-  const period = await ctx.db.get("academicPeriods", course.academicPeriodId);
-  const schoolId =
-    course.schoolId ?? (await getCourseGradingSchool(ctx, course))._id;
-  if (!period || period.schoolId !== schoolId)
-    throw new ConvexError("INVALID_ACADEMIC_PERIOD");
+  const period = await getCoursePeriod(ctx, course);
+  if (!period) throw new ConvexError("INVALID_ACADEMIC_PERIOD");
   if (!period.groups) return undefined;
   const timeZone = await getClassTimeZone(ctx, course);
   if (!timeZone || !isValidTimeZone(timeZone))

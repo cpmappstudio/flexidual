@@ -13,6 +13,12 @@ import { cn } from "@/lib/utils";
 import { ActivitiesTab } from "./activities-tab";
 import { AttendanceTab } from "./attendance-tab";
 import { CoursesTab } from "./courses-tab";
+import { GradeReportDialog } from "./grade-report-dialog";
+import {
+  findReport,
+  GradeReports,
+  type OpenGradeReport,
+} from "./grade-reports";
 import { GradesTab } from "./grades-tab";
 import { HomeTabs } from "./home-tabs";
 import { nextClassByCourse, planStudentDay } from "./student-day";
@@ -32,11 +38,13 @@ export default function StudentHomePage() {
     courses,
     later,
     grades,
+    reports,
     reviewed,
     tasks,
     events,
   } = useStudentHome();
   const [tab, setTab] = useState<string>();
+  const [openReport, setOpenReport] = useState<OpenGradeReport>();
   const own = useRetainedQueryResult(
     useQuery(api.schedule.getMySchedule, {
       now: dayStart,
@@ -56,7 +64,16 @@ export default function StudentHomePage() {
         {common("student.noClassesEnrolled")}
       </p>
     );
-  if (!dashboard || !own || !live || !later || !grades || !reviewed || !tasks)
+  if (
+    !dashboard ||
+    !own ||
+    !live ||
+    !later ||
+    !grades ||
+    !reports ||
+    !reviewed ||
+    !tasks
+  )
     return <Skeleton className="h-96 w-full" />;
 
   const day = planStudentDay(own, live, now);
@@ -68,6 +85,15 @@ export default function StudentHomePage() {
     courses.every(
       ({ classId }) => grades.find((item) => item.classId === classId)?.final,
     );
+  // Reports of earlier years stay listed: only the latest year's counts here.
+  const [lastFinal] = reports
+    .filter((cut) => cut.isFinal)
+    .sort((first, second) => second.endDate.localeCompare(first.endDate));
+  const finalReport = lastFinal?.report ? lastFinal : undefined;
+  const reportList = reports.length > 0 && (
+    <GradeReports reports={reports} now={now} onOpen={setOpenReport} />
+  );
+  const openCut = openReport && findReport(reports, openReport);
   const quiz = tasks.pending.find(
     (task) => task.quizEndsAt !== undefined && task.quizEndsAt > now,
   );
@@ -84,6 +110,10 @@ export default function StudentHomePage() {
         quiz={quiz}
         nextClass={nextClass}
         yearDone={yearDone}
+        onOpenFinalReport={
+          finalReport &&
+          (() => setOpenReport({ ...finalReport, review: false }))
+        }
         orgSlug={orgSlug}
       />
       <HomeTabs
@@ -110,11 +140,14 @@ export default function StudentHomePage() {
           },
           {
             value: "grades",
-            label: t("grades"),
+            label: t(reports.length ? "gradesAndReports" : "grades"),
             icon: ClipboardCheck,
             content: (
-              <GradesTab grades={grades} courses={courses} orgSlug={orgSlug} />
+              <GradesTab grades={grades} courses={courses} orgSlug={orgSlug}>
+                {reportList}
+              </GradesTab>
             ),
+            withoutCourses: reportList,
           },
           {
             value: "attendance",
@@ -125,6 +158,7 @@ export default function StudentHomePage() {
                 courses={courses}
                 counts={dashboard.overall.attendanceCounts}
                 total={dashboard.overall.verifiedSessions}
+                pendingVerification={dashboard.overall.pendingVerification}
                 studentName={dashboard.student.fullName}
                 orgSlug={orgSlug}
               />
@@ -150,6 +184,14 @@ export default function StudentHomePage() {
           },
         ]}
       />
+      {openCut?.report && (
+        <GradeReportDialog
+          cut={openCut}
+          review={false}
+          studentName={dashboard.student.fullName}
+          onClose={() => setOpenReport(undefined)}
+        />
+      )}
     </div>
   );
 }

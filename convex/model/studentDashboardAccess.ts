@@ -74,9 +74,18 @@ export async function resolveStudentDashboardAccess(
   return { viewer, student, campus, viewsAllCourses };
 }
 
-type StudentDashboardAccess = NonNullable<
+export type StudentDashboardAccess = NonNullable<
   Awaited<ReturnType<typeof resolveStudentDashboardAccess>>
 >;
+
+/** Administration, as opposed to the student looking at their own page. */
+export function managesStudent({
+  viewer,
+  student,
+  viewsAllCourses,
+}: StudentDashboardAccess) {
+  return viewsAllCourses && viewer._id !== student._id;
+}
 
 /** Teachers see only the courses they teach; enrollment is checked separately. */
 export function canViewStudentCourse(
