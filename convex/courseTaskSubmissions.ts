@@ -17,6 +17,7 @@ import {
   projectGradeEditorState,
 } from "./model/grading";
 import { getTaskCut, getTaskCutGrade } from "./model/gradebookCutState";
+import { notifyTaskReviewed } from "./model/systemNotificationEvents";
 import { getCurrentUserOrThrow } from "./users";
 import { quizTaskForRecipient } from "../lib/course-quizzes";
 import { courseQuizAccessValidator } from "./model/courseQuizValidators";
@@ -338,6 +339,7 @@ export const setFeedback = mutation({
           }
         : undefined,
     });
+    if (text) await notifyTaskReviewed(ctx, recipient);
     return null;
   },
 });

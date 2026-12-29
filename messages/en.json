@@ -2990,6 +2990,9 @@
         "title": "Quiz enabled for you",
         "body": "{taskTitle} · {className}"
       },
+      "course_task_reviewed": {
+        "title": "Activity reviewed"
+      },
       "gradebook_published": {
         "title": "Grades published",
         "body": "{groupName} grades are now available in {className}."

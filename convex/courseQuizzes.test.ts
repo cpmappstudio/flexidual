@@ -3718,3 +3718,78 @@ test("individual access search continues beyond unloaded pages without truncatin
   ]);
   expect(next.isDone).toBe(true);
 });
+
+async function reviewedNotices(s: Awaited<ReturnType<typeof setup>>) {
+  return s.t.run(async (ctx) =>
+    (await ctx.db.query("systemNotifications").collect())
+      .filter((notice) => notice.kind === "course_task_reviewed")
+      .map((notice) => notice.recipientId),
+  );
+}
+
+test.each(["automatic", "manual", "unfinished"] as const)(
+  "a quiz notifies its result only when it closes (%s)",
+  async (kind) => {
+    const s = await setup(kind === "manual" ? { questions: [TEXT] } : {});
+    const questionId = s.definition.questions[0]._id;
+    if (kind === "unfinished") vi.setSystemTime(NOW + 45 * MINUTE);
+    await s.student.mutation(api.courseQuizzes.start, { taskId: s.taskId });
+    if (kind !== "unfinished")
+      await s.student.mutation(api.courseQuizzes.submit, {
+        taskId: s.taskId,
+        answers: [
+          kind === "manual" ? textAnswer(questionId) : choice(questionId),
+        ],
+      });
+    const review = {
+      ...s.reviewArgs,
+      publish: true,
+      scores: [{ questionId, points: 6 }],
+    };
+    let version = 0;
+    if (kind === "manual")
+      version = await s.teacher.mutation(api.courseQuizzes.saveReview, review);
+    expect(await reviewedNotices(s)).toEqual([]);
+
+    await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await reviewedNotices(s)).toEqual([s.users.student]);
+
+    if (kind !== "manual") return;
+    await s.t.run(async (ctx) => {
+      for (const notice of await ctx.db.query("systemNotifications").collect())
+        await ctx.db.patch("systemNotifications", notice._id, { readAt: NOW });
+    });
+    await s.teacher.mutation(api.courseQuizzes.saveReview, {
+      ...review,
+      expectedVersion: version,
+      operationId: "after-close",
+      scores: [{ questionId, points: 7 }],
+    });
+    expect(await reviewedNotices(s)).toEqual([s.users.student]);
+    expect(
+      await s.student.query(api.systemNotifications.getUnreadCount, {}),
+    ).toBe(1);
+  },
+);
+
+test.each([true, false])(
+  "an individual access notifies its result only when it closes (submitted=%s)",
+  async (submitted) => {
+    const s = await setup();
+    await individualAccess(s);
+    vi.setSystemTime(NOW + 45 * MINUTE);
+    await s.student.mutation(api.courseQuizzes.start, { taskId: s.taskId });
+    if (submitted)
+      await s.student.mutation(api.courseQuizzes.submit, {
+        taskId: s.taskId,
+        answers: [choice(s.definition.questions[0]._id)],
+      });
+    expect(await reviewedNotices(s)).toEqual([]);
+    vi.setSystemTime(NOW + HOUR);
+    await s.t.mutation(internal.courseQuizzes.closeAccess, {
+      recipientId: (await s.recipient())!._id,
+      operationId: "exception",
+    });
+    expect(await reviewedNotices(s)).toEqual([s.users.student]);
+  },
+);

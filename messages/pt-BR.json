@@ -2988,6 +2988,9 @@
         "title": "Quiz liberado para você",
         "body": "{taskTitle} · {className}"
       },
+      "course_task_reviewed": {
+        "title": "Atividade revisada"
+      },
       "gradebook_published": {
         "title": "Notas publicadas",
         "body": "As notas de {groupName} estão disponíveis em {className}."

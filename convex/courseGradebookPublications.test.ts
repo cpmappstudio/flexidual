@@ -3252,3 +3252,27 @@ test("final grades are limited to empty closed cuts, staff of the course and val
     ...group("second"),
   });
 });
+
+test.each([true, false])(
+  "a quiz that closes sends no review notice once its quarter is published (published=%s)",
+  async (published) => {
+    const f = await setup({ students: 1, columns: 0 });
+    const { taskId } = await addTask(f, {
+      quiz: true,
+      closed: false,
+      automatic: true,
+    });
+    if (published) await publishCut(f, "first", "initial");
+    await f.t.mutation(internal.courseQuizzes.close, {
+      taskId,
+      expectedDueAt: 1000,
+    });
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    const notices = await f.t.run(({ db }) =>
+      db.query("systemNotifications").collect(),
+    );
+    expect(notices.map((notice) => notice.kind)).toEqual([
+      published ? "gradebook_published" : "course_task_reviewed",
+    ]);
+  },
+);

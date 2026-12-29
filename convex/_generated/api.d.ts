@@ -151,6 +151,7 @@ import type * as model_studentGradebook from "../model/studentGradebook.js";
 import type * as model_surveyAccess from "../model/surveyAccess.js";
 import type * as model_systemNotificationEvents from "../model/systemNotificationEvents.js";
 import type * as model_systemNotifications from "../model/systemNotifications.js";
+import type * as model_taskGradePublication from "../model/taskGradePublication.js";
 import type * as model_teacherPeopleDirectory from "../model/teacherPeopleDirectory.js";
 import type * as model_timeZone from "../model/timeZone.js";
 import type * as model_userImage from "../model/userImage.js";
@@ -330,6 +331,7 @@ declare const fullApi: ApiFromModules<{
   "model/surveyAccess": typeof model_surveyAccess;
   "model/systemNotificationEvents": typeof model_systemNotificationEvents;
   "model/systemNotifications": typeof model_systemNotifications;
+  "model/taskGradePublication": typeof model_taskGradePublication;
   "model/teacherPeopleDirectory": typeof model_teacherPeopleDirectory;
   "model/timeZone": typeof model_timeZone;
   "model/userImage": typeof model_userImage;

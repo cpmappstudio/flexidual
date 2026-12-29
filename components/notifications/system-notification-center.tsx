@@ -32,7 +32,10 @@ import { cn } from "@/lib/utils";
 import { UnreadIndicator } from "./unread-indicator";
 import { CourseEventAvatar } from "@/components/chat/course-event";
 import { CourseActivityIcon } from "@/components/course-activity-icon";
-import { getCourseActivityEventKey } from "@/lib/course-activities";
+import {
+  getCourseActivityEventKey,
+  isActivityNotification,
+} from "@/lib/course-activities";
 
 type SystemNotification = FunctionReturnType<
   typeof api.systemNotifications.list
@@ -60,12 +63,7 @@ function getNotificationTone(notification: SystemNotification) {
   )
     return "destructive";
   if (notification.kind === "recording_available") return "success";
-  if (
-    notification.kind === "course_task" ||
-    notification.kind === "course_task_reminder" ||
-    notification.kind === "course_quiz_access"
-  )
-    return "primary";
+  if (isActivityNotification(notification.kind)) return "primary";
   if (notification.kind === "announcement") return "primary";
   if (notification.action === "removed") return "destructive";
   if (notification.action === "changed") return "info";
@@ -188,10 +186,7 @@ function NotificationItem({
   const isUnread = notification.readAt === undefined;
   const tone = getNotificationTone(notification);
   const isCourseEvent = Boolean(notification.messageId);
-  const isActivity =
-    notification.kind === "course_task" ||
-    notification.kind === "course_task_reminder" ||
-    notification.kind === "course_quiz_access";
+  const isActivity = isActivityNotification(notification.kind);
 
   return (
     <button
@@ -229,8 +224,9 @@ function NotificationItem({
             isUnread ? "font-semibold" : "font-normal",
           )}
         >
-          {notification.kind === "course_quiz_access"
-            ? t("items.course_quiz_access.title")
+          {notification.kind === "course_quiz_access" ||
+          notification.kind === "course_task_reviewed"
+            ? t(`items.${notification.kind}.title`)
             : isActivity
               ? activityT(
                   getCourseActivityEventKey(
@@ -254,22 +250,24 @@ function NotificationItem({
             <span className="block text-sm text-muted-foreground">
               {bodyValues.className}
             </span>
-            <span className="mt-1 block text-sm text-muted-foreground">
-              {notification.taskDueAt === undefined
-                ? activityT("noDeadline")
-                : activityT(
-                    notification.taskKind === "quiz" ? "closes" : "deadline",
-                    {
-                      date: format.dateTime(notification.taskDueAt, {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                        ...(notification.taskTimeZone
-                          ? { timeZone: notification.taskTimeZone }
-                          : {}),
-                      }),
-                    },
-                  )}
-            </span>
+            {notification.kind !== "course_task_reviewed" && (
+              <span className="mt-1 block text-sm text-muted-foreground">
+                {notification.taskDueAt === undefined
+                  ? activityT("noDeadline")
+                  : activityT(
+                      notification.taskKind === "quiz" ? "closes" : "deadline",
+                      {
+                        date: format.dateTime(notification.taskDueAt, {
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                          ...(notification.taskTimeZone
+                            ? { timeZone: notification.taskTimeZone }
+                            : {}),
+                        }),
+                      },
+                    )}
+              </span>
+            )}
           </>
         ) : (
           <span className="mt-0.5 block text-sm leading-relaxed text-muted-foreground">

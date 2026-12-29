@@ -1,4 +1,4 @@
-import type { PaginationOptions } from "convex/server";
+import type { PaginationOptions, WithoutSystemFields } from "convex/server";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { isValidTimeZone } from "../../lib/time-zone";
@@ -10,76 +10,13 @@ import { getSurveyStaffRole } from "./surveyAccess";
 import { getClassTimeZone } from "./timeZone";
 import { getBroadcastRole } from "./broadcastAccess";
 import { isStudentEnrolled } from "./enrollments";
+import { isActivityNotification } from "../../lib/course-activities";
 import { quizTaskForRecipient } from "../../lib/course-quizzes";
 
-export type SystemNotificationKind =
-  | "course_enrollment"
-  | "course_assignment"
-  | "class_starting_soon"
-  | "class_cancelled"
-  | "calendar_closure"
-  | "recording_available"
-  | "role_changed"
-  | "organization_membership_changed"
-  | "course_chat"
-  | "event_chat"
-  | "event_schedule"
-  | "event_deleted"
-  | "broadcast_chat"
-  | "course_task"
-  | "course_task_reminder"
-  | "course_quiz_access"
-  | "survey_invitation"
-  | "gradebook_published"
-  | "gradebook_final_published"
-  | "announcement";
-
-export type SystemNotificationAction = "added" | "removed" | "changed";
-
-export type SystemNotificationInput = {
-  recipientId: Id<"users">;
-  kind: SystemNotificationKind;
-  action?: SystemNotificationAction;
-  actorId?: Id<"users">;
-  schoolId?: Id<"schools">;
-  campusId?: Id<"campuses">;
-  classId?: Id<"classes">;
-  eventId?: Id<"events">;
-  eventTitle?: string;
-  eventChatMessageId?: Id<"eventChatMessages">;
-  broadcastId?: Id<"broadcasts">;
-  taskId?: Id<"courseTasks">;
-  messageId?: Id<"courseChatMessages">;
-  taskTitle?: string;
-  taskReminderGeneration?: number;
-  scheduleId?: Id<"classSchedule">;
-  recordingId?: Id<"recordings">;
-  cancellationEventId?: Id<"classCancellationEvents">;
-  calendarClosureId?: Id<"calendarClosures">;
-  organizationSlug?: string;
-  roomName?: string;
-  className?: string;
-  schoolName?: string;
-  campusName?: string;
-  previousOrganizationName?: string;
-  role?: string;
-  previousRole?: string;
-  reason?: string;
-  scheduledStart?: number;
-  scheduledEnd?: number;
-  announcementTitle?: string;
-  announcementBody?: string;
-  announcementUrl?: string;
-  dedupeKey: string;
-  surveyId?: string;
-  gradebookPublicationId?: Id<"courseGradebookPublications">;
-  gradebookFinalId?: Id<"courseGradebookFinals">;
-  gradebookGroupName?: string;
-  gradebookGroupId?: string;
-  createdAt?: number;
-  chatMessageCount?: number;
-  chatReadThrough?: number;
-};
+export type SystemNotificationInput = Omit<
+  WithoutSystemFields<Doc<"systemNotifications">>,
+  "createdAt" | "readAt" | "chatBadgeRelevant"
+> & { createdAt?: number };
 
 type VisibleNotification = Doc<"systemNotifications"> & {
   taskKind?: Doc<"courseTasks">["kind"];
@@ -160,11 +97,7 @@ async function getVisibleNotification(
       ? notification
       : null;
   }
-  if (
-    notification.kind === "course_task" ||
-    notification.kind === "course_task_reminder" ||
-    notification.kind === "course_quiz_access"
-  ) {
+  if (isActivityNotification(notification.kind)) {
     const task = notification.taskId
       ? await ctx.db.get("courseTasks", notification.taskId)
       : null;

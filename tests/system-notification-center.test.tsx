@@ -112,6 +112,53 @@ test.each([
   },
 );
 
+test.each([
+  ["en", en, "Activity reviewed"],
+  ["es", es, "Actividad revisada"],
+  ["pt-BR", pt, "Atividade revisada"],
+] as const)(
+  "%s: review notices show the activity and course without a due date",
+  async (locale, messages, title) => {
+    state.notices = [
+      {
+        _id: "reviewed" as Id<"systemNotifications">,
+        _creationTime: 1,
+        createdAt: 1,
+        recipientId: "student" as Id<"users">,
+        kind: "course_task_reviewed",
+        taskKind: "files",
+        taskId: "task" as Id<"courseTasks">,
+        classId: "course" as Id<"classes">,
+        organizationSlug: "campus",
+        taskTitle: "Lab report 2",
+        className: "Science 7",
+        taskDueAt: Date.UTC(2030, 11, 12, 15),
+        taskTimeZone: "America/Bogota",
+        dedupeKey: "reviewed",
+      },
+    ];
+    render(
+      <NextIntlClientProvider
+        locale={locale}
+        messages={messages}
+        timeZone="America/Bogota"
+      >
+        <SystemNotificationCenter />
+      </NextIntlClientProvider>,
+    );
+    const notice = screen.getByText(title).closest("button")!;
+    expect(notice.textContent).toContain("Lab report 2");
+    expect(notice.textContent).toContain("Science 7");
+    expect(notice.textContent).not.toContain("2030");
+    fireEvent.click(notice);
+    await waitFor(() =>
+      expect(state.push).toHaveBeenCalledWith(
+        "/campus/classes/course?task=task",
+      ),
+    );
+  },
+);
+
 for (const [locale, messages] of [
   ["en", en],
   ["es", es],

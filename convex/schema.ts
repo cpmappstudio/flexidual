@@ -1128,6 +1128,7 @@ export default defineSchema({
       v.literal("course_task"),
       v.literal("course_task_reminder"),
       v.literal("course_quiz_access"),
+      v.literal("course_task_reviewed"),
       v.literal("survey_invitation"),
       v.literal("gradebook_published"),
       v.literal("gradebook_final_published"),
