@@ -68,7 +68,7 @@ export async function getDirectGradeEndAt(
 ) {
   if (!course.academicPeriodId) return undefined;
   const period = await ctx.db.get("academicPeriods", course.academicPeriodId);
-  const group = period?.groups?.findLast(acceptsFinalGrade);
+  const group = period?.groups?.filter(acceptsFinalGrade).at(-1);
   return group && isValidTimeZone(timeZone)
     ? getUtcDayRange(group.endDate, timeZone).to
     : undefined;
