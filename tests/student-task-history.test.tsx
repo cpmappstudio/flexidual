@@ -18,7 +18,7 @@ const state = vi.hoisted(() => ({
         title: string;
         dueAt?: number;
         submittedAt?: number;
-        status: "pending" | "submitted" | "closed";
+        status: "pending" | "submitted" | "closed" | "graded";
       }>;
       status: "LoadingFirstPage" | "CanLoadMore" | "LoadingMore" | "Exhausted";
     }
@@ -142,6 +142,35 @@ test("shows the course history with delivery states and task links", () => {
   expect(
     screen.getByRole("link", { name: /Read a chapter/ }).getAttribute("href"),
   ).toBe("/campus/classes/class-1?task=submitted-task");
+});
+
+test("work graded without a submission reads as graded", () => {
+  state.history = {
+    "class-1:all": {
+      results: [{ taskId: "oral", title: "Oral exam", status: "graded" }],
+      status: "Exhausted",
+    },
+  };
+  render(
+    <StudentTaskHistory
+      open
+      onOpenChange={vi.fn()}
+      courses={[
+        {
+          classId: "class-1" as Id<"classes">,
+          className: "Biology",
+          timeZone: "UTC",
+          curriculumIconKey: "dna",
+        },
+      ]}
+      now={200}
+      orgSlug="campus"
+    />,
+  );
+  expect(
+    screen.getByRole("link", { name: /Oral exam.*historyGraded/ }),
+  ).toBeTruthy();
+  expect(screen.queryByText("historyClosed")).toBeNull();
 });
 
 test("history hides empty courses and sorts courses with assignments by name", () => {

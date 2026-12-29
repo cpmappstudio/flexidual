@@ -88,7 +88,12 @@ export default function StudentProfilePage({
     }),
     `${orgSlug}:${studentId}`,
   );
-  const toGrade = useQuery(api.courseTasks.listStudentToGrade, target);
+  // Whoever manages the campus sees every course; a teacher, only their own.
+  const isTeacher = dashboard?.canEdit === false;
+  const toGrade = useQuery(
+    api.courseTasks.listStudentToGrade,
+    isTeacher ? target : "skip",
+  );
   const presence = useQuery(api.presence.studentProfile, target);
   const storedAvatarUrl = useQuery(
     api.users.getAvatarUrl,
@@ -113,14 +118,12 @@ export default function StudentProfilePage({
     !reports ||
     !reviewed ||
     !tasks ||
-    !toGrade
+    (isTeacher && !toGrade)
   )
     return <Skeleton className="h-96 w-full" />;
 
   const { student, overall, canEdit } = dashboard;
   const openCut = openReport && findReport(reports, openReport);
-  // Whoever manages the campus sees every course; a teacher, only their own.
-  const isTeacher = !canEdit;
   const avatarUrl = storedAvatarUrl || student.imageUrl;
   const grade =
     student.gradeName ??
@@ -130,7 +133,7 @@ export default function StudentProfilePage({
     value: "activities",
     label: common("courseTasks.tab"),
     icon: LayoutList,
-    dot: isTeacher && toGrade.length > 0 && staffT("toGradeDot"),
+    dot: toGrade?.some(({ draft }) => !draft) && staffT("toGradeDot"),
     content: (
       <ActivitiesTab
         tasks={tasks}
@@ -142,7 +145,6 @@ export default function StudentProfilePage({
           studentId,
           studentName: student.firstName || student.fullName,
           toGrade,
-          isTeacher,
         }}
       />
     ),
@@ -177,11 +179,7 @@ export default function StudentProfilePage({
           pendingVerification={overall.pendingVerification}
           studentName={student.fullName}
           orgSlug={orgSlug}
-          staff={{
-            studentId,
-            isTeacher,
-            now,
-          }}
+          staff={{ studentId }}
         />
       ),
     },

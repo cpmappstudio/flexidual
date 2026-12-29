@@ -519,6 +519,31 @@ test("the student home separates open work, missed graded work and reviewed work
   await add("Missed", { dueAt: NOW - DAY });
   await add("Closed by teacher", { manuallyClosedAt: NOW - HOUR });
   await add("Missed without grading", { dueAt: NOW - 2, grading: undefined });
+  await add("Late without grading", {
+    dueAt: NOW - HOUR,
+    allowLateSubmissions: true,
+    grading: undefined,
+  });
+  await add(
+    "Late but graded on paper",
+    { dueAt: NOW - HOUR, allowLateSubmissions: true },
+    {},
+    { points: 11, updatedAt: NOW - DAY },
+  );
+  await add(
+    "Graded before its date",
+    { dueAt: NOW + DAY },
+    {},
+    {
+      points: 12,
+      updatedAt: NOW - DAY,
+    },
+  );
+  await add("Due today without grading", {
+    dueAt: NOW + 11 * 60_000,
+    grading: undefined,
+  });
+  await add("Missed long ago", { dueAt: NOW - 3 * DAY });
   await add(
     "Missed quiz with a zero",
     { kind: "quiz", quiz: { ...quiz, closedAt: NOW - 2 }, dueAt: NOW - 2 },
@@ -569,11 +594,14 @@ test("the student home separates open work, missed graded work and reviewed work
       quizEndsAt: NOW + 10 * 60_000,
       individualAccess: false,
     },
+    { title: "Due today without grading" },
   ]);
-  expect(home.missed.map((task) => [task.title, task.closedAt])).toEqual([
-    ["Missed quiz with a zero", NOW - 2],
-    ["Closed by teacher", NOW - HOUR],
-    ["Missed", NOW - DAY],
+  expect(
+    home.missed.map(({ title, closedAt, quiz }) => [title, closedAt, quiz]),
+  ).toEqual([
+    ["Closed by teacher", NOW - HOUR, false],
+    ["Missed", NOW - DAY, false],
+    ["Missed long ago", NOW - 3 * DAY, false],
   ]);
   expect(
     (await s.student.query(api.courseTasks.listMyReviewed, {})).map(
@@ -586,6 +614,12 @@ test("the student home separates open work, missed graded work and reviewed work
     ),
   ).toEqual([
     {
+      title: "Missed quiz with a zero",
+      grade: { points: 0, max: 20 },
+      comment: undefined,
+      correctedFile: false,
+    },
+    {
       title: "Graded on paper",
       grade: { points: 18, max: 20 },
       comment: undefined,
@@ -597,16 +631,46 @@ test("the student home separates open work, missed graded work and reviewed work
       comment: "Well done",
       correctedFile: false,
     },
-    {
-      title: "Corrected",
-      grade: undefined,
-      comment: undefined,
-      correctedFile: true,
-    },
   ]);
+  const history = await s.student.query(
+    api.courseTasks.listStudentTasksForClass,
+    {
+      classId: s.classId,
+      now: NOW,
+      paginationOpts: { cursor: null, numItems: 50 },
+    },
+  );
+  const statuses = Object.fromEntries(
+    history.page.map(({ title, status }) => [title, status]),
+  );
+  expect(statuses).toMatchObject({
+    "Graded before its date": "graded",
+    "Graded on paper": "graded",
+    "Missed quiz with a zero": "graded",
+    "Resubmitted after its grade": "submitted",
+    "Late without grading": "pending",
+    Missed: "closed",
+  });
   // For the staff: no grade yet, or handed in again after its grade.
-  await add("Graded", {}, { submittedAt: NOW }, { points: 9 });
-  const drafted = await add("Draft saved", {}, { submittedAt: NOW });
+  const graded = await add("Graded", {}, { submittedAt: NOW }, { points: 9 });
+  // Correcting a grade the student already sees leaves nothing to grade.
+  await s.t.run(async (ctx) => {
+    const grade = await ctx.db
+      .query("courseTaskGrades")
+      .withIndex("by_taskId_and_studentId", (q) =>
+        q.eq("taskId", graded.taskId).eq("studentId", s.users.student),
+      )
+      .unique();
+    await ctx.db.patch("courseTaskGrades", grade!._id, {
+      draft: {
+        points: 10,
+        submissionRevision: 1,
+        updatedAt: NOW,
+        authorId: s.users.teacher,
+      },
+    });
+  });
+  const drafted = await add("Draft saved", {}, { submittedAt: NOW + 1 });
   await s.t.run((ctx) =>
     ctx.db.insert("courseTaskGrades", {
       taskId: drafted.taskId,
@@ -629,16 +693,21 @@ test("the student home separates open work, missed graded work and reviewed work
   await add("Older quiz", { kind: "quiz", quiz }, { submittedAt: NOW - 9 });
   const campus = await s.t.run((ctx) => ctx.db.get("campuses", s.campusId));
   const target = { studentId: s.users.student, orgSlug: campus!.slug };
+  const toGrade = await s.admin.query(
+    api.courseTasks.listStudentToGrade,
+    target,
+  );
+  // The newest submission, yet last: its grade only has to be published.
+  expect(toGrade.at(-1)).toMatchObject({ title: "Draft saved", draft: true });
   expect(
-    (await s.admin.query(api.courseTasks.listStudentToGrade, target))
-      .map(({ title, quiz }) => [title, quiz] as const)
-      .sort(([first], [second]) => first.localeCompare(second)),
+    toGrade.map(({ title, quiz, draft }) => [title, quiz, draft]).sort(),
   ).toEqual([
-    ["Commented", false],
-    ["Corrected", false],
-    ["Older quiz", true],
-    ["Resubmitted after its grade", false],
-    ["Waiting for review", false],
+    ["Commented", false, false],
+    ["Corrected", false, false],
+    ["Draft saved", false, true],
+    ["Older quiz", true, false],
+    ["Resubmitted after its grade", false, false],
+    ["Waiting for review", false, false],
   ]);
   expect(
     await s.student.query(api.courseTasks.listStudentToGrade, target),
@@ -652,6 +721,100 @@ test("the student home separates open work, missed graded work and reviewed work
   expect(await s.outsider.query(api.courseTasks.listMyReviewed, {})).toEqual(
     [],
   );
+});
+
+test("work from quarters that take only a final grade leaves the lists to act on", async () => {
+  const s = await setup();
+  const q2End = Date.UTC(2026, 11, 18);
+  const now = Date.UTC(2027, 0, 20);
+  const periodId = await s.t.run(async (ctx) => {
+    const id = await ctx.db.insert("academicPeriods", {
+      schoolId: s.schoolId,
+      name: "2026-2027",
+      startDate: "2026-08-17",
+      endDate: "2027-05-28",
+      createdAt: NOW,
+      createdBy: s.users.admin,
+    });
+    await ctx.db.patch("classes", s.classId, {
+      academicPeriodId: id,
+      endDate: undefined,
+    });
+    return id;
+  });
+  const add = (
+    title: string,
+    task: Partial<Doc<"courseTasks">>,
+    submittedAt?: number,
+  ) =>
+    s.t.run(async (ctx) => {
+      const taskId = await ctx.db.insert("courseTasks", {
+        classId: s.classId,
+        createdBy: s.users.teacher,
+        title,
+        grading: { maxPoints: 20, scaleMax: 100, decimalPlaces: 0 },
+        releasedAt: NOW,
+        allowLateSubmissions: false,
+        updatedAt: NOW,
+        ...task,
+      });
+      await ctx.db.insert("courseTaskRecipients", {
+        taskId,
+        studentId: s.users.student,
+        classId: s.classId,
+        releasedAt: NOW,
+        assignedAt: NOW,
+        submissionRevision: submittedAt === undefined ? 0 : 1,
+        submittedAt,
+      });
+    });
+  const q3 = { periodId, groupId: "q3" };
+  for (const submittedAt of [undefined, NOW]) {
+    const name = submittedAt ? "Submitted" : "Missed";
+    await add(`${name} in Q2`, { dueAt: q2End - 1 }, submittedAt);
+    await add(
+      `${name} closed in Q2`,
+      { manuallyClosedAt: q2End - DAY },
+      submittedAt,
+    );
+    await add(`${name} after Q2`, { dueAt: q2End }, submittedAt);
+    await add(
+      `${name} of Q3`,
+      { dueAt: q2End - 1, academicPeriodGroup: q3 },
+      submittedAt,
+    );
+  }
+  await add("Late in Q2", { dueAt: q2End - 1, allowLateSubmissions: true });
+  await add("Undated", {});
+  const lists = async () => {
+    const home = await s.student.query(api.courseTasks.listMyHomeTasks, {
+      classIds: [s.classId],
+      now,
+    });
+    const toGrade = await s.admin.query(api.courseTasks.listStudentToGrade, {
+      studentId: s.users.student,
+      orgSlug: "campus",
+    });
+    return [home.pending, home.missed, toGrade].map((tasks) =>
+      tasks.map(({ title }) => title).sort(),
+    );
+  };
+  expect((await lists()).map(({ length }) => length)).toEqual([2, 4, 4]);
+  await s.t.run((ctx) =>
+    ctx.db.patch("academicPeriods", periodId, {
+      groups: [
+        { id: "q1", name: "Q1", endDate: "2026-10-16", weightBps: 2500 },
+        { id: "q2", name: "Q2", endDate: "2026-12-17", weightBps: 2500 },
+        { id: "q3", name: "Q3", endDate: "2027-03-12", weightBps: 2500 },
+        { id: "q4", name: "Q4", endDate: "2027-05-28", weightBps: 2500 },
+      ],
+    }),
+  );
+  expect(await lists()).toEqual([
+    ["Undated"],
+    ["Missed after Q2", "Missed of Q3"],
+    ["Submitted after Q2", "Submitted of Q3"],
+  ]);
 });
 
 test("the next class of each course skips cancelled ones", async () => {
@@ -759,6 +922,14 @@ test("student pending assignments exclude closed access but retain allowed late 
     classId: s.classId,
     title: "Late allowed",
     description: "Attach your draft",
+    dueAt: NOW + HOUR,
+    allowLateSubmissions: true,
+    grading: { maxPoints: 20 },
+  });
+  // The course page follows the home: late work without a grade is not asked for.
+  await s.teacher.mutation(api.courseTasks.create, {
+    classId: s.classId,
+    title: "Late without grading",
     dueAt: NOW + HOUR,
     allowLateSubmissions: true,
   });
@@ -3138,6 +3309,62 @@ test("direct reminders notify only pending students and become hidden on submiss
     closed: false,
   });
   expect(await list()).toHaveLength(0);
+});
+
+test("a published grade without a submission stops the reminder", async () => {
+  const s = await setup();
+  const taskId = await s.teacher.mutation(api.courseTasks.create, {
+    classId: s.classId,
+    title: "Oral presentation",
+    dueAt: NOW + 2 * DAY,
+    grading: { maxPoints: 20 },
+  });
+  const publish = (studentId: Id<"users">) =>
+    s.t.run(async (ctx) => {
+      const recipient = await ctx.db
+        .query("courseTaskRecipients")
+        .withIndex("by_taskId_and_studentId", (q) =>
+          q.eq("taskId", taskId).eq("studentId", studentId),
+        )
+        .unique();
+      await ctx.db.insert("courseTaskGrades", {
+        taskId,
+        classId: s.classId,
+        studentId,
+        recipientId: recipient!._id,
+        version: 1,
+        published: {
+          points: 18,
+          submissionRevision: 0,
+          updatedAt: NOW,
+          authorId: s.users.teacher,
+        },
+        lastOperationId: "publish",
+        lastOperationBy: s.users.teacher,
+        lastOperationKind: "publish",
+      });
+    });
+  const reminders = (studentId: Id<"users">) =>
+    s.t.run(async (ctx) =>
+      (await ctx.db.query("systemNotifications").collect()).filter(
+        (item) =>
+          item.recipientId === studentId &&
+          item.kind === "course_task_reminder",
+      ),
+    );
+  const visible = async () =>
+    (
+      await s.classmate.query(api.systemNotifications.list, {
+        paginationOpts: { cursor: null, numItems: 20 },
+      })
+    ).page.filter((item) => item.kind === "course_task_reminder");
+  await publish(s.users.student);
+  await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await reminders(s.users.student)).toEqual([]);
+  expect(await visible()).toHaveLength(1);
+  // Graded after the reminder went out: the bell drops it.
+  await publish(s.users.classmate);
+  expect(await visible()).toEqual([]);
 });
 
 test("direct reminder retries keep their channel during unarchiving and bounded fanout", async () => {

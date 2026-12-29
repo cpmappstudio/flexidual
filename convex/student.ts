@@ -950,6 +950,8 @@ const LATEST_ABSENCES = 3;
 const ABSENCES_READ = 100;
 
 /** The student profile: the latest absences, with their reason if excused. */
+// shortcut: only for pages opened before the profile stopped showing absences,
+// delete it in the next release.
 export const listStudentAbsences = query({
   args: studentDashboardTargetValidator.fields,
   returns: v.array(

@@ -131,9 +131,11 @@ function CourseTasks({
             const statusLabel =
               task.status === "submitted"
                 ? t(task.submittedLate ? "submittedLate" : "submittedOnTime")
-                : task.status === "pending"
-                  ? t("historyPending")
-                  : t("historyClosed");
+                : task.status === "graded"
+                  ? t("historyGraded")
+                  : task.status === "pending"
+                    ? t("historyPending")
+                    : t("historyClosed");
             const date = task.submittedAt ?? task.dueAt;
             return (
               <Link
@@ -163,7 +165,7 @@ function CourseTasks({
                   <span
                     className={cn(
                       "rounded-full px-2.5 py-1 text-xs font-medium",
-                      task.status === "submitted"
+                      task.status === "submitted" || task.status === "graded"
                         ? "bg-success/15 text-success"
                         : task.status === "pending"
                           ? "bg-warning/15 text-warning-foreground"

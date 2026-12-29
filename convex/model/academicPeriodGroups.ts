@@ -1,7 +1,11 @@
 import { ConvexError, v, type Infer } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import { isValidTimeZone, toCivilDate } from "../../lib/time-zone";
+import {
+  getUtcDayRange,
+  isValidTimeZone,
+  toCivilDate,
+} from "../../lib/time-zone";
 import { acceptsFinalGrade, FINAL_GRADE_CATEGORY } from "../../lib/gradebook";
 import { getCourseGradingSchool } from "./grading";
 import { getClassTimeZone } from "./timeZone";
@@ -54,6 +58,20 @@ export async function getCoursePeriod(
   const schoolId =
     course.schoolId ?? (await getCourseGradingSchool(ctx, course))._id;
   return period?.schoolId === schoolId ? period : null;
+}
+
+/** When the cuts whose grade is entered without activities end, if there are any. */
+export async function getDirectGradeEndAt(
+  ctx: QueryCtx,
+  course: Doc<"classes">,
+  timeZone: string,
+) {
+  if (!course.academicPeriodId) return undefined;
+  const period = await ctx.db.get("academicPeriods", course.academicPeriodId);
+  const group = period?.groups?.findLast(acceptsFinalGrade);
+  return group && isValidTimeZone(timeZone)
+    ? getUtcDayRange(group.endDate, timeZone).to
+    : undefined;
 }
 
 export async function getCoursePeriodGroups(

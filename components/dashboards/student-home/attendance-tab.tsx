@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState, type ComponentProps } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useFormatter, useTranslations } from "next-intl";
 import {
@@ -16,12 +16,16 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { AttendanceFollowUp } from "./attendance-follow-up";
-import { CourseName, homeCourseColumn, homeTable } from "./home-section";
+import {
+  CourseName,
+  homeCourseColumn,
+  homeLink,
+  homeTable,
+} from "./home-section";
 import type { HomeCourse } from "./student-day";
 
 type Counts = Record<AttendanceStatus, number>;
-type AttendanceRow = { course?: HomeCourse; counts: Counts };
+type AttendanceRow = { course?: HomeCourse; counts: Counts; pending: number };
 
 const STATUS_COLORS: Record<AttendanceStatus, string> = {
   present: "bg-success",
@@ -96,6 +100,40 @@ function AttendanceBar({ counts }: { counts: Counts }) {
   );
 }
 
+/** How many classes are behind a cell; it opens them. */
+function CountButton({
+  count,
+  status,
+  course,
+  className,
+  onClick,
+}: {
+  count: number;
+  status: string;
+  course: string;
+  className: string;
+  onClick: () => void;
+}) {
+  const t = useTranslations("studentHome");
+  return count > 0 ? (
+    <Button
+      type="button"
+      variant="ghost"
+      aria-haspopup="dialog"
+      aria-label={t("countLabel", { count, status, course })}
+      className={cn(
+        "h-11 min-w-12 text-base font-bold underline decoration-3 underline-offset-6 hover:bg-primary/10",
+        className,
+      )}
+      onClick={onClick}
+    >
+      {count}
+    </Button>
+  ) : (
+    <span className="text-muted-foreground">0</span>
+  );
+}
+
 export function AttendanceTab({
   courses,
   counts,
@@ -111,12 +149,10 @@ export function AttendanceTab({
   pendingVerification: number;
   studentName: string;
   orgSlug: string;
-  staff?: Pick<
-    ComponentProps<typeof AttendanceFollowUp>,
-    "studentId" | "isTeacher" | "now"
-  >;
+  staff?: { studentId: string };
 }) {
   const t = useTranslations("studentHome");
+  const staffT = useTranslations("studentHome.staff");
   const historyT = useTranslations("student.attendanceHistory");
   const profileT = useTranslations("student.profile");
   const statusT = useTranslations("attendance.status");
@@ -135,13 +171,23 @@ export function AttendanceTab({
     }) => setHistory(({ id }) => ({ ...filters, id: id + 1, open: true })),
     [],
   );
-  const inClassroom = courses.filter((course) => !course.externalType);
+  // Only the staff can verify a class, and only while there is one to verify.
+  const toVerify = staff !== undefined && pendingVerification > 0;
+  // An external course only counts here for classes it once had in Classroom.
+  const inClassroom = courses.filter(
+    (course) =>
+      !course.externalType ||
+      (toVerify && course.stats.pendingVerification > 0),
+  );
 
   const rows: AttendanceRow[] = [
-    ...(inClassroom.length > 1 ? [{ counts }] : []),
+    ...(inClassroom.length > 1
+      ? [{ counts, pending: pendingVerification }]
+      : []),
     ...inClassroom.map((course) => ({
       course,
       counts: course.stats.attendanceCounts,
+      pending: course.stats.pendingVerification,
     })),
   ];
 
@@ -165,85 +211,106 @@ export function AttendanceTab({
               </p>
             )}
             <AttendanceBar counts={row.counts} />
+            {/* A phone has no room for one more column. */}
+            {toVerify && row.pending > 0 && (
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                className={cn(
+                  homeLink,
+                  "min-h-11 cursor-pointer rounded-sm text-left text-xs underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @xs:text-sm @3xl:hidden",
+                )}
+                onClick={() =>
+                  openHistory({ mode: "pending", classId: row.course?.classId })
+                }
+              >
+                {staffT("countToVerify", { count: row.pending })}
+              </button>
+            )}
           </div>
         ),
       },
       ...ATTENDANCE_STATUSES.map(
-        (status): ColumnDef<(typeof rows)[number]> => ({
+        (status): ColumnDef<AttendanceRow> => ({
           id: status,
           header: statusT(status),
           meta: {
-            className:
-              "w-13.5 p-0 text-center last:w-15 @2xl:w-24 @2xl:last:w-24 @4xl:w-32 @4xl:last:w-32 [thead_&]:px-0!",
+            className: cn(
+              "p-0 text-center @2xl:w-24 [thead_&]:px-0!",
+              status === "excused" ? "w-15" : "w-13.5",
+              toVerify
+                ? status === "excused" && "@max-3xl:border-r-0!"
+                : "@4xl:w-32",
+            ),
           },
-          cell: ({ row: { original: row } }) => {
-            const count = row.counts[status];
-            return count === 0 ? (
-              <span className="text-muted-foreground">0</span>
-            ) : (
-              <Button
-                type="button"
-                variant="ghost"
-                aria-haspopup="dialog"
-                aria-label={t("countLabel", {
-                  count,
-                  status: statusT(status),
-                  course: row.course?.className ?? historyT("allCourses"),
-                })}
-                className={cn(
-                  "h-11 min-w-12 text-base font-bold underline decoration-3 underline-offset-6 hover:bg-primary/10",
-                  COUNT_COLORS[status],
-                )}
-                onClick={() =>
-                  openHistory({
-                    mode: "verified",
-                    status,
-                    classId: row.course?.classId,
-                  })
-                }
-              >
-                {count}
-              </Button>
-            );
-          },
+          cell: ({ row: { original: row } }) => (
+            <CountButton
+              count={row.counts[status]}
+              status={statusT(status)}
+              course={row.course?.className ?? historyT("allCourses")}
+              className={COUNT_COLORS[status]}
+              onClick={() =>
+                openHistory({
+                  mode: "verified",
+                  status,
+                  classId: row.course?.classId,
+                })
+              }
+            />
+          ),
         }),
       ),
+      ...(toVerify
+        ? [
+            {
+              id: "toVerify",
+              header: staffT("toVerify"),
+              meta: {
+                className:
+                  "hidden w-24 p-0 text-center @3xl:table-cell [thead_&]:px-0!",
+              },
+              cell: ({ row: { original: row } }) => (
+                <CountButton
+                  count={row.pending}
+                  status={staffT("toVerify")}
+                  course={row.course?.className ?? historyT("allCourses")}
+                  className="decoration-muted-foreground"
+                  onClick={() =>
+                    openHistory({
+                      mode: "pending",
+                      classId: row.course?.classId,
+                    })
+                  }
+                />
+              ),
+            } satisfies ColumnDef<AttendanceRow>,
+          ]
+        : []),
     ],
-    [orgSlug, openHistory, t, historyT, statusT],
+    [orgSlug, openHistory, toVerify, t, staffT, historyT, statusT],
   );
 
   return (
     <>
-      <div className="grid items-start gap-9 @3xl:gap-10 @3xl:has-[>aside]:grid-cols-[minmax(0,1fr)_19rem]">
-        <div className="@container min-w-0">
-          {total === 0 && !(staff && pendingVerification) ? (
-            <p className="text-muted-foreground">
-              {pendingVerification
-                ? historyT("pendingNotIncluded", { count: pendingVerification })
-                : profileT("noCompletedClassesYet")}
-            </p>
-          ) : (
-            <CourseGradebookTable
-              data={rows}
-              paginate={false}
-              scrollLabel={profileT("classAttendance")}
-              caption={profileT("classAttendance")}
-              className={cn(
-                homeTable,
-                inClassroom.length > 1 &&
-                  "[&_tbody_tr:first-child]:bg-primary/5 [&_tbody_tr:first-child]:hover:bg-primary/5",
-              )}
-              columns={columns}
-            />
-          )}
-        </div>
-        {staff && (
-          <AttendanceFollowUp
-            {...staff}
-            pendingVerification={pendingVerification}
-            courses={courses}
-            orgSlug={orgSlug}
-            onOpenHistory={openHistory}
+      <div className="@container min-w-0">
+        {total === 0 && !toVerify ? (
+          <p className="text-muted-foreground">
+            {pendingVerification
+              ? historyT("pendingNotIncluded", { count: pendingVerification })
+              : profileT("noCompletedClassesYet")}
+          </p>
+        ) : (
+          <CourseGradebookTable
+            data={rows}
+            paginate={false}
+            scrollLabel={profileT("classAttendance")}
+            caption={profileT("classAttendance")}
+            className={cn(
+              homeTable,
+              inClassroom.length > 1 &&
+                "[&_tbody_tr:first-child]:bg-primary/5 [&_tbody_tr:first-child]:hover:bg-primary/5",
+            )}
+            columns={columns}
           />
         )}
       </div>
