@@ -5,6 +5,7 @@ import { isValidTimeZone } from "../../lib/time-zone";
 import { canAccessClass } from "../permissions";
 import { canAccessEvent } from "./eventAccess";
 import { getCourseTaskAccess } from "./courseTaskAccess";
+import { createPublishedGradeReader } from "./gradebookCutState";
 import { getSurveyStaffRole } from "./surveyAccess";
 import { getClassTimeZone } from "./timeZone";
 import { getBroadcastRole } from "./broadcastAccess";
@@ -210,7 +211,8 @@ async function getVisibleNotification(
       (access.recipient.submittedAt !== undefined ||
         !access.course.isActive ||
         task.manuallyClosedAt !== undefined ||
-        task.reminderGeneration !== reminderGeneration)
+        task.reminderGeneration !== reminderGeneration ||
+        (await createPublishedGradeReader(ctx)(task, access.recipient)))
     )
       return null;
     if (!includeTaskDetails) return notification;

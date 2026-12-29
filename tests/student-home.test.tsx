@@ -107,6 +107,7 @@ const course = (classId: string, className: string, extra = {}) => ({
   teacher: { fullName: `Teacher of ${className}` },
   stats: {
     attendanceCounts: { present: 0, partial: 0, absent: 0, excused: 0 },
+    pendingVerification: 0,
   },
   ...extra,
 });
@@ -164,7 +165,6 @@ const setProfile = (role: "administration" | "teacher", extra = {}) => {
       overall: { ...dashboard.overall, pendingVerification: 4 },
     },
     "student:getStudentDashboardSchedule": [],
-    "student:listStudentAbsences": [],
     "courseTasks:listStudentToGrade": [],
     "presence:studentProfile": { online: true, lastDisconnected: 0 },
     ...extra,
@@ -332,11 +332,11 @@ test("without classes it says when they start again, and when the year is over",
   ).toBe("true");
 });
 
-test("activities are overdue or to do, each with its own date", () => {
+test("activities are not submitted or to do, each with its own date", () => {
   state.results["courseTasks:listMyHomeTasks"] = {
     pending: [
-      task("Late", { dueAt: now - DAY }),
       task("Older", { dueAt: now - 20 * DAY }),
+      task("Late", { dueAt: now - DAY }),
       task("Tonight", { dueAt: now + 5 * HOUR }),
       task("Friday", { dueAt: now + 2 * DAY }),
       task("Next month", { dueAt: now + 30 * DAY }),
@@ -349,9 +349,11 @@ test("activities are overdue or to do, each with its own date", () => {
     within(screen.getByRole("heading", { level: 2, name }).parentElement!)
       .getAllByRole("link")
       .map((link) => link.textContent);
-  expect(rows("Overdue 2")).toEqual([
-    expect.stringMatching(/^Late.*Was due yesterday$/),
-    expect.stringMatching(/^Older.*Was due on September 24$/),
+  // What can still be handed in goes first, then what closed.
+  expect(rows("Not submitted 3")).toEqual([
+    expect.stringMatching(/^Late.*Still openWas due yesterday$/),
+    expect.stringMatching(/^Older.*Still openWas due on Sep 24$/),
+    expect.stringMatching(/^Gone.*Closed on Oct 5$/),
   ]);
   expect(rows("To do 4")).toEqual([
     expect.stringMatching(/^Tonight.*Today, until 2:00.PM$/),
@@ -359,9 +361,24 @@ test("activities are overdue or to do, each with its own date", () => {
     expect.stringMatching(/^Next month.*November 13$/),
     expect.stringMatching(/^Undated.*No deadline$/),
   ]);
-  expect(rows("Not submitted")).toEqual([
-    expect.stringMatching(/^Gone.*Closed on Oct 5$/),
-  ]);
+});
+
+test("a long list shows five activities and opens the rest in place", () => {
+  state.results["courseTasks:listMyHomeTasks"] = {
+    pending: Array.from({ length: 6 }, (_, index) => task(`Guide ${index}`)),
+    missed: Array.from({ length: 5 }, (_, index) => ({
+      ...task(`Gone ${index}`),
+      closedAt: now - DAY,
+    })),
+  };
+  render(page());
+  const count = (name: RegExp) => screen.getAllByRole("link", { name }).length;
+  expect([count(/^Guide/), count(/^Gone/)]).toEqual([5, 5]);
+  // Only the list that has more offers them.
+  fireEvent.click(screen.getByRole("button", { name: /^Show all/ }));
+  expect(count(/^Guide/)).toBe(6);
+  fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+  expect(count(/^Guide/)).toBe(5);
 });
 
 test("grades have a column per cut, or a single one without cuts", () => {
@@ -592,7 +609,8 @@ test("administration opens on the grades, edits the student and sees the whole d
 test("a teacher starts with the work to grade and cannot edit the student", () => {
   setProfile("teacher", {
     "courseTasks:listStudentToGrade": [
-      { ...task("Reading log"), submittedAt: now - DAY },
+      { ...task("Reading log"), submittedAt: now - DAY, draft: false },
+      { ...task("Lab report"), submittedAt: now - DAY, draft: true },
     ],
     "courseTasks:listMyHomeTasks": {
       pending: [
@@ -616,18 +634,15 @@ test("a teacher starts with the work to grade and cannot edit the student", () =
     screen
       .getAllByRole("heading", { level: 2 })
       .map((title) => title.textContent),
-  ).toEqual([
-    "To grade 1",
-    "Overdue 1",
-    "To do 1",
-    "Not submitted",
-    "Reviewed",
-  ]);
+  ).toEqual(["To grade 2", "Not submitted 2", "To do 1", "Reviewed"]);
   const href = (name: RegExp) =>
     screen.getByRole("link", { name }).getAttribute("href");
   // What was handed in opens on this student; the rest, on the activity.
   expect(href(/Reading log.*Submitted yesterday.*Grade$/)).toBe(
     "/campus/classes/math?task=Reading log&student=learner",
+  );
+  expect(href(/Lab report.*Submitted yesterday.*Draft$/)).toBe(
+    "/campus/classes/math?task=Lab report&student=learner",
   );
   expect(href(/^Essay/)).toBe(
     "/campus/classes/math?task=Essay&student=learner",
@@ -636,7 +651,17 @@ test("a teacher starts with the work to grade and cannot edit the student", () =
   expect(href(/Quiz opened for Sofia/)).toBe("/campus/classes/math?task=Verbs");
 });
 
-test("administration sees when the work to grade was handed in, after the rest", () => {
+test("a saved draft alone does not light the dot of the teacher", () => {
+  setProfile("teacher", {
+    "courseTasks:listStudentToGrade": [
+      { ...task("Lab report"), submittedAt: now - DAY, draft: true },
+    ],
+  });
+  render(profile());
+  expect(tabNames()[0]).toBe("Activities");
+});
+
+test("administration does not see, nor ask for, the work to grade", () => {
   setProfile("administration", {
     "courseTasks:listStudentToGrade": [
       { ...task("Density lab"), submittedAt: now - 5 * DAY },
@@ -649,90 +674,62 @@ test("administration sees when the work to grade was handed in, after the rest",
     screen
       .getAllByRole("heading", { level: 2 })
       .map((title) => title.textContent),
-  ).toEqual(["To do 1", "To grade 1"]);
+  ).toEqual(["To do 1"]);
   expect(
-    screen.getByRole("link", { name: /Density lab.*Submitted on October 9$/ }),
-  ).toBeDefined();
+    state.requests
+      .filter(({ name }) => name === "courseTasks:listStudentToGrade")
+      .every(({ args }) => args === "skip"),
+  ).toBe(true);
 });
 
-test("attendance lists the classes to verify and the absences beside the table", () => {
-  const session = (id: string, classId: string, canCompleteReport = true) => ({
-    ...lesson(classId, now - DAY),
-    scheduleId: id,
-    roomName: `room-${id}`,
-    timeZone,
-    canCompleteReport,
+test("the staff opens the classes to verify from each course of the table", () => {
+  const stats = (pendingVerification: number) => ({
+    stats: {
+      attendanceCounts: { present: 1, partial: 0, absent: 0, excused: 0 },
+      pendingVerification,
+    },
   });
-  state.events["student:listStudentPendingAttendance:undefined"] = [
-    session("one", "math"),
-    session("two", "science", false),
-  ];
-  setProfile("administration", {
-    "student:listStudentAbsences": [
-      {
-        scheduleId: "gone",
-        classId: "science",
-        start: now - 6 * DAY,
-        timeZone,
-        status: "excused",
-        excuseReason: "Medical appointment",
-      },
+  setProfile("teacher");
+  const dashboard = state.results["student:getStudentDashboardStats"] as object;
+  Object.assign(dashboard, {
+    classes: [
+      course("math", "Math", stats(3)),
+      course("science", "Science", stats(0)),
+      course("bible", "Bible", { ...stats(1), externalType: "abeka" }),
+      course("history", "History", { ...stats(0), externalType: "abeka" }),
     ],
   });
   render(profile());
   openTab(/Attendance/);
-  const list = (name: string) =>
-    within(screen.getByRole("heading", { level: 2, name }).parentElement!);
-  const toVerify = list("Classes to verify");
   expect(
-    toVerify.getAllByRole("listitem").map((row) => row.textContent),
-  ).toEqual([
-    expect.stringMatching(
-      /^MathTuesday, October 13, 9:00.AMTeacher of MathComplete class report$/,
-    ),
-    // Whoever cannot complete the report only sees that it is missing.
-    expect.stringMatching(/^ScienceTuesday.*Teacher of Science$/),
-  ]);
-  fireEvent.click(toVerify.getByRole("button"));
-  expect(screen.getByText("Closeout of room-one")).toBeDefined();
-
-  const absence = list("Absences").getByRole("button");
-  expect(absence.textContent).toBe(
-    "ScienceThursday, October 8Excused absence: Medical appointment",
-  );
-  fireEvent.click(absence);
-  // The detail is where the attendance is corrected.
-  expect(
+    screen.getAllByRole("row").map((row) => row.lastChild!.textContent),
+  ).toEqual(["To verify", "4", "1", "3", "0"]);
+  const opened = () =>
     state.requests.findLast(
-      ({ name }) => name === "student:listStudentAttendanceHistory",
-    )?.args,
-  ).toEqual({
-    studentId: "learner",
-    orgSlug: "campus",
-    status: "excused",
-    classId: "science",
-  });
-});
-
-test("all the classes to verify are one step away when they do not fit", () => {
-  state.events["student:listStudentPendingAttendance:undefined"] = [
-    "one",
-    "two",
-    "three",
-  ].map((id) => ({
-    ...lesson("math", now - DAY),
-    scheduleId: id,
-    timeZone,
-    canCompleteReport: true,
-  }));
-  setProfile("teacher");
-  render(profile());
-  openTab(/Attendance/);
-  expect(screen.queryByText("Teacher of Math")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "View all 4 classes" }));
+      ({ name }) => name === "student:listStudentPendingAttendance",
+    )?.args;
+  fireEvent.click(screen.getByRole("button", { name: /^3, To verify, Math/ }));
   expect(screen.getByRole("dialog").textContent).toContain(
     "Class reports to complete",
   );
+  const target = { studentId: "learner", orgSlug: "campus" };
+  expect(opened()).toEqual({ ...target, classId: "math" });
+  // On a phone the same count is a line under the course.
+  fireEvent.click(
+    screen.getByRole("button", { name: "4 to verify", hidden: true }),
+  );
+  expect(opened()).toEqual(target);
+});
+
+test("without classes to verify the table has no column for them", () => {
+  setProfile("administration");
+  const { overall } = state.results["student:getStudentDashboardStats"] as {
+    overall: object;
+  };
+  Object.assign(overall, { pendingVerification: 0 });
+  render(profile());
+  openTab(/Attendance/);
+  expect(screen.getAllByRole("columnheader")).toHaveLength(5);
 });
 
 test("the staff opens each course's gradebook and what the student watched", () => {

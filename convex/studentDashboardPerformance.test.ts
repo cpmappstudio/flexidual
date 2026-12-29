@@ -751,13 +751,23 @@ test("the home opens with a year of missing work, and each cut is read once", as
     now: NOW,
   });
   expect(home.pending).toEqual([]);
-  expect(home.missed.map(({ title }) => title)).toEqual([
-    "Activity 0",
-    "Activity 0",
-    "Activity 0",
-  ]);
+  expect(home.missed.map(({ title }) => title)).toEqual(
+    classIds.map(() => "Activity 0"),
+  );
   const reviewed = await s.student.query(api.courseTasks.listMyReviewed, {});
   expect(reviewed.map(({ grade }) => grade)).toEqual(
     Array(3).fill({ points: 80, max: 100 }),
   );
+  // Before the cuts are published, every closed activity reads its own grade.
+  await s.t.run(async (ctx) => {
+    for (const { _id } of await ctx.db
+      .query("courseGradebookPublications")
+      .collect())
+      await ctx.db.delete("courseGradebookPublications", _id);
+  });
+  const open = await s.student.query(api.courseTasks.listMyHomeTasks, {
+    classIds,
+    now: NOW,
+  });
+  expect(open.missed).toHaveLength(600);
 });

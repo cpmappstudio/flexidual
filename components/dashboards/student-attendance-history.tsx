@@ -352,7 +352,7 @@ function EmptyHistory({ mode }: { mode: HistoryMode }) {
 }
 
 /** The report of a class that ended without one. */
-export function PendingSessionCloseout({
+function PendingSessionCloseout({
   session,
   onClose,
 }: {

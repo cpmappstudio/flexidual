@@ -3,6 +3,7 @@ import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { canSubmitCourseTask, getCourseTaskAccess } from "./courseTaskAccess";
+import { createPublishedGradeReader } from "./gradebookCutState";
 import { getClassNotificationContext } from "./systemNotificationEvents";
 import { createSystemNotification } from "./systemNotifications";
 
@@ -144,7 +145,8 @@ export async function deliverCourseTaskEvent(
       task.dueAt !== event.reminderDueAt ||
       task.reminderGeneration !== event.reminderGeneration ||
       Date.now() >= (task.dueAt ?? 0) ||
-      !(await canSubmitCourseTask(ctx, course, task, Date.now())))
+      !(await canSubmitCourseTask(ctx, course, task, Date.now())) ||
+      (await createPublishedGradeReader(ctx)(task, access.recipient)))
   )
     return;
   if (
