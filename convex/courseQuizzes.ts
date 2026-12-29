@@ -31,11 +31,11 @@ import {
   getCourseGradingPolicy,
   gradingConfigurationValidator,
   resolveTaskGrading,
-  publishTaskGrade,
   saveTaskGradeDraft,
   taskGradeWriteArgs,
   validateTaskGradeWrite,
 } from "./model/grading";
+import { publishTaskGrade } from "./model/taskGradePublication";
 import {
   courseQuizAnswerUpdateValidator,
   courseQuizAnswerViewValidator,

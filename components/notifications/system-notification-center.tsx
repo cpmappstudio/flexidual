@@ -32,7 +32,10 @@ import { cn } from "@/lib/utils";
 import { UnreadIndicator } from "./unread-indicator";
 import { CourseEventAvatar } from "@/components/chat/course-event";
 import { CourseActivityIcon } from "@/components/course-activity-icon";
-import { getCourseActivityEventKey } from "@/lib/course-activities";
+import {
+  getCourseActivityEventKey,
+  isActivityNotification,
+} from "@/lib/course-activities";
 
 type SystemNotification = FunctionReturnType<
   typeof api.systemNotifications.list
@@ -60,12 +63,7 @@ function getNotificationTone(notification: SystemNotification) {
   )
     return "destructive";
   if (notification.kind === "recording_available") return "success";
-  if (
-    notification.kind === "course_task" ||
-    notification.kind === "course_task_reminder" ||
-    notification.kind === "course_quiz_access"
-  )
-    return "primary";
+  if (isActivityNotification(notification.kind)) return "primary";
   if (notification.kind === "announcement") return "primary";
   if (notification.action === "removed") return "destructive";
   if (notification.action === "changed") return "info";
@@ -188,10 +186,7 @@ function NotificationItem({
   const isUnread = notification.readAt === undefined;
   const tone = getNotificationTone(notification);
   const isCourseEvent = Boolean(notification.messageId);
-  const isActivity =
-    notification.kind === "course_task" ||
-    notification.kind === "course_task_reminder" ||
-    notification.kind === "course_quiz_access";
+  const isActivity = isActivityNotification(notification.kind);
 
   return (
     <button

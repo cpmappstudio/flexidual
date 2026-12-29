@@ -4,11 +4,8 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { internal } from "../_generated/api";
 import { isValidPoints } from "../../lib/grading";
-import {
-  findTaskGrade,
-  publishTaskGrade,
-  type gradeResultValidator,
-} from "./grading";
+import { findTaskGrade, type gradeResultValidator } from "./grading";
+import { publishTaskGrade } from "./taskGradePublication";
 import type {
   courseQuizAnswerUpdateValidator,
   courseQuizQuestionEditValidator,

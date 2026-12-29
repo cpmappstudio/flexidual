@@ -3,6 +3,7 @@ import {
   paginationResultValidator,
 } from "convex/server";
 import { v } from "convex/values";
+import { doc } from "convex-helpers/validators";
 import { internal } from "./_generated/api";
 import { query } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
@@ -17,102 +18,19 @@ import {
   getClassNotificationContext,
   listClassNotificationRecipients,
 } from "./model/systemNotificationEvents";
+import schema from "./schema";
 import { getCurrentUserOrThrow } from "./users";
 import { courseTaskKindValidator } from "./model/courseQuizValidators";
 
-const notificationKindValidator = v.union(
-  v.literal("course_enrollment"),
-  v.literal("course_assignment"),
-  v.literal("class_starting_soon"),
-  v.literal("class_cancelled"),
-  v.literal("calendar_closure"),
-  v.literal("recording_available"),
-  v.literal("role_changed"),
-  v.literal("organization_membership_changed"),
-  v.literal("announcement"),
-  v.literal("course_chat"),
-  v.literal("event_chat"),
-  v.literal("event_schedule"),
-  v.literal("event_deleted"),
-  v.literal("broadcast_chat"),
-  v.literal("course_task"),
-  v.literal("course_task_reminder"),
-  v.literal("course_quiz_access"),
-  v.literal("survey_invitation"),
-  v.literal("gradebook_published"),
-  v.literal("gradebook_final_published"),
-);
-
-const notificationActionValidator = v.union(
-  v.literal("added"),
-  v.literal("removed"),
-  v.literal("changed"),
-);
-
-const notificationPayloadFields = {
-  recipientId: v.id("users"),
-  kind: notificationKindValidator,
-  action: v.optional(notificationActionValidator),
-  actorId: v.optional(v.id("users")),
-  schoolId: v.optional(v.id("schools")),
-  campusId: v.optional(v.id("campuses")),
-  classId: v.optional(v.id("classes")),
-  eventId: v.optional(v.id("events")),
-  eventTitle: v.optional(v.string()),
-  eventChatMessageId: v.optional(v.id("eventChatMessages")),
-  broadcastId: v.optional(v.id("broadcasts")),
-  taskId: v.optional(v.id("courseTasks")),
-  messageId: v.optional(v.id("courseChatMessages")),
-  taskTitle: v.optional(v.string()),
-  taskReminderGeneration: v.optional(v.number()),
-  scheduleId: v.optional(v.id("classSchedule")),
-  recordingId: v.optional(v.id("recordings")),
-  cancellationEventId: v.optional(v.id("classCancellationEvents")),
-  calendarClosureId: v.optional(v.id("calendarClosures")),
-  organizationSlug: v.optional(v.string()),
-  roomName: v.optional(v.string()),
-  className: v.optional(v.string()),
-  schoolName: v.optional(v.string()),
-  campusName: v.optional(v.string()),
-  previousOrganizationName: v.optional(v.string()),
-  role: v.optional(v.string()),
-  previousRole: v.optional(v.string()),
-  reason: v.optional(v.string()),
-  scheduledStart: v.optional(v.number()),
-  scheduledEnd: v.optional(v.number()),
-  announcementTitle: v.optional(v.string()),
-  announcementBody: v.optional(v.string()),
-  announcementUrl: v.optional(v.string()),
-  dedupeKey: v.string(),
-  surveyId: v.optional(v.string()),
-  gradebookPublicationId: v.optional(v.id("courseGradebookPublications")),
-  gradebookFinalId: v.optional(v.id("courseGradebookFinals")),
-  gradebookGroupName: v.optional(v.string()),
-  gradebookGroupId: v.optional(v.string()),
-  chatMessageCount: v.optional(v.number()),
-  chatReadThrough: v.optional(v.number()),
-};
-
-const notificationFields = {
-  ...notificationPayloadFields,
-  createdAt: v.number(),
-  readAt: v.optional(v.number()),
-  chatBadgeRelevant: v.optional(v.boolean()),
-};
-
-const notificationValidator = v.object({
-  _id: v.id("systemNotifications"),
-  _creationTime: v.number(),
-  ...notificationFields,
+const notificationValidator = doc(schema, "systemNotifications").extend({
   taskKind: v.optional(courseTaskKindValidator),
   taskDueAt: v.optional(v.number()),
   taskTimeZone: v.optional(v.string()),
 });
 
-const publishArgs = {
-  ...notificationPayloadFields,
-  createdAt: v.optional(v.number()),
-};
+const publishArgs = schema.tables.systemNotifications.validator
+  .omit("createdAt", "readAt", "chatBadgeRelevant")
+  .extend({ createdAt: v.optional(v.number()) });
 
 const unreadLimit = 100;
 const markReadBatchSize = 100;
@@ -274,8 +192,7 @@ export const markAllReadInternal = internalMutation({
 export const publish = internalMutation({
   args: publishArgs,
   returns: v.union(v.id("systemNotifications"), v.null()),
-  handler: async (ctx, args) =>
-    await createSystemNotification(ctx, args as SystemNotificationInput),
+  handler: async (ctx, args) => await createSystemNotification(ctx, args),
 });
 
 export const publishUpcomingClasses = internalMutation({

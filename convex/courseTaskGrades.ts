@@ -26,11 +26,11 @@ import {
   isValidTaskGrade,
   projectGrade,
   projectGradeEditorState,
-  publishTaskGrade,
   saveTaskGradeDraft,
   taskGradeWriteArgs,
   validateTaskGradeWrite,
 } from "./model/grading";
+import { publishTaskGrade } from "./model/taskGradePublication";
 import {
   isValidQuizGrade,
   missedClosedQuiz,

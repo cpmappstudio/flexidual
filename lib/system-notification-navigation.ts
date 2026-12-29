@@ -1,3 +1,4 @@
+import { isActivityNotification } from "./course-activities";
 import type { Doc } from "@/convex/_generated/dataModel";
 import { ROUTES } from "@/lib/navigation/routes";
 
@@ -59,9 +60,7 @@ export function getSystemNotificationHref(notification: NavigableNotification) {
     return `/${orgSlug}/classroom/${encodeURIComponent(notification.roomName)}`;
   }
   if (
-    (notification.kind === "course_task" ||
-      notification.kind === "course_task_reminder" ||
-      notification.kind === "course_quiz_access") &&
+    isActivityNotification(notification.kind) &&
     notification.action !== "removed" &&
     notification.classId &&
     notification.taskId
