@@ -16,6 +16,7 @@ export function isActivityNotification(
   return (
     kind === "course_task" ||
     kind === "course_task_reminder" ||
-    kind === "course_quiz_access"
+    kind === "course_quiz_access" ||
+    kind === "course_task_reviewed"
   );
 }

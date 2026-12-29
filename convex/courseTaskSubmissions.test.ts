@@ -1272,3 +1272,95 @@ test("an in-flight save cannot change an archived correction, and archived files
     await (await s.student.fetch(`/course-task-files?id=${s.id}`)).text(),
   ).toContain("saved-review");
 });
+
+test("a grade, a comment and a corrected PDF share one notice that returns as unread", async () => {
+  const s = await correctionSetup();
+  const grading = { maxPoints: 20, scaleMax: 100, decimalPlaces: 2 };
+  await s.t.run((ctx) => ctx.db.patch("courseTasks", s.taskId, { grading }));
+  const notices = () =>
+    s.t.run(async (ctx) =>
+      (await ctx.db.query("systemNotifications").collect()).filter(
+        (notice) => notice.kind === "course_task_reviewed",
+      ),
+    );
+  const read = async () =>
+    s.student.mutation(api.systemNotifications.markRead, {
+      notificationId: (await notices())[0]._id,
+    });
+  const feedback = (text: string | null) =>
+    s.teacher.mutation(api.courseTaskSubmissions.setFeedback, {
+      taskId: s.taskId,
+      studentId: s.users.student,
+      text,
+      expectedRevision: 1,
+    });
+  const args = {
+    taskId: s.taskId,
+    studentId: s.users.student,
+    expectedVersion: 0,
+    expectedSubmissionRevision: 1,
+    operationId: "draft",
+    expectedGrading: grading,
+  };
+  await s.teacher.mutation(api.courseTaskGrades.saveDraft, {
+    ...args,
+    points: 18,
+  });
+  expect(await notices()).toEqual([]);
+
+  await s.teacher.mutation(api.courseTaskGrades.publish, {
+    ...args,
+    expectedVersion: 1,
+    operationId: "publish",
+  });
+  await feedback("Well done");
+  const [notice, ...others] = await notices();
+  expect(others).toEqual([]);
+  expect(notice).toMatchObject({
+    recipientId: s.users.student,
+    taskId: s.taskId,
+    classId: s.classId,
+    organizationSlug: "school",
+    createdAt: NOW,
+  });
+  const visible = await s.student.query(api.systemNotifications.list, {
+    paginationOpts: { cursor: null, numItems: 20 },
+  });
+  expect(visible.page.find((item) => item._id === notice._id)).toMatchObject({
+    taskTitle: "Fractions",
+    className: "Math 5",
+  });
+
+  await read();
+  vi.setSystemTime(NOW + HOUR);
+  await feedback(null);
+  expect((await notices())[0].readAt).toBe(NOW);
+  await feedback("Check question 2");
+  let updated = await notices();
+  expect(updated).toMatchObject([{ _id: notice._id, createdAt: NOW + HOUR }]);
+  expect(updated[0].readAt).toBeUndefined();
+
+  await read();
+  vi.setSystemTime(NOW + 2 * HOUR);
+  expect((await s.correct("corrected")).status).toBe(200);
+  updated = await notices();
+  expect(updated).toMatchObject([
+    { _id: notice._id, createdAt: NOW + 2 * HOUR },
+  ]);
+  expect(updated[0].readAt).toBeUndefined();
+
+  const unread = () =>
+    s.student.query(api.systemNotifications.getUnreadCount, {});
+  const before = await unread();
+  await s.t.run(async (ctx) => {
+    const enrollment = await ctx.db
+      .query("classEnrollments")
+      .withIndex("by_class", (q) =>
+        q.eq("classId", s.classId).eq("studentId", s.users.student),
+      )
+      .unique();
+    await ctx.db.delete("classEnrollments", enrollment!._id);
+  });
+  expect(before).toBeGreaterThan(0);
+  expect(await unread()).toBe(0);
+});

@@ -1,7 +1,12 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
+import {
+  areQuizResultsAvailable,
+  quizTaskForRecipient,
+} from "../../lib/course-quizzes";
 import { listClassStudentIds } from "./enrollments";
 import { getCourseTeacherIds } from "./courseAssignments";
+import { getTaskCut } from "./gradebookCutState";
 import { createSystemNotification } from "./systemNotifications";
 
 export async function getClassNotificationContext(
@@ -20,6 +25,51 @@ export async function getClassNotificationContext(
     campusName: campus?.name,
     organizationSlug: campus?.slug ?? school?.slug,
   };
+}
+
+// A grade, a comment and a corrected file share one notice per activity and
+// student: each new review brings the same notice back as unread.
+export async function notifyTaskReviewed(
+  ctx: MutationCtx,
+  {
+    taskId,
+    studentId,
+  }: Pick<Doc<"courseTaskRecipients">, "taskId" | "studentId">,
+) {
+  const task = await ctx.db.get("courseTasks", taskId);
+  const course = task && (await ctx.db.get("classes", task.classId));
+  if (!course) return;
+  // Closing the quiz sends the notice of the results that were still hidden.
+  // Once its quarter is published, only a new quarter publication shows them.
+  if (task.kind === "quiz") {
+    const recipient = await ctx.db
+      .query("courseTaskRecipients")
+      .withIndex("by_taskId_and_studentId", (q) =>
+        q.eq("taskId", taskId).eq("studentId", studentId),
+      )
+      .unique();
+    if (
+      !areQuizResultsAvailable(quizTaskForRecipient(task, recipient)) ||
+      (await getTaskCut(ctx, task))
+    )
+      return;
+  }
+  const id = await createSystemNotification(ctx, {
+    recipientId: studentId,
+    kind: "course_task_reviewed",
+    taskId,
+    classId: course._id,
+    taskTitle: task.title,
+    className: course.name,
+    ...(await getClassNotificationContext(ctx, course)),
+    dedupeKey: `course_task_reviewed:${taskId}:${studentId}`,
+  });
+  // An earlier review returns the notice it already had.
+  if (id)
+    await ctx.db.patch("systemNotifications", id, {
+      createdAt: Date.now(),
+      readAt: undefined,
+    });
 }
 
 export async function listClassNotificationRecipients(

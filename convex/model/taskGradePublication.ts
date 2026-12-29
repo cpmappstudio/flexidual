@@ -2,6 +2,7 @@ import { ConvexError, type Infer } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import type { gradeResultValidator } from "./grading";
+import { notifyTaskReviewed } from "./systemNotificationEvents";
 
 export async function publishTaskGrade(
   ctx: MutationCtx,
@@ -32,5 +33,6 @@ export async function publishTaskGrade(
     version,
     ...published,
   });
+  await notifyTaskReviewed(ctx, grade);
   return version;
 }

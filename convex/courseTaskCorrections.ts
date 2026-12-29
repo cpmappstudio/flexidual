@@ -6,6 +6,7 @@ import { query, type QueryCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { getCourseTaskAccess } from "./model/courseTaskAccess";
 import { taskFileLimiter } from "./model/courseTaskFiles";
+import { notifyTaskReviewed } from "./model/systemNotificationEvents";
 import { getCurrentUserFromAuth, getCurrentUserOrThrow } from "./users";
 import {
   MAX_TASK_FILE_BYTES,
@@ -257,6 +258,7 @@ export const complete = internalMutation({
     });
     await ctx.db.delete("courseTaskFiles", staged._id);
     await ctx.storage.delete(file.storageId);
+    await notifyTaskReviewed(ctx, recipient);
     return storageId;
   },
 });

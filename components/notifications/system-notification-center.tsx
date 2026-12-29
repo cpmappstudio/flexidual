@@ -224,8 +224,9 @@ function NotificationItem({
             isUnread ? "font-semibold" : "font-normal",
           )}
         >
-          {notification.kind === "course_quiz_access"
-            ? t("items.course_quiz_access.title")
+          {notification.kind === "course_quiz_access" ||
+          notification.kind === "course_task_reviewed"
+            ? t(`items.${notification.kind}.title`)
             : isActivity
               ? activityT(
                   getCourseActivityEventKey(
@@ -249,22 +250,24 @@ function NotificationItem({
             <span className="block text-sm text-muted-foreground">
               {bodyValues.className}
             </span>
-            <span className="mt-1 block text-sm text-muted-foreground">
-              {notification.taskDueAt === undefined
-                ? activityT("noDeadline")
-                : activityT(
-                    notification.taskKind === "quiz" ? "closes" : "deadline",
-                    {
-                      date: format.dateTime(notification.taskDueAt, {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                        ...(notification.taskTimeZone
-                          ? { timeZone: notification.taskTimeZone }
-                          : {}),
-                      }),
-                    },
-                  )}
-            </span>
+            {notification.kind !== "course_task_reviewed" && (
+              <span className="mt-1 block text-sm text-muted-foreground">
+                {notification.taskDueAt === undefined
+                  ? activityT("noDeadline")
+                  : activityT(
+                      notification.taskKind === "quiz" ? "closes" : "deadline",
+                      {
+                        date: format.dateTime(notification.taskDueAt, {
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                          ...(notification.taskTimeZone
+                            ? { timeZone: notification.taskTimeZone }
+                            : {}),
+                        }),
+                      },
+                    )}
+              </span>
+            )}
           </>
         ) : (
           <span className="mt-0.5 block text-sm leading-relaxed text-muted-foreground">

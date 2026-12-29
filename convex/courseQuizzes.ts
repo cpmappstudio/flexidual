@@ -1,9 +1,9 @@
 import { ConvexError, v } from "convex/values";
 import { doc } from "convex-helpers/validators";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import schema from "./schema";
-import { query, type QueryCtx } from "./_generated/server";
+import { query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { mutation, internalMutation } from "./functions";
 import {
   requireIndividualPublication,
@@ -48,7 +48,10 @@ import {
   resolveTaskGradingCategory,
 } from "./model/gradingWeights";
 import { createSystemNotification } from "./model/systemNotifications";
-import { getClassNotificationContext } from "./model/systemNotificationEvents";
+import {
+  getClassNotificationContext,
+  notifyTaskReviewed,
+} from "./model/systemNotificationEvents";
 import {
   resolveTaskAcademicPeriodGroup,
   taskAcademicPeriodGroupSelectionValidator,
@@ -478,6 +481,15 @@ export const close = internalMutation({
   },
 });
 
+// The result was published before the quiz closed, so it only becomes visible now.
+async function notifyQuizResult(
+  ctx: MutationCtx,
+  recipient: Doc<"courseTaskRecipients">,
+) {
+  const grade = await findTaskGrade(ctx, recipient.taskId, recipient.studentId);
+  if (grade?.published) await notifyTaskReviewed(ctx, recipient);
+}
+
 const accessTransitionArgs = {
   recipientId: v.id("courseTaskRecipients"),
   operationId: v.string(),
@@ -556,6 +568,7 @@ export const closeAccess = internalMutation({
         now: Date.now(),
         manual: false,
       });
+    else await notifyQuizResult(ctx, recipient);
     return null;
   },
 });
@@ -580,9 +593,7 @@ export const closeBatch = internalMutation({
     const questions = await listQuizQuestions(ctx, taskId);
     const page = await ctx.db
       .query("courseTaskRecipients")
-      .withIndex("by_taskId_and_submittedAt", (q) =>
-        q.eq("taskId", taskId).eq("submittedAt", undefined),
-      )
+      .withIndex("by_taskId_and_studentId", (q) => q.eq("taskId", taskId))
       .paginate({ cursor, numItems: QUIZ_RECIPIENT_BATCH_SIZE });
     for (const recipient of page.page) {
       if (
@@ -597,7 +608,7 @@ export const closeBatch = internalMutation({
           now: Date.now(),
           manual: false,
         });
-      }
+      } else await notifyQuizResult(ctx, recipient);
     }
     if (!page.isDone)
       await ctx.scheduler.runAfter(0, internal.courseQuizzes.closeBatch, {
